@@ -26,6 +26,7 @@ import { projectionFor } from './projection.js';
  * @typedef {Object} GeoDataset
  * @property {ElevationGrid|null} elevation
  * @property {GeoLine[]} lines
+ * @property {GeoLine[]} streets     every line in the data but deep express tunnels, for the map in the corner
  * @property {Building[]} buildings   every footprint in the data; ruins/siteSelection.js filters them
  * @property {{name:string,nameKo?:string,lon:number,lat:number,weight:number}[]} hubs
  * @property {ProceduralGeo} procedural   always present; fills gaps and the far horizon
@@ -69,10 +70,11 @@ export class GeoDataLoader {
       }
     }
 
-    const stitched = selectLines(stitch(lines.filter((l) => !l.buried || servesStations(l, hubs)))), stations = rankHubs(hubs);
+    const real = lines.filter((l) => !l.buried || servesStations(l, hubs)), stitched = selectLines(stitch(real)), stations = rankHubs(hubs);
     return {
       elevation,
       lines: stitched.length ? stitched : procedural.lines,
+      streets: real.length ? real : procedural.lines,
       hubs: stations.length ? stations : procedural.hubs,
       buildings,
       procedural,

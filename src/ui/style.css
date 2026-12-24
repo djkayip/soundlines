@@ -63,6 +63,9 @@ dt { color: var(--dim); } dd { margin: 0; text-align: right; overflow-wrap: anyw
 #keys kbd { position: relative; display: inline-block; overflow: hidden; padding: 2px 8px; font: inherit; font-weight: 600; border-radius: 5px; background: var(--deep); text-shadow: none; }
 #keys .space { padding: 2px 20px; }
 #keys .space i { position: absolute; left: 0; bottom: 0; height: 3px; width: 100%; background: var(--coral); transform-origin: left; transform: scaleX(var(--boost, 0)); }
-body.bare #keys, body.bare #hud, body.bare #place { display: none; }
-@media (max-width: 1180px) { #keys { left: 22px; bottom: 82px; translate: 0 0; } }
-@media (max-width: 700px) { #hud { top: 10px; right: 10px; } #keys { left: 14px; } #place { left: 14px; bottom: 14px; right: 14px; } }
+#map { position: fixed; left: 22px; bottom: 80px; z-index: 2; width: 224px; height: 164px; padding: 0; overflow: hidden; border: 0; border-radius: 10px; background: rgb(8 44 104 / .5); backdrop-filter: blur(14px) saturate(1.2); cursor: pointer; transition: width .35s ease, height .35s ease; }
+#map.wide { width: 320px; height: 236px; }
+#map canvas { position: static; touch-action: manipulation; }
+body.bare #keys, body.bare #hud, body.bare #place, body.bare #map { display: none; }
+@media (max-width: 1180px) { #keys { left: 22px; bottom: 256px; translate: 0 0; } body:has(#map.wide) #keys { bottom: 328px; } }
+@media (max-width: 700px) { #hud { top: 10px; right: 10px; } #keys { left: 14px; bottom: 208px; } #place { left: 14px; bottom: 14px; right: 14px; } #map { left: 14px; bottom: 72px; width: 164px; height: 122px; } #map.wide { width: 264px; height: 196px; } body:has(#map.wide) #keys { bottom: 280px; } }

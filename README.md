@@ -22,6 +22,7 @@ npm run dev
 | R / T | New seed for the living world / for the ruins |
 | P | Play or pause the day |
 | H | Show or hide the panel |
+| M | Closer or wider map (or click the map) |
 
 It starts in flight, 5 m above a road by Wonheung station, facing Bukhansan (in orbit, if the system asks for reduced motion). You ride a craft 7 to 8 m long, at about 147 km/h, or 540 in turbo; the Speed slider goes up to three times that. In flight, dragging works as a stick, the wheel is the throttle, and a second finger is the turbo.
 

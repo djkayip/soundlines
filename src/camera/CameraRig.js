@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { beyond, clamp, smoothstep } from '../core/math.js';
-import { CORE, START, SUMMIT } from '../config.js';
+import { CORE, FLY, START, SUMMIT } from '../config.js';
 import { lonLatToWorld } from '../data/projection.js';
 import { FlightController, FLIGHT, damp } from './FlightController.js';
 import { FlightInput } from './FlightInput.js';
 
-const EYE = 6, SPEED = 26, SPACING = 5, LIMIT = { x: CORE.x + 400, z: CORE.z + 400 };
+const EYE = 6, SPEED = 26, SPACING = 5;
 const FOV = 52, TALL_FOV = 66, TURBO_WIDER = 16; // degrees, bottom to top; upright phones need the taller lens to see as much
 const TAKE_OFF = { height: 5, view: 420, reach: 480 }; // height above the road, how far ahead the way should be clear, and how far from the station to look for a spot
 
@@ -20,7 +20,7 @@ export class CameraRig {
     this.routes = buildRoutes(field);
     this.route = 0; this.distance = 60;
     this.blend = null;
-    this.flight = new FlightController(surfaceAt, LIMIT, soffitAt, (x, z) => field.heightAt(x, z));
+    this.flight = new FlightController(surfaceAt, FLY, soffitAt, (x, z) => field.heightAt(x, z));
     this.input = new FlightInput(dom, () => this.mode === 'fly');
     this.calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (this.calm) this.flight.bounce = 0.3;
@@ -96,8 +96,8 @@ export class CameraRig {
     else this.orbit.update(dt);
     if (this.mode === 'orbit') {
       const p = this.camera.position;
-      p.x = clamp(p.x, -LIMIT, LIMIT); p.z = clamp(p.z, -LIMIT, LIMIT);
-      p.y = clamp(p.y, this.surfaceAt(p.x, p.z) + FLIGHT.floor, 1500);
+      p.x = clamp(p.x, FLY.cx - FLY.x, FLY.cx + FLY.x); p.z = clamp(p.z, FLY.cz - FLY.z, FLY.cz + FLY.z);
+      p.y = clamp(p.y, this.surfaceAt(p.x, p.z) + FLIGHT.floor, 2800);
     }
     this.#ease(dt);
     this.camera.updateMatrixWorld();

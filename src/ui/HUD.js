@@ -1,6 +1,7 @@
 import { worldToLonLat } from '../data/projection.js';
 import { DATUM_M, METERS_PER_UNIT, RUINS, VERTICAL } from '../config.js';
 import { DECAY, DECAY_PRESETS } from '../ruins/decay.js';
+import { MiniMap } from './MiniMap.js';
 import { DAY_SECONDS, PRESETS } from '../atmosphere/DayCycle.js';
 
 const MODES = { fly: 'Flight', cinematic: 'Cinematic', orbit: 'Orbit' }; // menu order, and keys 1 to 3
@@ -54,7 +55,8 @@ export class HUD {
     this.keys = document.createElement('div');
     this.keys.id = 'keys';
     this.keys.innerHTML = matchMedia('(pointer: coarse)').matches ? '<span>Drag to steer, second finger for <kbd class="space">Turbo<i></i></kbd></span>' : '<span><kbd>WASD</kbd> or <kbd>Arrows</kbd> to fly</span><span><kbd class="space">Space<i></i></kbd> Turbo</span>';
-    document.body.append(this.el, this.place, this.keys);
+    this.map = new MiniMap(dataset);
+    document.body.append(this.el, this.place, this.keys, this.map.el);
 
     const $ = (s) => this.el.querySelector(s);
     this.fps = $('.fps'); this.seedInput = $('#seed'); this.hint = $('.hint');
@@ -105,6 +107,7 @@ export class HUD {
     $('[data-new-ruins]').onclick = newRuins;
 
     // After a click, hand the keyboard back to the aircraft. Tab focus is left alone.
+    this.map.el.addEventListener('pointerup', () => setTimeout(() => this.map.el.blur()));
     this.el.addEventListener('pointerup', () => setTimeout(() => { const f = document.activeElement; if (this.el.contains(f) && !/numeric/.test(f.inputMode)) f.blur(); }));
     const reseed = (s) => { onSeed(s); this.syncSeed(); };
     $('.seed:not(.ruin-seed)').onsubmit = (e) => { e.preventDefault(); reseed(parseInt(this.seedInput.value, 10) || 0); this.seedInput.blur(); };
@@ -115,6 +118,7 @@ export class HUD {
       const mode = Object.keys(MODES)[['Digit1', 'Digit2', 'Digit3'].indexOf(e.code)];
       if (mode) this.setMode(mode);
       else if (e.code === 'KeyH') toggle();
+      else if (e.code === 'KeyM') this.map.el.click();
       else if (e.code === 'KeyR') random();
       else if (e.code === 'KeyT') newRuins();
       else if (e.code === 'KeyP') this.play.click();
@@ -149,6 +153,7 @@ export class HUD {
 
   update(camera) {
     this.frames++;
+    const e = camera.matrixWorld.elements; this.map.update(camera.position, Math.atan2(-e[8], e[10])); // it looks along its own -z
     const { boost } = this.rig.motion;
     if (boost !== this.shownBoost) { this.shownBoost = boost; this.keys.style.setProperty('--boost', boost.toFixed(3)); }
     const { cycle } = this;

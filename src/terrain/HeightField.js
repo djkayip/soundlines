@@ -9,6 +9,7 @@ const FACET_CELL = 20, FAR_CELL = 92;  // size of a hill facet, near and far
 const HEM = 14;                        // facets go on this far below FACET_LINE, so that they end under the floor
 const HILL_LIFT = 1.4;                 // near hills rise a little more above FACET_LINE than the land does
 const KNOLLS = { count: 112, home: 12, radius: [38, 105], steep: [0.24, 0.42] }; // invented outcrops on the valley floor; `home` of them within 700 m of Wonheung
+const AROUND = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]];
 const CUTTING = [16, 62];              // hills give way to a track: gone at the first distance, whole at the second
 const BARE_CELL = 25, BARE_REACH = 3;  // grid on which buildings are taken off the elevation data
 
@@ -194,7 +195,7 @@ export class HeightField {
     // The floor is sampled on a plain grid twice as coarse.
     const n = Math.ceil(m / 2), step = (FAR_HALF * 2) / (n - 1), y = new Float32Array(n * n);
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) y[j * n + i] = floorOf((Math.min(...around.map(([dx, dz]) => this.metresAt(i * step - FAR_HALF + dx, j * step - FAR_HALF + dz))) - DATUM_M) * VERTICAL);
-    return { positions: P, peak: land.peak, tris, floor: { n, step, y: blur(y, n, n, 1) } };
+    return { positions: P, m, peak: land.peak, tris, floor: { n, step, y: blur(y, n, n, 1) } };
   }
 
   #rasterizeSurface() {
@@ -216,6 +217,29 @@ export class HeightField {
     return out;
   }
 
+  /** Height of the coarse land beyond WORLD, exactly as its triangles are drawn. */
+  #farAt(x, z) {
+    const { positions: P, m, floor: { n, step, y } } = this.far, u = clamp((x + FAR_HALF) / step, 0, n - 1.001), v = clamp((z + FAR_HALF) / step, 0, n - 1.001);
+    const i = u | 0, j = v | 0, a = u - i, b = v - j, k = j * n + i;
+    let top = a + b < 1 ? y[k] + (y[k + 1] - y[k]) * a + (y[k + n] - y[k]) * b : y[k + n + 1] + (y[k + n] - y[k + n + 1]) * (1 - a) + (y[k + 1] - y[k + n + 1]) * (1 - b);
+    const over = (p, q, r) => {
+      p *= 3; q *= 3; r *= 3;
+      const det = (P[q + 2] - P[r + 2]) * (P[p] - P[r]) + (P[r] - P[q]) * (P[p + 2] - P[r + 2]);
+      const s = ((P[q + 2] - P[r + 2]) * (x - P[r]) + (P[r] - P[q]) * (z - P[r + 2])) / det, t = ((P[r + 2] - P[p + 2]) * (x - P[r]) + (P[p] - P[r]) * (z - P[r + 2])) / det;
+      if (s < 0 || t < 0 || s + t > 1) return false;
+      top = Math.max(top, s * P[p + 1] + t * P[q + 1] + (1 - s - t) * P[r + 1]);
+      return true;
+    };
+    const ci = Math.floor((x + FAR_HALF) / FAR_CELL), cj = Math.floor((z + FAR_HALF) / FAR_CELL);
+    for (const [di, dj] of AROUND) { // the corners are jittered, so the triangle may belong to a cell next door
+      const I = ci + di, J = cj + dj;
+      if (I < 0 || J < 0 || I > m - 2 || J > m - 2) continue;
+      const c = J * m + I, d = c + 1, e = c + m, f = e + 1;
+      if ((I + J) & 1 ? over(c, e, d) || over(d, e, f) : over(c, e, f) || over(c, f, d)) break;
+    }
+    return top;
+  }
+
   #sample(raster, x, z) {
     const n = this.nx, fx = clamp((x + WORLD.x) / CELL, 0, n - 1.001), fz = clamp((z + WORLD.z) / CELL, 0, this.nz - 1.001);
     const i = fx | 0, j = fz | 0, u = fx - i, v = fz - j, k = j * n + i;
@@ -223,7 +247,7 @@ export class HeightField {
   }
 
   /** Visible surface height (ground or mountain, whichever is on top). */
-  heightAt(x, z) { return this.#sample(this.surface, x, z); }
+  heightAt(x, z) { return beyond(x, z, WORLD) > 0 ? this.#farAt(x, z) : this.#sample(this.surface, x, z); }
   groundAt(x, z) { return this.#sample(this.ground, x, z); }
   isMountain(x, z) { return this.heightAt(x, z) > this.groundAt(x, z) + 0.05; }
   distToTrack(x, z) { return this.#sample(this.trackDist, x, z); }

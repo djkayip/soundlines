@@ -17,6 +17,8 @@ export const DATUM_M = 20;                     // elevation that maps to y = 0, 
 /** Half-sizes, east-west by north-south. Both are whole numbers of terrain tiles (1,300 m). */
 export const CORE = { x: 3250, z: 1950 };   // detailed, planted region, Wonheung to Gupabal; footprints and elevation in data/ end at its western edge
 export const WORLD = { x: 4550, z: 3250 };  // fine terrain and giant trees continue to here
+/** Where one may fly: half-sizes about (cx, cz). East it takes in Baegundae and the ridge behind it. */
+export const FLY = { x: 7150, z: 5200, cx: 1550, cz: 0 };
 export const FAR_HALF = 13000;   // coarse land and mountains beyond: Baegundae is 9.2 km from Wonheung
 export const CELL = 5;           // ground raster cell size
 

@@ -20,9 +20,12 @@ export const FLIGHT = {
   berth: 8,                                 // at least this much over masonry, whose shape is known only roughly
   floor: 1.5,                               // the height never crossed: a belly brushing the ground
   brake: 1,                                 // seconds ahead at which open ground is felt; ruins and steep rises are felt sooner
-  ceiling: 1400,
+  ceiling: 1400,                            // above the ground below
   step: 1 / 120, maxDt: 0.1,
 };
+
+/** Metres before the edge of the map: where it begins to turn one back, how far past it that is complete, and where outward speed runs out. */
+const EDGE = { from: 320, whole: 160, brake: 110 };
 
 /** Cushion height at a speed. */
 export const cushionAt = (v) => { const { slow, cruise, turbo, cushion: [a, b, c] } = FLIGHT; return a + (b - a) * smoothstep(slow, cruise, v) + (c - b) * smoothstep(cruise, turbo, v); };
@@ -35,12 +38,12 @@ export const cushionAt = (v) => { const { slow, cruise, turbo, cushion: [a, b, c
 export class FlightController {
   /**
    * @param {(x:number, z:number, y:number) => number} surface  height of whatever lies below `y`
-   * @param {{x:number, z:number}} limit                        half-sizes of the flyable area
+   * @param {{x:number, z:number, cx?:number, cz?:number}} limit  half-sizes of the flyable area about (cx, cz)
    * @param {(x:number, z:number, y:number) => number} soffit   underside of whatever hangs above `y`
    * @param {(x:number, z:number) => number} ground             bare ground, so that it can be told from masonry
    */
   constructor(surface, limit, soffit = () => Infinity, ground = surface) {
-    this.ground = ground; this.surface = surface; this.limit = limit; this.soffit = soffit;
+    this.ground = ground; this.surface = surface; this.limit = { cx: 0, cz: 0, ...limit }; this.soffit = soffit;
     this.invert = true;          // W / up pushes the nose down, as on a stick
     this.throttle = 1;
     this.bounce = 1;             // strength of the spring in the pitch, 0 = none
@@ -77,12 +80,14 @@ export class FlightController {
     const F = FLIGHT, p = this.position, L = this.limit;
     this.boost += ((turbo ? 1 : 0) - this.boost) * damp(turbo ? 1.9 : 1.35, h);
 
-    // Near the edge of the map the aircraft leans back toward the middle by itself.
-    const ahead = 1.8 * this.speed, ax = p.x - Math.sin(this.yaw) * ahead, az = p.z - Math.cos(this.yaw) * ahead;
-    const edge = smoothstep(0.86, 1.04, Math.max(Math.abs(ax) / L.x, Math.abs(az) / L.z));
+    // At the very edge of the map the aircraft leans back toward the middle by itself: only on
+    // the last few hundred metres, and only while it is heading out.
+    const px = p.x - L.cx, pz = p.z - L.cz, ahead = 1.8 * this.speed, ax = px - Math.sin(this.yaw) * ahead, az = pz - Math.cos(this.yaw) * ahead;
+    let edge = 1 - smoothstep(-EDGE.whole, EDGE.from, Math.min(L.x - Math.abs(ax), L.z - Math.abs(az)));
     if (edge > 0) {
-      const slack = Math.max(0, L.x - L.z), home = Math.atan2(p.x - clamp(p.x, -slack, slack), p.z), // the nearest point of the map's long axis
+      const slack = Math.max(0, L.x - L.z), home = Math.atan2(px - clamp(px, -slack, slack), pz), // the nearest point of the map's long axis
          off = Math.atan2(Math.sin(home - this.yaw), Math.cos(home - this.yaw));
+      edge *= smoothstep(0.7, 1.5, Math.abs(off));
       turn += (clamp(-off * 1.4, -1, 1) - turn) * edge;
     }
 
@@ -118,10 +123,10 @@ export class FlightController {
     this.speed += (want - this.speed) * damp(1.8, h);
 
     // Outward speed runs out just before the boundary, so it is never a wall.
-    const spare = (at, v, limit) => (at * v > 0 ? v * (1 - smoothstep(0.93, 1, Math.abs(at) / limit)) : v);
-    const attitude = this.pitch + this.flex, cp = Math.cos(attitude), vx = spare(p.x, -Math.sin(this.yaw) * cp * this.speed, L.x), vz = spare(p.z, -Math.cos(this.yaw) * cp * this.speed, L.z);
+    const spare = (at, v, limit) => (at * v > 0 ? v * (1 - smoothstep(limit - EDGE.brake, limit, Math.abs(at))) : v);
+    const attitude = this.pitch + this.flex, cp = Math.cos(attitude), vx = spare(px, -Math.sin(this.yaw) * cp * this.speed, L.x), vz = spare(pz, -Math.cos(this.yaw) * cp * this.speed, L.z);
     let vy = Math.sin(attitude) * this.speed + clamp(lift, -1, 1) * F.climb;
-    if (vy > 0) vy *= 1 - smoothstep(F.ceiling * 0.7, F.ceiling, p.y);
+    if (vy > 0) vy *= 1 - smoothstep(F.ceiling * 0.7, F.ceiling, p.y - Math.max(0, this.ground(p.x, p.z)));
 
     // Cushion: look along the path and find the climb that clears everything ahead. Open ground
     // counts only for the next second, so one can come down to it; masonry and steep rises count all the way.
@@ -151,8 +156,8 @@ export class FlightController {
       if (path > this.pitch) this.pitch += (path - this.pitch) * damp(held ? 3 * smoothstep(0.02, 0.3, this.lift / this.speed) : 1.5 * smoothstep(0.5, 45, this.lift), h);
     }
 
-    p.x = clamp(p.x + vx * h, -L.x, L.x);
-    p.z = clamp(p.z + vz * h, -L.z, L.z);
+    p.x = clamp(p.x + vx * h, L.cx - L.x, L.cx + L.x);
+    p.z = clamp(p.z + vz * h, L.cz - L.z, L.cz + L.z);
     const from = p.y;
     p.y = Math.min(p.y + vy * h, this.soffit(p.x, p.z, from) - 2.5);
     const under = this.surface(p.x, p.z, from);
