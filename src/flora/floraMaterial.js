@@ -1,0 +1,139 @@
+import * as THREE from 'three';
+import { GLSL_GLOW } from '../atmosphere/GlowField.js';
+import { mist } from '../atmosphere/mist.js';
+import { shared } from '../core/uniforms.js';
+
+/** Texels per tree in the forest's data texture, in the order Forest.js writes them. */
+export const TREE_TEXELS = 6;
+
+/*
+ * The whole forest is one BatchedMesh, so what differs from tree to tree is read from
+ * a small float texture by batch index. A tree keeps its row for life, which is what
+ * keeps its shape, colour and rhythm its own at any distance.
+ */
+const PARS = /* glsl */`
+attribute vec2 aFlex; attribute vec4 aHinge;
+uniform highp sampler2D uTrees; uniform float uTime, uWind; uniform vec2 uWindDir;
+vec4 aGene;    // torsion, lean offset, phase, sway
+vec4 aMotion;  // twist, pulse, coil, sweep: how this species moves
+mat4 treeMatrix;
+vec4 treeData(float batch, int k){ return texelFetch(uTrees, ivec2(k, int(batch)), 0); }
+float windy(){ return .45 + .55 * min(uWind, 1.8); }
+vec3 floraTwist(vec3 p, float a){ float c = cos(a), s = sin(a); return vec3(c*p.x + s*p.z, p.y, c*p.z - s*p.x); }
+/** Hinged parts rock on two axes at once; each tier runs a little behind the one below. */
+mat3 floraRock(){
+  float tier = floor(aHinge.w), amp = fract(aHinge.w) * windy();
+  float a = amp * (sin(uTime * .83 - tier * .62 + aGene.z) + .35 * sin(uTime * 1.61 - tier * .9 + aGene.z * 2.3));
+  float b = amp * (.8 * cos(uTime * .67 - tier * .5 + aGene.z * 1.4) + .3 * sin(uTime * 1.27 + tier + aGene.z));
+  float ca = cos(a), sa = sin(a), cb = cos(b), sb = sin(b);
+  return mat3(cb, 0., -sb, sa * sb, ca, sa * cb, ca * sb, -sa, ca * cb);
+}
+/** Twist fixed by the genes, plus a torsion wave climbing the trunk. */
+float floraTorsion(){ return aGene.x * aFlex.x + aMotion.x * windy() * sin(uTime * .8 - aFlex.x * 3.2 + aGene.z) * (.25 + .75 * aFlex.x); }
+vec3 floraDeform(vec3 p){
+  float h = aFlex.x, h2 = h * h, ph = aGene.z, air = windy();
+  if (aHinge.w > .5) { // discs, stems and caps
+    p = aHinge.xyz + floraRock() * (p - aHinge.xyz);
+    p.y += h * 1.5 * sin(uTime * .55 - h * 3.2 + ph * 1.7); // the stack breathes
+  }
+  // Pulse: swells and gathers like a jellyfish, the crown a beat behind the root.
+  float pulse = aMotion.y * sin(uTime * 1.05 - h * 2.2 + ph);
+  p.xz *= 1. + pulse * smoothstep(0., .35, h); p.y *= 1. - pulse * .45;
+  // Coil: a wave runs along the body, so every loop opens and closes in turn.
+  float loop = sin(uTime * 1.25 - p.x * .13 + ph), lag = cos(uTime * 1.25 - p.x * .13 + ph);
+  p.z *= 1. + aMotion.z * loop * air; p.y *= 1. + aMotion.z * .8 * lag * air; p.x += aMotion.z * 14. * loop * h * air;
+  // Sweep: limbs open and fold like a conductor's arms.
+  float arc = aMotion.w * air * (sin(uTime * .9 + ph + p.x * .05) + .4 * sin(uTime * 1.7 + ph * 2.1 - p.z * .06));
+  p.xz *= 1. + arc * h; p.y -= abs(arc) * length(p.xz) * h * .35;
+  p = floraTwist(p, floraTorsion());
+  p.x += aGene.y * h2;
+  vec2 base = treeMatrix[3].xz;
+  vec3 w = vec3(uWindDir.x, 0., uWindDir.y);
+  vec3 lw = vec3(dot(normalize(treeMatrix[0].xyz), w), 0., dot(normalize(treeMatrix[2].xyz), w));
+  // Gust fronts roll across the valley in the wind direction.
+  float front = dot(base, uWindDir) * .012, gust = .5 + .5 * sin(uTime * .7 - front);
+  float sway = sin(uTime * 1.25 + ph) * .6 + sin(uTime * 2.4 + ph * 1.7) * .25;
+  float flutter = sin(uTime * 4.2 + p.x * .33 + p.y * .47 + ph) * aFlex.y;
+  p += lw * uWind * aGene.w * ((sway * (.4 + gust) + gust * 1.4) * h2 + flutter * .55 * (.4 + gust));
+  p.y += uWind * aGene.w * flutter * .3;
+  return p;
+}`;
+const LOAD = /* glsl */`#include <batching_vertex>
+  float treeId = getIndirectIndex(gl_DrawID); treeMatrix = batchingMatrix;
+  aGene = treeData(treeId, 0); aMotion = treeData(treeId, 4);`;
+
+const animate = (sh, trees) => {
+  for (const k of ['uTime', 'uWind', 'uWindDir']) sh.uniforms[k] = shared[k];
+  sh.uniforms.uTrees = trees;
+};
+
+/** Two-sided painted sheets with brush streaks, back-light glow, wind and night glow. */
+export function createFloraMaterial(trees) {
+  const mat = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide, shadowSide: THREE.DoubleSide });
+  mat.onBeforeCompile = (sh) => {
+    animate(sh, trees);
+    for (const k of ['uFill', 'uLit', 'uGlow', 'uGlowMap']) sh.uniforms[k] = shared[k];
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', `#include <common>
+        attribute vec3 aFront, aBack; attribute vec2 aSt;
+        varying vec3 vFrontC, vBackC; varying vec2 vSt; varying vec2 vLife; varying vec3 vPlace, vPlaceN;
+        flat varying vec4 vStyle, vSignature; flat varying vec2 vRhythm; ${PARS}`)
+      .replace('#include <batching_vertex>', LOAD)
+      .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = floraTwist(aHinge.w > .5 ? floraRock() * normal : normal, floraTorsion());')
+      .replace('#include <begin_vertex>', `vec3 transformed = floraDeform(position);
+        vec4 tint = treeData(treeId, 1);
+        vFrontC = mix(aFront * tint.rgb, vec3(1.02, .95, .98), tint.w);
+        vBackC = mix(aBack * tint.rgb, vec3(1.02, .95, .98), tint.w); vSt = aSt; vLife = aFlex;
+        vSignature = treeData(treeId, 2); vStyle = treeData(treeId, 3); vRhythm = treeData(treeId, 5).xy;
+        vPlace = (treeMatrix * vec4(transformed, 1.)).xyz; vPlaceN = mat3(treeMatrix) * objectNormal;`);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+        varying vec3 vFrontC, vBackC; varying vec2 vSt; varying vec2 vLife; varying vec3 vPlace, vPlaceN;
+        flat varying vec4 vStyle, vSignature; flat varying vec2 vRhythm; // style: streak, backlight, pigment
+        uniform float uLit, uTime, uFill, uGlow; ${GLSL_GLOW}
+        float fHash(vec2 p){ vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+        float fNoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f);
+          return mix(mix(fHash(i), fHash(i+vec2(1,0)), f.x), mix(fHash(i+vec2(0,1)), fHash(i+vec2(1,1)), f.x), f.y); }`)
+      .replace('#include <color_fragment>', `
+        diffuseColor.rgb = gl_FrontFacing ? vFrontC : vBackC;
+        // Long bristle marks running with the stroke; faded out before they can alias.
+        float bristleFade = 1. - smoothstep(.25, 1.2, fwidth(vSt.y) * 5.);
+        float bristle = fNoise(vec2(vSt.x * .16, vSt.y * 5.)) * .65 + fNoise(vec2(vSt.x * .4, vSt.y * 13.)) * .35 - .5;
+        diffuseColor.rgb *= 1. + bristle * vStyle.x * 2.4 * bristleFade;`)
+      .replace('#include <opaque_fragment>', `
+        #if NUM_DIR_LIGHTS > 0
+          float through = max(-dot(normal, directionalLights[0].direction), 0.);
+          outgoingLight += diffuseColor.rgb * through * vStyle.y * uLit;
+        #endif
+        // Pigment-tinted bounce: shaded coral stays coral instead of going brown.
+        outgoingLight += diffuseColor.rgb * (max(diffuseColor.rgb, 0.) * .26 + vStyle.z) * uFill;
+        // After dusk each tree shines in its own colour, to its own slow rhythm, root before crown.
+        if (uGlow > .003) {
+          vec3 pig = max(diffuseColor.rgb, 0.); float lum = dot(pig, vec3(.3, .5, .2));
+          vec3 own = max(mix(vec3(lum), pig, 1.65), 0.) * mix(vec3(1.), vSignature.rgb, .5);
+          float beat = glowBeat(uTime, vRhythm.x - vLife.x * .14, vRhythm.y), rim = pow(1. - abs(dot(normal, normalize(vViewPosition))), 2.);
+          outgoingLight += own * uGlow * vSignature.w * beat * (.26 + .62 * vLife.x * vLife.x + .5 * vLife.y + .95 * rim);
+          // Light arriving from neighbours, on the side that faces them.
+          vec3 out3 = normalize(vPlaceN) * (gl_FrontFacing ? 1. : -1.);
+          outgoingLight += (pig + .12) * glowLight(vPlace + vec3(out3.x, 0., out3.z) * 15., out3) * uGlow * .5 * (1. - .55 * vLife.x);
+        }
+        #include <opaque_fragment>`);
+    mist(sh);
+  };
+  mat.customProgramCacheKey = () => 'flora';
+  return mat;
+}
+
+/** Depth material that bends exactly like the visible one, so shadows match. */
+export function createFloraDepthMaterial(trees) {
+  const mat = new THREE.MeshDepthMaterial({ side: THREE.DoubleSide });
+  mat.onBeforeCompile = (sh) => {
+    animate(sh, trees);
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', `#include <common>\n${PARS}`)
+      .replace('#include <batching_vertex>', LOAD)
+      .replace('#include <begin_vertex>', 'vec3 transformed = floraDeform(position);');
+  };
+  mat.customProgramCacheKey = () => 'flora-depth';
+  return mat;
+}

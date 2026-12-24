@@ -1,0 +1,80 @@
+# soundlines / 소리숲길
+
+Procedural Three.js world of the Gupabal–Jichuk-dong basin (Seoul/Goyang). See `README.md` for usage and `data/README.md` for data formats.
+
+## 1. Context and artistic vision
+
+**Lineage.** A web-native evolution of the 2017 mobile art project *soundlines (소리숲길)*, which treats the city as a superorganism shaped by bottom-up, emergent interactions between urban data, virtual flora, sound and human movement.
+
+**Concept.** The real topography and OSM building footprints, reimagined as a serene, post-civilization parallel world that blurs the boundary between Earth and an ancient alien civilization. Turquoise ground, coral-orange and golden sculptural flora, magenta mountains, monumental Brutalist–Deconstructivist ruins.
+
+**Dual experience**
+1. *Remote web mode (current):* desktop and mobile web, through airplane-style Flight, Orbit and Cinematic spline cameras.
+2. *On-site parallel reality mode (planned, no code yet):* on a phone in Gupabal–Jichuk-dong, GPS and device orientation place the walker in this world, so reality and its virtual counterpart are experienced at once.
+3. *Emergent sound ecosystem (planned, no code yet):* each plant species and visitor trace generates its own spatial audio texture (Web Audio API), echoing the original project.
+
+Prefer choices that keep 2 and 3 possible. Do not build them unless asked.
+
+## 2. Architecture and data
+
+| Area | Files |
+| --- | --- |
+| Entry, assembly | `src/main.js` (loop, URL options), `src/World.js` (scene, layers, reseeding), `src/config.js` (all tunable constants) |
+| Shared | `src/core/`: `uniforms.js` (time, wind, light, fog, glow; shared by reference), `color.js` (palette authored as on-screen colours, inverted through ACES), seeded `prng.js`, `noise.js` |
+| Terrain, tracks | `src/terrain/`: `HeightField` (height, slope, distance queries), `Terrain`, `Soundlines` (glowing roads, metro, streams) |
+| Ruins | `src/ruins/`: `siteSelection` (top 20% of footprints by area or height) → `Ruins` (style per site, placement, clearance, flight cushion; one `BatchedMesh`) → `Quarry` (worker pool) → `sculpt.js` (genome → form → decay → mesh). `forms/`: `ziggurat`, `cluster`, `shell`. `decay.js` (all decay rules and presets), `solids.js` (signed distance solids, `Field`), `contour.js` (adaptive dual contouring), `ruinMaterial` (masonry drawn in the shader) |
+| Flora | `src/flora/`: `TreeGenome` → `Forest` (archetypes; one `BatchedMesh`, no distance LOD; per-tree data texture) → `floraMaterial` (motion and night glow in shaders); species in `species/`; ground shards in `Undergrowth` |
+| Day and night | `src/atmosphere/`: `DayCycle` (`KEYS` = mood per hour, mist timing), `GlowField` (map of the light trees cast after dark), `mist.js` (dawn mist shared by all shaders); also sky, ring clouds, wind, gliders. The valley floor's colour is in `src/terrain/groundShade.js`, shared with the earth drifted against ruins |
+| Camera | `src/camera/`: `CameraRig` (modes), `FlightController` (physics, no DOM or rendering), `FlightInput` |
+| Post, UI | `src/post/`, `src/ui/HUD.js` |
+
+**Pipeline.** `npm run fetch-data` writes Copernicus elevation and OSM lines, stations and footprints to `data/`. `GeoDataLoader` picks up whatever is there. Elevation, lines and stations fall back independently to `ProceduralGeo`, and buildings to generated ruin sites, so the app must always run with `data/` empty. Keep the attribution credits visible in the HUD.
+
+**Coordinates (critical for future GPS alignment)**
+- `src/data/projection.js` is the only place that converts WGS84 lon/lat to world x/z (`lonLatToWorld`, `worldToLonLat`). Never duplicate, offset or rotate this mapping elsewhere.
+- x = east, north = −z, `ORIGIN` = 126.93, 37.648, 1 unit = 4.4 m. Heights use `VERTICAL` (1.5× exaggeration) and `DATUM_M`.
+- A visit always begins over Wonheung station (`START`) facing Bukhansan (`SUMMIT`, both in `config.js`), whatever the seeds; `CameraRig.takeOff()` picks the spot nearby with the clearest view.
+- Terrain and tracks stay at their true positions. Ruins are deliberately enlarged and may shift up to 90 units (~400 m) to find open ground, so never use them as positional landmarks.
+
+## 3. Build, test, controls
+
+```bash
+npm run dev          # http://localhost:5173; Vite allows one dev server per project
+npm run build        # must finish without errors
+npm run preview      # serve the production build
+npm run fetch-data   # refresh data/ (optional argument: elevation | map | buildings)
+```
+
+There is no automated test suite or linter. After visual changes, run the build, then check in the browser:
+- no console errors or shader warnings;
+- draw calls in the dev console: `soundlines.renderer.info.render.calls`, in several places and with turbo;
+- a look at day, sunset and night (`?time=11`, `?time=18.3`, `?time=0`) and dawn (`?time=6.1`).
+
+`FlightController` can be imported in plain Node for physics checks, and `sculpt.js` for mesh checks: keep `solids`, `contour`, `decay`, `forms/` and `sculpt` free of `three` and the DOM, since they also run in workers.
+
+| Input | Action |
+| --- | --- |
+| 1 / 2 / 3 | Flight (default at start) / Cinematic / Orbit |
+| W, S or ↑, ↓ | Nose down / up (inverted by default; HUD toggle) |
+| A, D or ←, → | Bank and turn |
+| Space (hold) | Turbo |
+| Q / E, Shift | Sink / rise, slow down |
+| Drag, wheel, second finger | Virtual stick, throttle, turbo (Flight) |
+| R / T / P / H | New world seed / new ruin seed / play or pause the day / HUD |
+
+HUD: Time of Day (scrubber, Play/Pause, Dawn, Day, Sunset, Night), wind, speed, seeds, building size, ruin style, decay presets (Fresh, Worn, Ancient, Remnant) and sliders, species and layer toggles.
+URL options: `seed`, `ruins`, `size`, `style`, `collapse`, `erosion`, `burial`, `overgrowth` (0–100), `time`, `mode`, `route`, `d`, `hud=0`.
+
+## 4. Strict rules
+
+- **100% procedural.** Pure Three.js and Vite. No `.glb`, `.png`, HDRI, font or audio files, and no runtime requests to other hosts. Geodata in `data/` is the only input.
+- **Performance.** Strictly under 180 draw calls everywhere, turbo included, at a smooth 60 fps. Use instancing, batching and vertex shaders, not per-object updates. Keep it mobile-browser friendly for on-site use.
+- **Ruins.** Three styles, each from one reference: *ziggurat* (Ur: battered tiers, steady buttresses, three stairs to one gate), *cluster* (Brutalist tower: splayed piers, hooded hollow chambers on a few headings, pyramid outline), *shell* (Harbin Opera House: two leaning domes, lifting sheets, ribbon wall). Orderly compositions only: shared headings, steady spacing, no scattered primitives. Masonry lines (courses, cast joints, tiles) are drawn in the shader, never as textures, and filtered so they fade with distance. No literal modern windows, office lights or formwork stains. At night they stay dark, moonlit silhouettes.
+- **Decay.** `collapse`, `erosion`, `burial`, `overgrowth` (0–1). `DECAY` in `decay.js` holds the defaults the artist chose (0.89, 1, 0.84, 1), which are also the Remnant preset. Decay never changes a design or moves a ruin: placement uses the intact form, and forms draw the same random numbers at any setting. Rubble lies in the fan of the collapse and never on a track.
+- **Distance fields.** Solids must not change faster than one unit per unit (divide steep ones down), or the mesher skips surface. No wall thinner than `g.thin`. Never blend two sets of coordinates in the shader; blend the drawings made from them.
+- **Composition.** Keep open breathing room between ruins and clear, glowing tracks that nothing blocks.
+- **Scale.** The visitor rides a whale-shaped craft the size of a city bus (12 m, 2.7 units). Speeds, cushion height and the gliders in `Creatures.js` follow from that; never speed travel up or enlarge the gliders so that the valley feels small.
+- **Flight.** Airplane-style: inverted pitch, banked turns, Space turbo, and a soft cushion over terrain and ruins. Left/right and up/down answer equally fast. On release the nose swings back once, about 1°, and rests; no repeated bouncing. Must behave the same at any frame rate.
+- **Flora.** Every species, ground shards included, moves continuously; no static plants. A tree keeps one mesh at every distance: never swap it for another tree's shape. New species set `motion` as well as `shading.sway`. Each disc of a disc tree tilts on its own joint (`mb.rock`).
+- **Day and night.** 24 hours in 180 seconds, seamless across midnight. Midday keeps the signature pink-to-cyan sky. Trees glow at night in their own species colour (`swatch`). Each tree keeps its own glow phase and period (4–10 s). Night is dark; the trees light the land through `glowLight()`, never through point lights. Any new material must follow the cycle through the shared uniforms and call `mist(sh)`.
+- **Determinism.** The same seeds must give the same world. Use `src/core/prng.js`, never `Math.random()`, for world generation.

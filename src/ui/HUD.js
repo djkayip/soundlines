@@ -1,0 +1,177 @@
+import { worldToLonLat } from '../data/projection.js';
+import { DATUM_M, RUINS, VERTICAL } from '../config.js';
+import { DECAY, DECAY_PRESETS } from '../ruins/decay.js';
+import { DAY_SECONDS, PRESETS } from '../atmosphere/DayCycle.js';
+
+const MODES = { fly: 'Flight', cinematic: 'Cinematic', orbit: 'Orbit' }; // menu order, and keys 1 to 3
+const STYLE_NAMES = { mixed: 'Mixed', ziggurat: 'Ziggurat', cluster: 'Cluster', shell: 'Shell' };
+const DECAY_NAMES = { collapse: ['Collapse', 'How much has come down'], erosion: ['Erosion', 'Worn edges and fallen facing stone'], burial: ['Burial', 'Sunk and drifted over'], overgrowth: ['Overgrowth', 'Lichen, and trees rooted in the stone'] };
+const HINTS = {
+  cinematic: 'Gliding along the soundlines',
+  orbit: 'Drag to orbit, scroll to zoom, right-drag to pan',
+  fly: 'Drag to steer, scroll for throttle, Q and E to sink and rise, Shift to slow down',
+};
+const LAYERS = [['ruins', 'Ruins'], ['road', 'Roads'], ['rail', 'Metro'], ['water', 'Streams'], ['mountains', 'Ridges'], ['undergrowth', 'Undergrowth'], ['wind', 'Wind streams'], ['creatures', 'Gliders'], ['rings', 'Ring clouds']];
+
+export class HUD {
+  constructor({ world, rig, dataset, onSeed, onWind, onRuins }) {
+    this.world = world; this.rig = rig;
+    const species = world.forest.species.filter((s) => !s.layer);
+    const src = dataset.provenance;
+    this.el = document.createElement('aside');
+    this.el.id = 'hud';
+    this.el.innerHTML = `
+      <button class="toggle" aria-expanded="true" aria-controls="panel" title="Show or hide controls (H)">Controls</button>
+      <div id="panel">
+        <div class="modes" role="group" aria-label="Camera mode">
+          ${Object.entries(MODES).map(([m, label], i) => `<button data-mode="${m}" title="Key ${i + 1}">${label}</button>`).join('')}
+        </div>
+        <p class="hint"></p>
+        <fieldset class="day"><legend>Time of Day<output class="clock"></output></legend>
+          <div class="row"><button type="button" class="play" title="Key P"></button><input type="range" name="hour" min="0" max="24" step="any" aria-label="Hour of the day"></div>
+          <div class="presets" role="group" aria-label="Jump to">${['dawn', 'day', 'sunset', 'night'].map((k) => `<button type="button" data-hour="${k}">${k[0].toUpperCase()}${k.slice(1)}</button>`).join('')}</div>
+        </fieldset>
+        <label class="row">Wind<input type="range" name="wind" min="0" max="2.5" step="0.05" value="1"></label>
+        <label class="row">Speed<input type="range" name="speed" min="0" max="3" step="0.05" value="1"></label>
+        <label class="check"><input type="checkbox" name="invert">Inverted pitch (W noses down)</label>
+        <form class="row seed"><label for="seed">Seed</label><input id="seed" inputmode="numeric" autocomplete="off"><button type="button" data-new title="Key R">New</button></form>
+        <fieldset><legend>Ruins</legend>
+          <label class="row">Building size<input type="range" name="size" min="${RUINS.thresholdRange[0] * 100}" max="${RUINS.thresholdRange[1] * 100}" step="1"><output class="size"></output></label>
+          <p class="note ruin-note"></p>
+          <div class="presets styles" role="group" aria-label="Ruin style">${Object.entries(STYLE_NAMES).map(([k, l]) => `<button type="button" data-style="${k}">${l}</button>`).join('')}</div>
+          <div class="presets ages" role="group" aria-label="State of decay">${Object.keys(DECAY_PRESETS).map((k) => `<button type="button" data-age="${k}">${k}</button>`).join('')}</div>
+          ${Object.entries(DECAY_NAMES).map(([k, [l, t]]) => `<label class="row" title="${t}">${l}<input type="range" data-decay="${k}" min="0" max="100" step="1"><output></output></label>`).join('')}
+          <form class="row seed ruin-seed"><label for="ruin-seed">Ruin seed</label><input id="ruin-seed" inputmode="numeric" autocomplete="off"><button type="button" data-new-ruins title="Key T">New</button></form>
+        </fieldset>
+        <fieldset><legend>Species</legend>${species.map((s) => `<label class="check"><input type="checkbox" data-layer="${s.id}" checked><i style="background:${s.swatch}"></i>${s.label}<output data-count="${s.id}"></output></label>`).join('')}</fieldset>
+        <fieldset class="two"><legend>Layers</legend>${LAYERS.map(([id, l]) => `<label class="check"><input type="checkbox" data-layer="${id}" checked>${l}</label>`).join('')}</fieldset>
+        <dl><dt>Elevation</dt><dd data-src="elevation"></dd><dt>Lines</dt><dd data-src="lines"></dd><dt>Buildings</dt><dd data-src="buildings"></dd><dt>Frame rate</dt><dd class="fps"></dd></dl>
+        <p class="credits" hidden></p><p class="warn" hidden></p>
+      </div>`;
+    this.place = document.createElement('div');
+    this.place.id = 'place';
+    this.place.innerHTML = '<strong></strong><span></span>';
+    this.keys = document.createElement('div');
+    this.keys.id = 'keys';
+    this.keys.innerHTML = matchMedia('(pointer: coarse)').matches ? '<span>Drag to steer, second finger for <kbd class="space">Turbo<i></i></kbd></span>' : '<span><kbd>WASD</kbd> or <kbd>Arrows</kbd> to fly</span><span><kbd class="space">Space<i></i></kbd> Turbo</span>';
+    document.body.append(this.el, this.place, this.keys);
+
+    const $ = (s) => this.el.querySelector(s);
+    this.fps = $('.fps'); this.seedInput = $('#seed'); this.hint = $('.hint');
+    // File names come from disk: set as text, never as markup.
+    for (const k of ['elevation', 'lines', 'buildings']) $(`[data-src=${k}]`).textContent = src[k];
+    if (src.credits.length) { const c = $('.credits'); c.hidden = false; c.textContent = src.credits.join('. '); }
+    if (src.warnings.length) { const w = $('.warn'); w.hidden = false; w.textContent = `Skipped ${src.warnings.join('; ')}`; }
+
+    const toggle = (open = this.el.classList.contains('closed')) => { this.el.classList.toggle('closed', !open); $('.toggle').setAttribute('aria-expanded', open); };
+    $('.toggle').onclick = () => toggle();
+    if (innerWidth < 700) toggle(false);
+    this.el.querySelectorAll('[data-mode]').forEach((b) => { b.onclick = () => this.setMode(b.dataset.mode); });
+    this.el.querySelectorAll('[data-layer]').forEach((c) => { c.onchange = () => world.setLayer(c.dataset.layer, c.checked); });
+    $('[name=wind]').oninput = (e) => onWind(+e.target.value);
+    $('[name=speed]').oninput = (e) => { rig.speed = +e.target.value; };
+    rig.onSpeed = (v) => { $('[name=speed]').value = v; };
+    const invert = $('[name=invert]');
+    invert.checked = rig.flight.invert = recall('invert') !== '0';
+    invert.onchange = () => { rig.flight.invert = invert.checked; recall('invert', invert.checked ? '1' : '0'); };
+
+    // Time of day. Scrubbing holds the clock; letting go hands it back to the cycle if that was running.
+    const { cycle } = world;
+    this.cycle = cycle; this.hour = $('[name=hour]'); this.clock = $('.clock'); this.play = $('.play'); this.scrubbing = false;
+    this.play.onclick = () => { cycle.playing = !cycle.playing; cycle.target = null; };
+    this.hour.oninput = () => { this.scrubbing = cycle.held = true; cycle.seek(+this.hour.value); };
+    const release = () => { this.scrubbing = cycle.held = false; };
+    this.hour.onchange = release; this.hour.addEventListener('pointerup', release); this.hour.addEventListener('pointercancel', release); this.hour.addEventListener('blur', release);
+    this.el.querySelectorAll('[data-hour]').forEach((b) => { b.onclick = () => cycle.seek(PRESETS[b.dataset.hour], true); });
+
+    // Dragging only previews the number; the ruins are recut once, on release, while the old ones stay up.
+    this.size = $('[name=size]'); this.ruinSeed = $('#ruin-seed'); this.decay = [...this.el.querySelectorAll('[data-decay]')];
+    const recut = async (options) => {
+      const note = $('.ruin-note'), mine = (this.recut = (this.recut ?? 0) + 1);
+      note.textContent = 'Recutting the ruins';
+      if (await onRuins(options, (n, of) => { note.textContent = `Recutting the ruins, ${n} of ${of}`; }) && mine === this.recut) this.syncSeed();
+    };
+    this.size.oninput = () => { $('.size').textContent = `Top ${this.size.value}%`; };
+    this.size.onchange = () => recut({ threshold: this.size.value / 100 });
+    for (const d of this.decay) {
+      d.oninput = () => { d.nextElementSibling.textContent = `${d.value}%`; };
+      d.onchange = () => { this.#age(); recut({ decay: this.#decay() }); };
+    }
+    this.el.querySelectorAll('[data-age]').forEach((b) => { b.onclick = () => { this.#showDecay(DECAY_PRESETS[b.dataset.age]); recut({ decay: this.#decay() }); }; });
+    this.el.querySelectorAll('[data-style]').forEach((b) => { b.onclick = () => { this.#press('style', b.dataset.style); recut({ style: b.dataset.style }); }; });
+    const reruin = (seed) => { this.ruinSeed.value = seed; recut({ seed }); };
+    $('.ruin-seed').onsubmit = (e) => { e.preventDefault(); reruin((parseInt(this.ruinSeed.value, 10) || 0) >>> 0); this.ruinSeed.blur(); };
+    const newRuins = () => reruin(Math.floor(Math.random() * 1e6));
+    $('[data-new-ruins]').onclick = newRuins;
+
+    // After a click, hand the keyboard back to the aircraft. Tab focus is left alone.
+    this.el.addEventListener('pointerup', () => setTimeout(() => { const f = document.activeElement; if (this.el.contains(f) && !/numeric/.test(f.inputMode)) f.blur(); }));
+    const reseed = (s) => { onSeed(s); this.syncSeed(); };
+    $('.seed:not(.ruin-seed)').onsubmit = (e) => { e.preventDefault(); reseed(parseInt(this.seedInput.value, 10) || 0); this.seedInput.blur(); };
+    const random = () => reseed(Math.floor(Math.random() * 1e6));
+    $('[data-new]').onclick = random;
+    addEventListener('keydown', (e) => {
+      if (/numeric/.test(e.target.inputMode) || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+      const mode = Object.keys(MODES)[['Digit1', 'Digit2', 'Digit3'].indexOf(e.code)];
+      if (mode) this.setMode(mode);
+      else if (e.code === 'KeyH') toggle();
+      else if (e.code === 'KeyR') random();
+      else if (e.code === 'KeyT') newRuins();
+      else if (e.code === 'KeyP') this.play.click();
+    });
+    this.#showDecay({ ...DECAY, ...world.ruins.decay }); this.#press('style', world.ruins.style);
+    this.setMode(rig.mode); this.syncSeed();
+    this.frames = 0; this.since = performance.now();
+  }
+
+  setMode(mode) {
+    this.rig.setMode(mode);
+    this.hint.textContent = HINTS[mode];
+    this.keys.classList.toggle('on', mode === 'fly');
+    this.el.querySelectorAll('[data-mode]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.mode === mode));
+  }
+
+  #press(kind, value) { this.el.querySelectorAll(`[data-${kind}]`).forEach((b) => b.setAttribute('aria-pressed', b.dataset[kind] === value)); }
+  #decay() { return Object.fromEntries(this.decay.map((d) => [d.dataset.decay, d.value / 100])); }
+  #showDecay(values) { for (const d of this.decay) { d.value = Math.round(values[d.dataset.decay] * 100); d.oninput(); } this.#age(); }
+  /** Light up the preset whose numbers the sliders match, if any. */
+  #age() { const now = this.#decay(); this.#press('age', Object.keys(DECAY_PRESETS).find((k) => Object.entries(DECAY_PRESETS[k]).every(([n, v]) => Math.abs(now[n] - v) < 0.006))); }
+
+  syncSeed() {
+    const { ruins } = this.world, { standing, major, footprints, minArea, minHeight } = ruins.stats;
+    this.seedInput.value = this.world.seed; this.ruinSeed.value = ruins.seed;
+    this.size.value = Math.round(ruins.threshold * 100); this.size.oninput();
+    this.el.querySelector('.ruin-note').textContent = footprints
+      ? `${standing} ruins from ${major.toLocaleString('en')} major buildings: over ${Math.round(minArea).toLocaleString('en')} m²${Number.isFinite(minHeight) ? ` or ${Math.round(minHeight)} m tall` : ''}, out of ${footprints.toLocaleString('en')}`
+      : `${standing} ruins at procedural sites. No footprints in data/`;
+    this.el.querySelectorAll('[data-count]').forEach((o) => { o.textContent = this.world.forest.countOf(o.dataset.count); });
+  }
+
+  update(camera) {
+    this.frames++;
+    const { boost } = this.rig.motion;
+    if (boost !== this.shownBoost) { this.shownBoost = boost; this.keys.style.setProperty('--boost', boost.toFixed(3)); }
+    const { cycle } = this;
+    if (cycle.clock !== this.shownClock) this.clock.textContent = this.shownClock = cycle.clock;
+    if (!this.scrubbing) this.hour.value = cycle.hour;
+    if (cycle.playing !== this.shownPlay) {
+      this.shownPlay = cycle.playing;
+      this.play.textContent = cycle.playing ? 'Pause' : 'Play';
+      this.play.setAttribute('aria-label', cycle.playing ? 'Pause the day' : `Play the day, 24 hours in ${DAY_SECONDS} seconds`);
+    }
+    const now = performance.now();
+    if (now - this.since < 500) return;
+    this.fps.textContent = `${Math.round((this.frames * 1000) / (now - this.since))} fps`;
+    this.frames = 0; this.since = now;
+    const { x, z } = camera.position, [lon, lat] = worldToLonLat(x, z), f = this.world.field;
+    const hub = f.hubs.reduce((a, b) => (Math.hypot(b.x - x, b.z - z) < Math.hypot(a.x - x, a.z - z) ? b : a));
+    const [title, sub] = this.place.children;
+    title.textContent = this.rig.mode === 'cinematic' && this.rig.routeName ? this.rig.routeName : `Near ${hub.name}`;
+    sub.textContent = `${hub.nameKo ?? hub.name}  ${lat.toFixed(4)}° N  ${lon.toFixed(4)}° E  ${Math.round(f.heightAt(x, z) / VERTICAL + DATUM_M)} m`;
+  }
+}
+
+/** Small preference store; private windows may refuse it, which is fine. */
+function recall(key, value) {
+  try { return value === undefined ? localStorage.getItem(`soundlines.${key}`) : localStorage.setItem(`soundlines.${key}`, value); } catch { return null; }
+}

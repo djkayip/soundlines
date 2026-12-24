@@ -1,0 +1,168 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { clamp, smoothstep } from '../core/math.js';
+import { CORE_HALF, FOCUS, START, SUMMIT } from '../config.js';
+import { lonLatToWorld } from '../data/projection.js';
+import { FlightController, FLIGHT, damp } from './FlightController.js';
+import { FlightInput } from './FlightInput.js';
+
+const EYE = 5.4, SPEED = 12, SPACING = 5, LIMIT = CORE_HALF * 1.25;
+const FOV = 62, TURBO_FOV = 78;
+const TAKE_OFF = { height: 34, view: 220, reach: 140 }; // height above the ground, how far ahead no ruin may stand, and how far from the station to look for a spot
+
+/** Owns the camera: flight, cinematic track flythrough, and orbit. */
+export class CameraRig {
+  constructor(camera, dom, field, surfaceAt, soffitAt) {
+    this.camera = camera; this.dom = dom; this.field = field; this.surfaceAt = surfaceAt;
+    this.mode = 'cinematic';
+    this.speed = 1;
+    this.fade = 0;               // 0..1 haze dip used when cutting between routes
+    this.routes = buildRoutes(field);
+    this.route = 0; this.distance = 60;
+    this.blend = null;
+    this.flight = new FlightController(surfaceAt, LIMIT, soffitAt);
+    this.input = new FlightInput(dom, () => this.mode === 'fly');
+    this.calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (this.calm) this.flight.bounce = 0.3;
+    this.motion = { boost: 0, speed: 0, roll: 0, turn: 0 }; // drives the turbo visuals
+    this.shakeTime = 0;
+
+    this.orbit = new OrbitControls(camera, dom);
+    Object.assign(this.orbit, { enabled: false, enableDamping: true, dampingFactor: 0.06, minDistance: 12, maxDistance: 1500, maxPolarAngle: Math.PI * 0.497, zoomSpeed: 0.7 });
+    dom.addEventListener('wheel', (e) => { // in flight the wheel is the throttle
+      if (this.mode !== 'fly') return;
+      e.preventDefault(); this.speed = clamp(this.speed - e.deltaY * 0.0012, 0, 3); this.onSpeed?.(this.speed);
+    }, { passive: false });
+    if (this.routes.length) this.#cinematic(0);
+  }
+
+  get routeName() { return this.routes[this.route]?.name ?? ''; }
+
+  setMode(mode) {
+    if (mode === this.mode) return;
+    const previous = this.mode;
+    this.mode = mode;
+    this.fade = 0;
+    this.input.clear();
+    this.orbit.enabled = mode === 'orbit';
+    const cam = this.camera, fwd = cam.getWorldDirection(new THREE.Vector3());
+    if (mode === 'orbit') {
+      const t = cam.position.clone().addScaledVector(fwd.setY(0).normalize(), 95);
+      t.y = this.field.heightAt(t.x, t.z) + 16;
+      this.orbit.target.copy(t);
+      cam.up.set(0, 1, 0);
+    } else if (mode === 'fly') {
+      this.flight.enter(cam.position, cam.quaternion, previous === 'cinematic' ? SPEED * this.speed : 0);
+    } else {
+      this.blend = { t: 0, pos: cam.position.clone(), quat: cam.quaternion.clone() };
+    }
+  }
+
+  /** Jump the flythrough to a route and distance (used by ?route=&d= links). */
+  seek(route, distance) { this.route = route % this.routes.length; this.distance = distance; this.#cinematic(0); }
+
+  /**
+   * Opening pose in every world: over Wonheung, facing Bukhansan. Of the spots around the
+   * station it takes the one with the most open view of the summit.
+   * @param {{x:number, z:number, r:number, top:number}[]} things  whatever may stand in the way
+   */
+  takeOff(things = []) {
+    const [ox, oz] = lonLatToWorld(START.lon, START.lat), [sx, sz] = lonLatToWorld(SUMMIT.lon, SUMMIT.lat), away = Math.hypot(sx - ox, sz - oz), dx = (sx - ox) / away, dz = (sz - oz) / away;
+    let best = Infinity;
+    for (let on = 0; on <= TAKE_OFF.reach; on += 20) for (let side = -TAKE_OFF.reach; side <= TAKE_OFF.reach; side += 20) {
+      const x = ox + dx * on - dz * side, z = oz + dz * on + dx * side;
+      let y = this.surfaceAt(x, z) + TAKE_OFF.height, cost = Math.hypot(on, side) * 0.0015;
+      for (let d = 0; d <= TAKE_OFF.view; d += SPACING) y = Math.max(y, this.surfaceAt(x + dx * d, z + dz * d) + FLIGHT.clearance);
+      cost += (y - this.field.heightAt(x, z)) * 0.01;
+      for (const o of things) {
+        const ahead = (o.x - x) * dx + (o.z - z) * dz, aside = Math.abs((o.z - z) * dx - (o.x - x) * dz), gap = Math.hypot(ahead, aside);
+        const wide = o.r / gap, off = ahead > 0 ? aside / ahead - wide : 9; // share of the view it takes, and how far off its middle
+        if (gap < o.r + 12) cost += 4;
+        else if (o.top > y) cost += wide * (3 * Math.min(1, ((o.top - y) / gap) * 9) * (1 - smoothstep(0.1, 0.42, off)) + 0.8 * (1 - smoothstep(0.5, 1, off)));
+      }
+      if (cost < best) { best = cost; eye.set(x, y, z); }
+    }
+    this.camera.position.copy(eye); this.camera.quaternion.setFromRotationMatrix(matrix.lookAt(eye, look.set(sx, eye.y + away * 0.02, sz), UP));
+  }
+
+  update(dt) {
+    if (this.mode === 'cinematic') this.#cinematic(dt);
+    else if (this.mode === 'fly') this.#fly(dt);
+    else this.orbit.update(dt);
+    if (this.mode === 'orbit') {
+      const p = this.camera.position;
+      p.x = clamp(p.x, -LIMIT, LIMIT); p.z = clamp(p.z, -LIMIT, LIMIT);
+      p.y = clamp(p.y, this.surfaceAt(p.x, p.z) + FLIGHT.floor, 1100);
+    }
+    this.#ease(dt);
+    this.camera.updateMatrixWorld();
+  }
+
+  /** Lens and turbo state, eased in every mode so leaving flight mid-boost is smooth. */
+  #ease(dt) {
+    const f = this.flight, m = this.motion, flying = this.mode === 'fly';
+    if (flying) Object.assign(m, { boost: f.boost, speed: f.speed, roll: f.roll, turn: -f.yawVel });
+    else for (const k of Object.keys(m)) m[k] -= m[k] * damp(3, dt);
+    if (m.boost < 1e-4) m.boost = 0;
+    const s = m.boost * m.boost * (3 - 2 * m.boost), fov = FOV + (this.calm ? 5 : TURBO_FOV - FOV) * s;
+    if (Math.abs(fov - this.camera.fov) > 1e-3) { this.camera.fov = fov; this.camera.updateProjectionMatrix(); }
+  }
+
+  #cinematic(dt) {
+    const r = this.routes[this.route];
+    if (!r) return;
+    this.distance += dt * SPEED * this.speed;
+    const end = r.length - 90;
+    this.fade = Math.max(smoothstep(end - 26, end, this.distance), 1 - smoothstep(0, 26, this.distance));
+    if (this.blend) this.fade = 0;
+    if (this.distance >= end) { this.route = (this.route + 1) % this.routes.length; this.distance = 0; return this.#cinematic(0); }
+
+    const d = this.distance, cam = this.camera;
+    r.at(d, eye); r.at(d + 34, near); r.at(d + 78, look);
+    const heading = Math.atan2(look.x - eye.x, look.z - eye.z), h2 = Math.atan2(near.x - eye.x, near.z - eye.z);
+    // Breathe: small lateral drift and an occasional rise for a wider view.
+    const sway = Math.sin(d * 0.011) * 2.2, rise = 5.5 * smoothstep(0.55, 1, Math.sin(d * 0.0062 + 1.1));
+    eye.x += Math.cos(heading) * sway; eye.z -= Math.sin(heading) * sway; eye.y += rise;
+    look.y += 7 + rise * 0.5;
+    matrix.lookAt(eye, look, UP);
+    quat.setFromRotationMatrix(matrix);
+    const turn = Math.atan2(Math.sin(heading - h2), Math.cos(heading - h2));
+    quat.multiply(roll.setFromAxisAngle(Z, clamp(turn * 0.5, -0.12, 0.12)));
+    if (this.blend) {
+      const k = (this.blend.t += dt / 2.6), s = smoothstep(0, 1, k);
+      cam.position.lerpVectors(this.blend.pos, eye, s); cam.quaternion.slerpQuaternions(this.blend.quat, quat, s);
+      if (k >= 1) this.blend = null;
+    } else { cam.position.copy(eye); cam.quaternion.copy(quat); }
+  }
+
+  #fly(dt) {
+    const f = this.flight, cam = this.camera;
+    f.throttle = this.speed;
+    f.update(dt, this.input.read());
+    cam.position.copy(f.position); cam.quaternion.copy(f.quaternion);
+    // Aerodynamic shiver: a few hundredths of a degree, added after the physics.
+    const k = this.calm ? 0 : f.boost * f.boost * 0.0011, t = (this.shakeTime += dt);
+    if (k > 1e-6) cam.quaternion.multiply(roll.setFromEuler(euler.set(k * (Math.sin(t * 47) + 0.6 * Math.sin(t * 71.3 + 1)), k * (Math.sin(t * 41.7 + 2) + 0.5 * Math.sin(t * 83 + 4)), k * 1.4 * Math.sin(t * 36.1 + 3)))).normalize();
+  }
+}
+const eye = new THREE.Vector3(), near = new THREE.Vector3(), look = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1);
+const matrix = new THREE.Matrix4(), quat = new THREE.Quaternion(), roll = new THREE.Quaternion(), euler = new THREE.Euler();
+
+/** Longest in-bounds stretch of each major line, smoothed into a gliding path. */
+function buildRoutes(field) {
+  const inside = (p) => Math.max(Math.abs(p.x), Math.abs(p.z)) < CORE_HALF * 0.97;
+  const routes = [], focus = lonLatToWorld(FOCUS.lon, FOCUS.lat);
+  for (const path of field.paths) {
+    let best = [], run = [];
+    for (const p of path.points) { if (inside(p)) { run.push(p); if (run.length > best.length) best = run; } else run = []; }
+    if (best.length < 90) continue;
+    const n = best.length;
+    let y = best.map((_, i) => { let m = -1e9; for (let k = -2; k <= 6; k++) { const q = best[clamp(i + k, 0, n - 1)]; m = Math.max(m, field.heightAt(q.x, q.z)); } return m; });
+    for (let it = 0; it < 3; it++) y = y.map((_, i) => { let s = 0; for (let k = -6; k <= 6; k++) s += y[clamp(i + k, 0, n - 1)]; return s / 13; });
+    const curve = new THREE.CatmullRomCurve3(best.filter((_, i) => i % 4 === 0).map((p, i) => new THREE.Vector3(p.x, Math.max(y[i * 4], field.heightAt(p.x, p.z) - 2) + EYE, p.z)), false, 'centripetal');
+    curve.arcLengthDivisions = Math.min(3000, n);
+    const length = curve.getLength();
+    routes.push({ name: path.name, length, score: (length / path.rank) * (path.kind === 'road' ? 1.6 : 1) / (1 + (Math.hypot(...best.reduce((c, p) => [c[0] + (p.x - focus[0]) / n, c[1] + (p.z - focus[1]) / n], [0, 0])) / 600) ** 2), at: (d, t) => curve.getPointAt(clamp(d / length), t) });
+  }
+  return routes.sort((a, b) => b.score - a.score).slice(0, 6);
+}

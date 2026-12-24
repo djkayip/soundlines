@@ -1,0 +1,90 @@
+# Soundlines
+
+A procedural Three.js world that reinterprets the Gupabal and Jichuk-dong basin
+on the Seoul/Goyang border, scattered with ruins that stand where the area's largest and tallest
+real buildings are. A full day passes every three minutes, and the trees glow after dark. All geometry, colour, sky and motion is generated in
+code; there are no models, textures or HDRIs.
+
+```bash
+npm install
+npm run dev
+```
+
+## Controls
+
+| Key | Action |
+| --- | --- |
+| 1 / 2 / 3 | Flight, cinematic, orbit |
+| W / S or Up / Down | Nose down / up (inverted, like a stick; switch it in the panel) |
+| A / D or Left / Right | Bank and turn |
+| Space (hold) | Turbo |
+| Q / E, Shift | Sink / rise, slow down |
+| R / T | New seed for the living world / for the ruins |
+| P | Play or pause the day |
+| H | Show or hide the panel |
+
+It starts in flight over Wonheung, facing Bukhansan (in orbit, if the system asks for reduced motion). You ride a craft the size of a city bus, at about 220 km/h, or 790 in turbo; the Speed slider goes up to three times that. In flight, dragging works as a stick, the wheel is the throttle, and a second finger is the turbo.
+
+URL options: `?seed=77`, `?ruins=3` (ruin seed), `?size=8` (building threshold in percent),
+`?style=ziggurat|cluster|shell`, `?collapse=89&erosion=100&burial=84&overgrowth=100` (state of the ruins, 0 to 100; these are the defaults),
+`?time=18.3` (hold the clock at that hour), `?mode=fly|cinematic|orbit`, `?route=1&d=900` (start point of the flythrough), `?hud=0` (clean frame for captures).
+
+## Shaping the ruins
+
+The Ruins section of the panel sets how they look. A design never changes with its decay, so the same
+building can be followed from new to remnant. Ruins are recut in the background, which takes a few seconds.
+
+| Control | Effect |
+| --- | --- |
+| Mixed, Ziggurat, Cluster, Shell | One style everywhere, or the one that suits each building's proportions |
+| Fresh, Worn, Ancient, Remnant | Presets for the four sliders below; Remnant is where the world starts |
+| Collapse | How much has come down: the crown, chambers and skin, first on each ruin's weak side, and the rubble below |
+| Erosion | Rounded edges, washed-out walls, fallen facing stone, rain streaks |
+| Burial | How far a ruin has sunk and tilted, and how high the ground has drifted against it |
+| Overgrowth | Lichen, and how many trees root in the stone |
+
+## How it fits together
+
+- `src/data` loads files from `data/` (see `data/README.md`) or falls back to `ProceduralGeo`.
+- `src/terrain/HeightField` splits elevation into a smooth floor and faceted ridges, and answers
+  placement queries (height, slope, distance to tracks and water).
+- `src/flora` grows the trees. `TreeGenome` draws a tree's genes from its seed and site;
+  `Forest` turns the most distinct genomes into archetype geometry, draws every tree from its
+  nearest archetype, and deforms each one individually in the vertex shader. The forest is one batch.
+  A tree has the same mesh at every distance; mesh density is chosen once, lower on touch devices.
+- `src/ruins/siteSelection` keeps the top 20% of footprints by area or height (`RUINS` in `config.js`,
+  or the panel), then `Ruins` stands the most prominent ones apart from each other and clear of the
+  soundlines. A site may shift by up to 400 m to find open ground, and sizes are exaggerated.
+- `src/ruins/sculpt` turns a building into a ruin. A seed made of the building id and the ruin seed gives
+  a genome; one of three forms in `src/ruins/forms` (after the ziggurat of Ur, Brutalist cluster towers and
+  the Harbin Opera House) describes it as solids and voids; `decay` breaks, wears and buries it; `contour`
+  meshes the result with crisp edges and few triangles on flat walls. This runs in a pool of workers.
+  Trees and shards then root in its crevices and terraces.
+- `src/ruins/ruinMaterial` draws brick courses, cast joints, tiles, stairs and rubble in the shader, along
+  with stains and lichen. Lines fade into plain colour with distance.
+- `src/atmosphere/DayCycle` runs 24 hours in 180 seconds. Its `KEYS` list holds the mood of each hour
+  (sky, light, fog, ground, glow) and writes it into `src/core/uniforms.js`, which every shader shares.
+  One light plays sun and moon, changing over while it is dark. It also times the dawn mist (`mist.js`).
+- `src/atmosphere/GlowField` lets the trees light the land at night. Each tree adds a pool of its colour,
+  at its current brightness, to a small map that ground, ridges, ruins and plants sample. One draw call.
+- `src/camera/FlightController` is the flight model, with no DOM or rendering in it. It runs in fixed
+  small steps, so it handles the same at any frame rate. The nose sits on a spring (`FLIGHT.spring`,
+  `damping`, `give`): let go of up or down and it swings back once, just past the line, and rests.
+- `src/core/color.js` authors palette colours as they should look on screen, inverted through ACES.
+
+## Adding a species
+
+Extend `TreeSpecies` in `src/flora/species/`, define `genes`, `suitability(site)` and
+`build(genes, rng, detail, mb)`, set `motion` (twist, pulse, coil, sweep) so it moves in its own way, then
+add it to `species/index.js`. Planting, batching, wind, shadows, night glow (in the species' `swatch` colour) and the HUD toggle follow from that. Call
+`mb.rock(pivot, tier, tilt)` before a part to make it rock on its own joint, as the disc trees do.
+
+## Terrain data
+
+`data/` holds real elevation (Copernicus DEM GLO-30) and OpenStreetMap lines, stations and building
+footprints. Refresh them with `npm run fetch-data`. If you publish the project, keep the credits
+shown in the Controls panel: both licences require attribution.
+
+Heights are exaggerated 1.5×. At 30 m resolution sharp granite summits are smoothed, so Baegundae
+reads about 802 m instead of 836 m. Remove the data files to use the procedural model, whose peaks,
+roads and streams are approximate and hand-placed.

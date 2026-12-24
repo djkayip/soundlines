@@ -1,0 +1,281 @@
+import { BOUNDS, FOCUS } from '../config.js';
+import { ProceduralGeo } from './ProceduralGeo.js';
+import { projectionFor } from './projection.js';
+
+/**
+ * @typedef {Object} ElevationGrid
+ * @property {(lon:number, lat:number) => number|null} sample  metres, null outside the grid
+ * @property {string} source
+ *
+ * @typedef {Object} GeoLine
+ * @property {'road'|'rail'|'water'} kind
+ * @property {string} name
+ * @property {1|2|3} rank        1 = major corridor
+ * @property {[number, number][]} coords   lon/lat, WGS84
+ *
+ * @typedef {Object} Building
+ * @property {string} id
+ * @property {string} name
+ * @property {string} type
+ * @property {number} lon        centre of the footprint, WGS84
+ * @property {number} lat
+ * @property {number} area       footprint, square metres
+ * @property {number} height     metres, 0 when the data does not say
+ * @property {[number, number][]} outline   metres east/north of the centre, not closed
+ *
+ * @typedef {Object} GeoDataset
+ * @property {ElevationGrid|null} elevation
+ * @property {GeoLine[]} lines
+ * @property {Building[]} buildings   every footprint in the data; ruins/siteSelection.js filters them
+ * @property {{name:string,nameKo?:string,lon:number,lat:number,weight:number}[]} hubs
+ * @property {ProceduralGeo} procedural   always present; fills gaps and the far horizon
+ * @property {{elevation:string, lines:string, buildings:string, credits:string[], warnings:string[]}} provenance
+ */
+
+// Vite resolves this at build time, so there are no speculative 404 requests
+// and any file dropped into ./data is picked up in both dev and build.
+const FILES = import.meta.glob('/data/**/*.{json,geojson,tif,tiff}', { query: '?url', import: 'default' });
+
+export class GeoDataLoader {
+  /** @returns {Promise<GeoDataset>} */
+  async load() {
+    const procedural = new ProceduralGeo();
+    const warnings = [], credits = new Set(), lines = [], hubs = [], buildings = [];
+    let elevation = null;
+    const lineSources = [], buildingSources = [];
+
+    for (const [path, resolve] of Object.entries(FILES)) {
+      const file = path.split('/').pop();
+      try {
+        const res = await fetch(await resolve());
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if (/\.tiff?$/i.test(path)) {
+          elevation ??= await parseGeoTiff(await res.arrayBuffer(), file);
+          continue;
+        }
+        const json = await res.json();
+        if (typeof json.attribution === 'string') credits.add(json.attribution);
+        if (json.type === 'FeatureCollection' || json.type === 'Feature') {
+          const before = lines.length, built = buildings.length;
+          parseGeoJson(json, lines, hubs, buildings);
+          if (lines.length > before) lineSources.push(file);
+          if (buildings.length > built) buildingSources.push(file);
+        } else {
+          elevation ??= parseHeightmapJson(json, file);
+        }
+      } catch (err) {
+        console.warn(`[data] skipped ${file}:`, err);
+        warnings.push(`${file}: ${err.message}`);
+      }
+    }
+
+    const stitched = selectLines(stitch(lines.filter((l) => !l.buried || servesStations(l, hubs)))), stations = rankHubs(hubs);
+    return {
+      elevation,
+      lines: stitched.length ? stitched : procedural.lines,
+      hubs: stations.length ? stations : procedural.hubs,
+      buildings,
+      procedural,
+      provenance: {
+        elevation: elevation ? elevation.source : 'procedural model',
+        lines: stitched.length ? lineSources.join(', ') : 'procedural model',
+        buildings: buildings.length ? buildingSources.join(', ') : 'procedural sites',
+        credits: [...credits], warnings,
+      },
+    };
+  }
+}
+
+/* ---------- elevation ---------- */
+
+/** Bilinear sampler over a north-up grid; `toPixel` maps lon/lat to column/row. */
+function makeGrid(data, width, height, noData, toPixel, source) {
+  const valid = (v) => Number.isFinite(v) && v !== noData && v > -500 && v < 9000;
+  return {
+    source,
+    sample(lon, lat) {
+      const [px, py] = toPixel(lon, lat);
+      if (!(px >= 0 && py >= 0 && px <= width - 1 && py <= height - 1)) return null;
+      const x0 = Math.min(px | 0, width - 2), y0 = Math.min(py | 0, height - 2), fx = px - x0, fy = py - y0;
+      const i = y0 * width + x0;
+      const a = data[i], b = data[i + 1], c = data[i + width], d = data[i + width + 1];
+      if (!(valid(a) && valid(b) && valid(c) && valid(d))) return null;
+      return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy;
+    },
+  };
+}
+
+/** { bounds:[w,s,e,n] | {west,south,east,north}, width, height, data } with row 0 = north. */
+function parseHeightmapJson(json, file) {
+  let data = json.data ?? json.heights ?? json.elevations;
+  if (!Array.isArray(data)) throw new Error('not a heightmap: expected a "data" array');
+  const nested = Array.isArray(data[0]);
+  const height = nested ? data.length : json.height;
+  const width = nested ? data[0].length : json.width;
+  data = Float32Array.from(nested ? data.flat() : data, (v) => (v === null ? NaN : v));
+  if (!(width > 1 && height > 1) || data.length !== width * height) {
+    throw new Error(`heightmap has ${data.length} values, expected width × height`);
+  }
+  const b = json.bounds ?? json.bbox ?? [BOUNDS.west, BOUNDS.south, BOUNDS.east, BOUNDS.north];
+  const [w, s, e, n] = Array.isArray(b) ? b : [b.west, b.south, b.east, b.north];
+  return makeGrid(data, width, height, json.noData,
+    (lon, lat) => [((lon - w) / (e - w)) * (width - 1), ((n - lat) / (n - s)) * (height - 1)], file);
+}
+
+async function parseGeoTiff(buffer, file) {
+  const { fromArrayBuffer } = await import('geotiff'); // only fetched when a .tif exists
+  const image = await (await fromArrayBuffer(buffer)).getImage();
+  const keys = image.getGeoKeys() ?? {};
+  const project = projectionFor(keys.ProjectedCSTypeGeoKey ?? keys.GeographicTypeGeoKey ?? 4326);
+  const [ox, oy] = image.getOrigin(), [rx, ry] = image.getResolution();
+  const width = image.getWidth(), height = image.getHeight();
+  const [band] = await image.readRasters({ samples: [0] });
+  return makeGrid(band, width, height, image.getGDALNoData(), (lon, lat) => {
+    const [x, y] = project(lon, lat);
+    return [(x - ox) / rx - 0.5, (y - oy) / ry - 0.5];
+  }, file);
+}
+
+/* ---------- vectors ---------- */
+
+const ROAD_RANK = { motorway: 1, trunk: 1, primary: 1, secondary: 2, tertiary: 3 };
+
+function classify(p) {
+  if (p.kind) return { kind: p.kind, rank: p.rank ?? 2 };
+  if (p.waterway === 'river') return { kind: 'water', rank: 1 };
+  if (p.waterway === 'stream' || p.waterway === 'canal') return { kind: 'water', rank: 3 };
+  if (p.railway === 'subway' || p.railway === 'rail' || p.railway === 'light_rail') return { kind: 'rail', rank: 2 };
+  if (p.highway) {
+    const rank = ROAD_RANK[p.highway];
+    return rank ? { kind: 'road', rank } : null; // footpaths and alleys are left out
+  }
+  return null;
+}
+
+function parseGeoJson(json, lines, hubs, buildings) {
+  for (const f of json.features ?? [json]) {
+    const p = f.properties ?? {}, g = f.geometry;
+    if (!g) continue;
+    if (g.type === 'Point' && (p.hub || p.station === 'subway' || p.railway === 'station')) {
+      hubs.push({ name: p['name:en'] ?? p.name ?? 'Hub', nameKo: p['name:ko'] ?? p.name, lon: g.coordinates[0], lat: g.coordinates[1], weight: p.weight });
+      continue;
+    }
+    if (g.type === 'Polygon' || g.type === 'MultiPolygon') { parseBuilding(f, buildings); continue; }
+    const c = classify(p);
+    if (!c) continue;
+    const parts = g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : [];
+    for (const coords of parts) {
+      if (coords.length < 2) continue;
+      // Long road tunnels should not be draped over the mountain above them.
+      const tunnel = p.tunnel && p.tunnel !== 'no';
+      if (tunnel && p.highway && metres(coords) > 250) continue;
+      if (Math.abs(coords[0][0]) > 180 || Math.abs(coords[0][1]) > 90) throw new Error('GeoJSON must be lon/lat (EPSG:4326)');
+      lines.push({ ...c, buried: Boolean(tunnel && p.railway && p.railway !== 'subway'), name: p['name:en'] ?? p.name ?? '', coords: coords.map((q) => [q[0], q[1]]) });
+    }
+  }
+}
+
+/** Footprint polygons: OSM `building=*`, or any polygon that carries a height or `kind: "building"`. */
+function parseBuilding({ id, properties, geometry: g }, out) {
+  const p = properties ?? {};
+  if ((!p.building || p.building === 'no') && p.kind !== 'building' && p.height === undefined) return;
+  const positive = (v) => (parseFloat(v) > 0 ? parseFloat(v) : 0);
+  const height = positive(p.height) || positive(p['building:levels'] ?? p.levels) * 3.2;
+  for (const [ring] of g.type === 'Polygon' ? [g.coordinates] : g.coordinates) {
+    if (!(ring?.length > 3)) continue;
+    const [lon0, lat0] = ring[0];
+    if (!(Math.abs(lon0) <= 180 && Math.abs(lat0) <= 90)) throw new Error('GeoJSON must be lon/lat (EPSG:4326)');
+    const flat = ring.slice(0, -1).map((q) => [(q[0] - lon0) * 88140, (q[1] - lat0) * 110990]);
+    let twice = 0, cx = 0, cy = 0;
+    flat.forEach(([x, y], i) => { const [u, v] = flat[(i + 1) % flat.length], k = x * v - u * y; twice += k; cx += (x + u) * k; cy += (y + v) * k; });
+    if (!(Math.abs(twice) > 2)) continue;
+    cx /= 3 * twice; cy /= 3 * twice;
+    out.push({
+      id: String(id ?? `${lon0},${lat0}`), name: p['name:en'] ?? p.name ?? '', type: p.building ?? 'yes',
+      lon: lon0 + cx / 88140, lat: lat0 + cy / 110990, area: Math.abs(twice) / 2, height, outline: flat.map(([x, y]) => [x - cx, y - cy]),
+    });
+  }
+}
+
+const KM = 1000, dist = (a, b) => Math.hypot((a[0] - b[0]) * 88140, (a[1] - b[1]) * 110990);
+const metres = (coords) => coords.reduce((s, c, i, a) => (i ? s + dist(c, a[i - 1]) : 0), 0);
+const focusDistance = (c) => dist(c, [FOCUS.lon, FOCUS.lat]);
+
+/** OSM splits lines into many short ways, drawn in either direction; rejoin them. */
+function stitch(lines) {
+  // Rail names change mid-line (Line 3 becomes the Ilsan Line), so match on kind alone.
+  const key = (l, c) => `${l.kind}|${l.kind === 'rail' ? '' : l.name}|${c[0].toFixed(6)},${c[1].toFixed(6)}`;
+  const ends = new Map(), used = new Set();
+  for (const l of lines) for (const c of [l.coords[0], l.coords.at(-1)]) { const k = key(l, c); ends.has(k) ? ends.get(k).push(l) : ends.set(k, [l]); }
+  const unit = (a, b) => { const d = dist(a, b) || 1; return [((b[0] - a[0]) * 88140) / d, ((b[1] - a[1]) * 110990) / d]; };
+  return [...lines].sort((a, b) => metres(b.coords) - metres(a.coords)).flatMap((seed) => {
+    if (used.has(seed)) return [];
+    used.add(seed);
+    let coords = [...seed.coords];
+    for (let side = 0; side < 2; side++) {
+      for (;;) {
+        const tip = coords.at(-1), h = unit(coords.at(-2), tip);
+        let best = null, score = 0.5; // continue only within 60 degrees of straight ahead
+        for (const l of ends.get(key(seed, tip)) ?? []) {
+          if (used.has(l)) continue;
+          const c = dist(l.coords[0], tip) < 1 ? l.coords : [...l.coords].reverse(), d = unit(c[0], c[1]), dot = h[0] * d[0] + h[1] * d[1];
+          if (dot > score) { score = dot; best = [l, c]; }
+        }
+        if (!best) break;
+        used.add(best[0]); coords.push(...best[1].slice(1));
+      }
+      coords.reverse(); // extend the other end, then restore the original direction
+    }
+    return [{ ...seed, coords }];
+  });
+}
+
+/** Keep the network legible: prominent lines near the focus, one per corridor. */
+function selectLines(lines) {
+  const caps = { road: 18, rail: 4, water: 9 }, near = { road: 45, rail: 45, water: 25 };
+  const score = (l) => {
+    const mean = l.coords.reduce((s, c) => s + focusDistance(c), 0) / l.coords.length;
+    return (metres(l.coords) * (4 - l.rank)) / (1 + (mean / (2.6 * KM)) ** 2);
+  };
+  return ['road', 'rail', 'water'].flatMap((kind) => {
+    const kept = [], points = [];
+    const ranked = lines.filter((l) => l.kind === kind && metres(l.coords) > 600).map((l) => ({ l, s: score(l) })).sort((a, b) => b.s - a.s);
+    for (const { l } of ranked) {
+      if (kept.length >= caps[kind]) break;
+      // The second carriageway (or track) of a corridor already drawn is skipped.
+      const pts = densify(l.coords, 40);
+      const shared = pts.filter((p) => points.some((q) => dist(p, q) < near[kind])).length / pts.length;
+      if (shared > 0.55) continue;
+      kept.push(l); points.push(...pts);
+    }
+    return kept;
+  });
+}
+
+function densify(coords, step) {
+  const out = [coords[0]];
+  for (let i = 1; i < coords.length; i++) {
+    const a = coords[i - 1], b = coords[i], n = Math.max(1, Math.ceil(dist(a, b) / step));
+    for (let k = 1; k <= n; k++) out.push([a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]);
+  }
+  return out;
+}
+
+/**
+ * Buried rail surfaces as a soundline only if it is local metro in all but tagging
+ * (the Ilsan Line under Samsong), not an express passing deep below (GTX-A).
+ */
+function servesStations(line, hubs) {
+  const pts = densify(line.coords, 40);
+  const stops = new Set(hubs.filter((h) => pts.some((p) => dist(p, [h.lon, h.lat]) < 150)).map((h) => h.name)).size;
+  return stops >= 2 && metres(line.coords) / stops < 3 * KM; // metro spacing
+}
+
+/** One hub per station; Gupabal and Jichuk lead, the rest fade with distance. */
+function rankHubs(hubs) {
+  const seen = new Set();
+  return hubs.filter((h) => !seen.has(h.name) && seen.add(h.name)).map((h) => {
+    const d = focusDistance([h.lon, h.lat]);
+    return { ...h, weight: h.weight ?? (d < 1.2 * KM ? 1 : Math.max(0.3, 0.75 - d / (12 * KM))) };
+  });
+}
