@@ -113,7 +113,7 @@ export function createFloraMaterial(trees) {
         diffuseColor.rgb *= 1. + bristle * vStyle.x * 2.4 * bristleFade;
         float bodyPx = max(length(dFdx(vBody)), length(dFdy(vBody))), inlay = 0.;
         if (vStyle.w > .5) {
-          vec2 mark = floraMarks(vStyle.w, vBody, bodyPx); inlay = mark.y;
+          vec2 mark = floraMarks(vStyle.w, vBody, bodyPx) * clamp((fract(vStyle.w) - .05) * 2.5, 0., 1.); inlay = mark.y;
           diffuseColor.rgb *= max(.4, 1. + mark.x);
           diffuseColor.rgb = mix(diffuseColor.rgb, max(diffuseColor.rgb, 0.) * 1.25 + vec3(.2, .17, .18), min(1., inlay) * .55);
         }`)

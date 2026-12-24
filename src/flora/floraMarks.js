@@ -1,8 +1,8 @@
 /**
- * Drawn marks for the large trees, at true sizes in metres whatever the tree's own scale:
+ * Drawn marks for all but the smallest trees, at true sizes in metres whatever the tree's own scale:
  * plates of about 22 m, lanes of 3 m, threads of 35 cm and fibres of 6 cm. Each fades before
- * it is smaller than a pixel, so a giant keeps opening up as one comes closer, as a sapling
- * does not. They are abstract on purpose, one language for all: parallel lines that swell,
+ * it is smaller than a pixel, so a giant keeps opening up as one comes closer, while a
+ * small tree shows only the finer ones. They are abstract on purpose, one language for all: parallel lines that swell,
  * break off and start again, like the soundlines on the ground. Only their course differs.
  *   1 ribbon: along the stroke   2 frond: barbs off a midrib
  *   3 cap: pleats that split in two as they spread   4 disc: grooves of a record
@@ -33,6 +33,7 @@ vec2 floraMarks(float kind, vec3 at, float px){
   float big = markSeen(22., px), mid = markSeen(lane, px), thin = markSeen(.35, px), fine = markSeen(.06, px);
   float run = length(vec2(dFdx(x), dFdy(x))) / px, drawn = smoothstep(.12, .45, run); // no lines where the surface hardly crosses them: they would smear
   mid *= drawn; thin *= drawn; big *= drawn;
+  if (kind > 1.5 && kind < 2.5) { mid *= .3; big *= .5; } // blades are narrow: broad lanes would chop them into blocks
   vec2 m = vec2(0.);
   if (big > .01) { float p = plate / 22., i = floor(p), f = p - i; m.x += ((fHash(vec2(i, 3.)) - .5) * .3 + (f - .5) * .16 * smoothstep(0., .06 + px / 22., 1. - f)) * big; }
   if (mid > .01) { vec3 l = markLanes(x, y, lane, px, 1.); m += vec2(l.x * .16 + l.z * .15 + min(l.y, 0.) * .34, max(l.y, 0.)) * mid; }

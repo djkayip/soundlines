@@ -24,7 +24,7 @@ const STATURE = {
   giant: { tall: [250, 440], slim: 0.8, detail: 1.45, age: 0.8 },
   colossus: { tall: [580, 860], slim: 0.6, detail: 1.8, age: 1 },
 };
-const MARKED = new Set(['great', 'giant', 'colossus']); // large enough to carry the drawn marks of floraMarks.js
+const MARKED = [9, 38]; // height in metres at which the drawn marks of floraMarks.js begin, and are at full strength
 const COUNT = { grown: 440, outer: 150, sapling: 1100 };
 const GREAT = 0.1;            // share of the trees in the valley that have grown great
 /** How many giants stand in the planted region and in the ring of open land around it, and how far apart. */
@@ -234,7 +234,7 @@ export class Forest extends THREE.Group {
       data.set([
         ...t.gene, ...t.tint,
         ...[tone.r, tone.g, tone.b].map((v) => Math.max(0, v) / peak), s.night ?? 1,
-        s.streak ?? 0.1, s.glow ?? 0.2, s.fill ?? 0.06, MARKED.has(t.stage) ? s.marks ?? 0 : 0,
+        s.streak ?? 0.1, s.glow ?? 0.2, s.fill ?? 0.06, s.marks && t.height > MARKED[0] ? s.marks + 0.05 + 0.4 * smoothstep(...MARKED, t.height) : 0, // kind of marks, with their strength as the fraction
         m.twist ?? 0, m.pulse ?? 0, m.coil ?? 0, m.sweep ?? 0,
         t.phase, t.period, t.tempo, Math.max(1, t.size ** 0.7), // giants carry finer brush marks for their size
       ], t.id * TREE_TEXELS * 4);
