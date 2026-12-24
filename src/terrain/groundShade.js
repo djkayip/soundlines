@@ -17,7 +17,7 @@ export const GROUND_UNIFORMS = ['uLightDir', 'uKeyed', 'uGround', 'uShade', 'uFi
  * shadow included: it tints rather than darkens. Needs GLSL_NOISE and GLSL_GLOW.
  *
  * Marks of known size tell the eye how large the land is: folds tens of metres wide, dunes
- * of 14 m, cracked plates of 30 and 6 m, wind ripples of 2 m and 45 cm, pebbles of a hand or two. Each fades before it
+ * of 14 m, cracked plates of 13 and 2.4 m, wind ripples of 2 m and 45 cm, pebbles of 1 to 9 cm. Each fades before it
  * is smaller than `px`, the metres one pixel covers, so a new one appears as you come closer.
  */
 export const GLSL_GROUND = /* glsl */`
@@ -47,13 +47,13 @@ vec3 groundMarks(vec2 p, float px) {
   if (big > .01) { float w = along * 2.99 + slNoise(p * .4) * 2.4; m.xy += vec2(.86, .51) * cos(w) * .3 * big; m.z += sin(w) * .08 * big; }
   if (fine > .01) { float w = along * 13.96 + slNoise(p * 1.3) * 3.; m.xy += vec2(.86, .51) * cos(w) * .14 * fine * (.35 + .65 * sand); m.z += (slNoise(p * 5.) - .5) * .12 * fine; }
   // Dry plates, only between the fields of sand.
-  float bare = 1. - smoothstep(.4, .54, zone), dry = bare * slSeen(2.4, px), wide = bare * slSeen(12., px);
-  if (wide > .01) { vec2 c = slPlates(p / 30. + slNoise(p * .07) * .4); float w = .014 + px / 30.; m.z -= (1. - smoothstep(0., w, c.x)) * .34 * wide * min(1., .02 / w); m.z += (c.y - .5) * .07 * wide; }
-  if (dry > .01) { vec2 c = slPlates(p / 6. + slNoise(p * .3) * .35); m.z -= (1. - smoothstep(.0, .035 + px / 6., c.x)) * .3 * dry * min(1., .035 / (px / 6. + .02)); m.z += (c.y - .5) * .07 * dry; }
+  float bare = 1. - smoothstep(.4, .54, zone), dry = bare * slSeen(1., px), wide = bare * slSeen(5., px);
+  if (wide > .01) { vec2 c = slPlates(p / 13. + slNoise(p * .16) * .4); float w = .014 + px / 13.; m.z -= (1. - smoothstep(0., w, c.x)) * .34 * wide * min(1., .02 / w); m.z += (c.y - .5) * .07 * wide; }
+  if (dry > .01) { vec2 c = slPlates(p / 2.4 + slNoise(p * .75) * .35); m.z -= (1. - smoothstep(.0, .035 + px / 2.4, c.x)) * .3 * dry * min(1., .035 / (px / 2.4 + .02)); m.z += (c.y - .5) * .07 * dry; }
   // Pebbles: long facetted stones, lit on one side and throwing a short shadow.
-  float near = slSeen(.5, px);
+  float near = slSeen(.17, px);
   if (near > .01) for (int k = 0; k < 2; k++) {
-    float size = k == 0 ? 1.3 : .42; vec2 q = p / size + float(k) * 5.7, i = floor(q); float h = slHash(i + 17.);
+    float size = k == 0 ? .46 : .15; vec2 q = p / size + float(k) * 5.7, i = floor(q); float h = slHash(i + 17.);
     if (h < .7) continue;
     float r = .05 + .13 * fract(h * 13.3) * fract(h * 7.1), a = h * 90.; mat2 turn = mat2(cos(a), sin(a), -sin(a), cos(a));
     vec2 d = q - i - .3 - .4 * vec2(fract(h * 31.1), fract(h * 77.7)), e = turn * d, s = turn * (d + uLightDir.xz * r * .8);

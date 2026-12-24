@@ -8,8 +8,8 @@ import { CORE_HALF } from '../config.js';
 import { GLSL_GLOW } from '../atmosphere/GlowField.js';
 import { mist } from '../atmosphere/mist.js';
 
-const FORMS = 5, TILE = 400, FIELD_COUNT = 42000, VIEW = 820;
-const SPROUTS = 250000, NURSERY = 200, NEAR = 230; // plants of 10 cm to 1 m: how many, size of their tiles, and the distance by which they have shrunk away
+const FORMS = 5, TILE = 400, FIELD_COUNT = 34000, VIEW = 820;
+const SPROUTS = 165000, NURSERY = 200, NEAR = 230; // plants of 10 cm to 1 m: how many, size of their tiles, and the distance by which they have shrunk away
 
 /**
  * Tens of thousands of coral buds and pale shards. All five shard forms travel in one

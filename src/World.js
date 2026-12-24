@@ -5,6 +5,7 @@ import { shared } from './core/uniforms.js';
 import { HeightField } from './terrain/HeightField.js';
 import { Terrain } from './terrain/Terrain.js';
 import { Soundlines } from './terrain/Soundlines.js';
+import { Rocks } from './terrain/Rocks.js';
 import { Ruins } from './ruins/Ruins.js';
 import { Forest } from './flora/Forest.js';
 import { Undergrowth } from './flora/Undergrowth.js';
@@ -72,7 +73,7 @@ export class World {
   }
 
   regenerate(seed = this.seed) {
-    for (const o of [this.forest, this.undergrowth, this.rings, this.wind, this.creatures, this.sky]) {
+    for (const o of [this.forest, this.undergrowth, this.rocks, this.rings, this.wind, this.creatures, this.sky]) {
       if (!o) continue;
       this.scene.remove(o);
       o.dispose ? o.dispose() : (o.geometry.dispose(), o.material.dispose());
@@ -82,11 +83,12 @@ export class World {
     this.forest.onChange = () => { this.poolsStale = true; };
     this.poolsStale = true;
     this.undergrowth = new Undergrowth(this.field, this.forest.trees, seed, this.ruins);
+    this.rocks = new Rocks(this.field, seed, this.ruins);
     this.sky = new SkyDome(seed);
     this.rings = new RingClouds(seed, this.field);
     this.wind = new WindStreams(seed, this.forest.trees, this.field, (x, z) => this.surfaceAt(x, z, 1e4));
     this.creatures = new Creatures(seed, this.field, (x, z) => this.surfaceAt(x, z, 1e4));
-    this.scene.add(this.sky, this.forest, this.undergrowth, this.rings, this.wind, this.creatures);
+    this.scene.add(this.sky, this.forest, this.undergrowth, this.rocks, this.rings, this.wind, this.creatures);
     for (const [layer, on] of this.visibility) this.setLayer(layer, on);
   }
 
@@ -108,7 +110,7 @@ export class World {
     this.cycle.update(elapsed);
     this.rings.material.emissive.copy(this.cycle.ring);
     shared.uTime.value = this.time;
-    this.undergrowth.update(camera);
+    this.undergrowth.update(camera); this.rocks.update(camera);
     this.rings.update(this.time);
     this.wind.update(dt);
     this.creatures.update(this.time);
