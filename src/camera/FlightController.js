@@ -6,13 +6,14 @@ export const damp = (k, dt) => 1 - Math.exp(-k * dt);
 
 /**
  * The craft is a whale of 7 to 8 m, and a unit is a metre, so these are true speeds:
- * cruising is 220 km/h, about 8 lengths a second.
+ * cruising is 147 km/h, about 5 lengths a second.
  */
 export const FLIGHT = {
-  cruise: 61, turbo: 150, slow: 19.5,       // metres per second: 220, 540 and 70 km/h
+  cruise: 40.7, turbo: 150, slow: 19.5,     // metres per second: 147, 540 and 70 km/h
   climb: 34,                                // straight up or down, on Q and E
-  pitchRate: 0.98, pitchLimit: 1.12,        // radians; well short of straight up or down
-  spring: 12, damping: 0.45, give: 0.098,    // let go of up or down and the nose swings back once, just past its line, and rests
+  pitchRate: 1.12, pitchLimit: 1.12,        // radians; well short of straight up or down
+  nod: [6.5, 14],                           // how briskly the nose takes up a push, and lets go of it: eases in and out
+  spring: 9, damping: 0.45, give: 0.14,      // let go of up or down and the nose swings back once, just past its line, and rests
   bank: 0.8, turnGain: 0.57,                // full bank (46 degrees), and yaw rate per radian of bank: 26 degrees a second
   roll: 4,                                  // how briskly it leans over: eases in and out, there in about 1.2 s
   cushion: [2.5, 4, 8],                     // height it settles at over open ground when slow, cruising and in turbo
@@ -49,7 +50,7 @@ export class FlightController {
 
   reset() {
     this.yaw = this.pitch = this.roll = this.rollVel = 0;
-    this.pitchVel = this.flex = this.flexVel = this.yawVel = this.speed = this.lift = this.boost = 0;
+    this.pitchVel = this.pitchAcc = this.flex = this.flexVel = this.yawVel = this.speed = this.lift = this.boost = 0;
   }
 
   /** Take over from any camera pose, keeping its bank so nothing snaps. */
@@ -88,7 +89,9 @@ export class FlightController {
     const nose = clamp(push, -1, 1) * (this.invert ? -1 : 1);
     let rate = nose * F.pitchRate * (1 - 0.25 * this.boost);
     if (rate * this.pitch > 0) rate *= 1 - smoothstep(0.7, 1, Math.abs(this.pitch) / F.pitchLimit);
-    this.pitchVel += (rate - this.pitchVel) * damp(Math.abs(nose) > 0.02 ? 10 : 18, h);
+    // Like the lean below, the rate itself is eased in and out, a little quicker than the lean.
+    const nod = F.nod[Math.abs(nose) > 0.02 ? 0 : 1], lag = this.pitchVel - rate, surge = this.pitchAcc + nod * lag, fall = Math.exp(-nod * h);
+    this.pitchVel = rate + (lag + surge * h) * fall; this.pitchAcc = (this.pitchAcc - nod * surge * h) * fall;
     this.pitch += this.pitchVel * h;
     // On top of that the airframe flexes: the nose leans into a push, and on release a
     // spring swings it back, once, a little past the line. The lean follows the turn rate
@@ -156,7 +159,7 @@ export class FlightController {
   }
 
   #pose() {
-    const ok = [this.yaw, this.pitch, this.flex, this.roll, this.rollVel, this.speed, this.lift, this.position.x, this.position.y, this.position.z].every(Number.isFinite);
+    const ok = [this.yaw, this.pitch, this.pitchVel, this.pitchAcc, this.flex, this.roll, this.rollVel, this.speed, this.lift, this.position.x, this.position.y, this.position.z].every(Number.isFinite);
     if (!ok) { this.reset(); this.position.copy(this.safe ?? this.position.set(0, 120, 0)); } // never hand a broken pose to the renderer
     (this.safe ??= new THREE.Vector3()).copy(this.position);
     this.yaw = Math.atan2(Math.sin(this.yaw), Math.cos(this.yaw));

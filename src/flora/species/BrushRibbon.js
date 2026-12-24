@@ -11,7 +11,7 @@ const Y = new Vector3(0, 1, 0);
 export class BrushRibbon extends TreeSpecies {
   id = 'brush'; label = 'Bifurcated brush'; swatch = '#f04a1e'; share = 0.8;
   motion = { sweep: 0.13, twist: 0.05 };
-  shading = { sway: 1.5, streak: 0.025, glow: 0.3, night: 1 };
+  shading = { marks: 1, sway: 1.5, streak: 0.025, glow: 0.3, night: 1 };
 
   constructor() {
     super({

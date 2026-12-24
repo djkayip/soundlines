@@ -23,7 +23,7 @@ npm run dev
 | P | Play or pause the day |
 | H | Show or hide the panel |
 
-It starts in flight, 5 m above a road by Wonheung station, facing Bukhansan (in orbit, if the system asks for reduced motion). You ride a craft 7 to 8 m long, at about 220 km/h, or 540 in turbo; the Speed slider goes up to three times that. In flight, dragging works as a stick, the wheel is the throttle, and a second finger is the turbo.
+It starts in flight, 5 m above a road by Wonheung station, facing Bukhansan (in orbit, if the system asks for reduced motion). You ride a craft 7 to 8 m long, at about 147 km/h, or 540 in turbo; the Speed slider goes up to three times that. In flight, dragging works as a stick, the wheel is the throttle, and a second finger is the turbo.
 
 URL options: `?seed=77`, `?ruins=3` (ruin seed), `?size=8` (building threshold in percent),
 `?style=ziggurat|cluster|shell`, `?collapse=89&erosion=100&burial=84&overgrowth=100` (state of the ruins, 0 to 100; these are the defaults),

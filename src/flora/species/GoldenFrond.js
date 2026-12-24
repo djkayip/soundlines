@@ -9,7 +9,7 @@ const GOLD = gradient([[0, '#8f4a08'], [0.25, '#c4720a'], [0.5, '#e6960e'], [0.7
 export class GoldenFrond extends TreeSpecies {
   id = 'frond'; label = 'Windswept golden frond'; swatch = '#f5b21a'; share = 1.5;
   motion = { twist: 0.06 };
-  shading = { sway: 2.6, streak: 0.24, glow: 0.45, night: 1 };
+  shading = { marks: 2, sway: 2.6, streak: 0.24, glow: 0.45, night: 1 };
   windAligned = true;
 
   constructor() {

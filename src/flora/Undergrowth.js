@@ -9,15 +9,18 @@ import { GLSL_GLOW } from '../atmosphere/GlowField.js';
 import { mist } from '../atmosphere/mist.js';
 
 const FORMS = 5, TILE = 400, FIELD_COUNT = 42000, VIEW = 820;
+const SPROUTS = 250000, NURSERY = 200, NEAR = 230; // plants of 10 cm to 1 m: how many, size of their tiles, and the distance by which they have shrunk away
 
 /**
  * Tens of thousands of coral buds and pale shards. All five shard forms travel in one
- * geometry and each instance picks its own, so a tile costs a single draw call.
+ * geometry and each instance picks its own, so a tile costs a single draw call. Among them
+ * grow far more sprouts, a hand to a hip high, drawn only close by.
  */
 export class Undergrowth extends THREE.Group {
   constructor(field, trees, seed, ruins) {
     super();
     this.name = 'undergrowth';
+    this.field = field;
     const rng = new RNG(hashSeed(seed, 'under')), patch = new Noise2D(hashSeed(seed, 'patch'));
     this.variants = Array.from({ length: FORMS }, (_, i) => shard(new RNG(hashSeed(seed, 'shard', i)), i));
     this.material = new THREE.MeshLambertMaterial({ flatShading: true, side: THREE.DoubleSide });
@@ -47,19 +50,21 @@ export class Undergrowth extends THREE.Group {
     const tiles = new Map(), M = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), S = new THREE.Vector3(), P = new THREE.Vector3();
     this.total = 0;
 
-    const put = (x, z, scale, y = null) => {
+    const put = (x, z, scale, y = null, sprout = false) => {
       if (y === null) {
-        if (Math.max(Math.abs(x), Math.abs(z)) > CORE_HALF - 10 || field.distToTrack(x, z) < 14 || field.distToWater(x, z) < 11 || field.isMountain(x, z) || ruins.blocked(x, z)) return;
+        if (Math.max(Math.abs(x), Math.abs(z)) > CORE_HALF - 10 || field.distToTrack(x, z) < (sprout ? 6.5 : 14) || field.distToWater(x, z) < (sprout ? 8 : 11) || field.isMountain(x, z) || ruins.blocked(x, z)) return false;
       }
-      const key = `${Math.floor(x / TILE)},${Math.floor(z / TILE)},${y === null ? 0 : 1}`;
-      const s = scale * (0.55 + 1.1 * rng.next() ** 2);
+      const size = sprout ? NURSERY : TILE, key = `${Math.floor(x / size)},${Math.floor(z / size)},${sprout ? 2 : y === null ? 0 : 1}`;
+      const s = sprout ? 0.08 + 0.55 * rng.next() ** 2.2 : scale * (0.3 + 1.9 * rng.next() ** 2.5); // many small, few large
       e.set(rng.bell() * 0.3, rng.next() * 6.28, rng.bell() * 0.3);
       M.compose(P.set(x, (y ?? field.heightAt(x, z)) - 0.15 * s, z), q.setFromEuler(e), S.set(s * rng.range(0.8, 1.3), s * rng.range(0.6, 1.25), s));
       let w = rng.next() * totalW, c = 0;
       while ((w -= colors[c][1]) > 0) c++;
-      if (!tiles.has(key)) tiles.set(key, []);
-      tiles.get(key).push([M.clone(), colors[c][0].clone().multiplyScalar(rng.range(0.85, 1.12)), rng.int(0, FORMS - 1)]);
+      if (!tiles.has(key)) tiles.set(key, { matrix: [], color: [], form: [] });
+      const tile = tiles.get(key), v = rng.range(0.85, 1.12), { r, g, b } = colors[c][0];
+      tile.matrix.push(...M.elements); tile.color.push(r * v, g * v, b * v); tile.form.push(rng.int(0, FORMS - 1) + (sprout ? 8 : 0));
       this.total++;
+      return true;
     };
     const skirt = (x, z, n, r0, reach, scale = 1.25) => { for (let i = 0; i < n; i++) { const a = rng.next() * 6.28, r = r0 + rng.next() ** 1.6 * reach; put(x + Math.cos(a) * r, z + Math.sin(a) * r, scale); } };
 
@@ -81,31 +86,46 @@ export class Undergrowth extends THREE.Group {
       if (!rng.chance(d)) continue;
       put(x, z, 1.05); i++;
     }
+    // Sprouts come up in beds: at the feet of trees, along the tracks and in the open.
+    const tracks = field.paths.filter((p) => p.kind !== 'water'), feet = trees.filter((t) => Math.max(Math.abs(t.position.x), Math.abs(t.position.z)) < CORE_HALF);
+    for (let i = 0, tries = 0; i < SPROUTS && tries < SPROUTS; tries++) {
+      const where = rng.next(), a = rng.next() * 6.28;
+      let x = rng.range(-CORE_HALF, CORE_HALF), z = rng.range(-CORE_HALF, CORE_HALF);
+      if (where < 0.62 && tracks.length) { const q = rng.pick(rng.pick(tracks).points), d = 8 + 62 * rng.next() ** 1.5; x = q.x + Math.cos(a) * d; z = q.z + Math.sin(a) * d; }
+      else if (where < 0.76 && feet.length) { const t = rng.pick(feet), d = t.foot + rng.range(1, 14); x = t.position.x + Math.cos(a) * d; z = t.position.z + Math.sin(a) * d; }
+      if (Math.max(Math.abs(x), Math.abs(z)) > CORE_HALF) continue;
+      const spread = rng.range(1.5, 9);
+      for (let n = rng.int(6, 26); n > 0; n--) { const r = spread * rng.next() ** 0.8, b = rng.next() * 6.28; if (put(x + Math.cos(b) * r, z + Math.sin(b) * r, 1, null, true)) i++; }
+    }
 
     this.tiles = [...tiles].map(([key, items]) => {
-      const [tx, tz, terrace] = key.split(',').map(Number), geometry = this.#stack(items);
-      const mesh = new THREE.InstancedMesh(geometry, this.material, items.length);
-      items.forEach(([m, c], i) => { mesh.setMatrixAt(i, m); mesh.setColorAt(i, c); });
+      const [tx, tz, kind] = key.split(',').map(Number), geometry = this.#stack(items.form), sprout = kind === 2, size = sprout ? NURSERY : TILE;
+      const mesh = new THREE.InstancedMesh(geometry, this.material, items.form.length);
+      mesh.instanceMatrix.array.set(items.matrix);
+      mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(items.color), 3);
       mesh.computeBoundingSphere();
       mesh.receiveShadow = true;
       mesh.customDepthMaterial = this.depthMaterial;
-      mesh.userData.center = new THREE.Vector3((tx + 0.5) * TILE, 0, (tz + 0.5) * TILE);
-      (terrace ? this.terraces : this).add(mesh);
+      mesh.userData.center = new THREE.Vector3((tx + 0.5) * size, 0, (tz + 0.5) * size);
+      mesh.userData.sprout = sprout;
+      (kind === 1 ? this.terraces : this).add(mesh);
       return mesh;
     });
   }
 
   /** Form 0 is `position`; the others ride along as extra attributes shared by every tile. */
-  #stack(items) {
+  #stack(form) {
     const g = new THREE.BufferGeometry();
     this.variants.forEach((v, i) => g.setAttribute(i ? `aForm${i}` : 'position', v));
-    g.setAttribute('aForm', new THREE.InstancedBufferAttribute(Float32Array.from(items, (it) => it[2]), 1));
+    g.setAttribute('aForm', new THREE.InstancedBufferAttribute(new Float32Array(form), 1));
     return g;
   }
 
   update(camera) {
+    const above = camera.position.y - this.field.heightAt(camera.position.x, camera.position.z);
     for (const m of this.tiles) {
       const d = Math.hypot(m.userData.center.x - camera.position.x, m.userData.center.z - camera.position.z);
+      if (m.userData.sprout) { m.visible = Math.hypot(d, above) < NEAR + NURSERY * 0.71; continue; }
       m.visible = d < VIEW + Math.max(0, camera.position.y) * 1.5;
       m.castShadow = d < 360;
     }
@@ -119,7 +139,8 @@ const pickForm = (sh) => {
   for (const k of ['uTime', 'uWind', 'uWindDir']) sh.uniforms[k] = shared[k];
   sh.vertexShader = sh.vertexShader
     .replace('#include <common>', '#include <common>\nattribute vec3 aForm1, aForm2, aForm3, aForm4; attribute float aForm;\nuniform float uTime, uWind; uniform vec2 uWindDir;')
-    .replace('#include <begin_vertex>', `vec3 transformed = aForm < .5 ? position : aForm < 1.5 ? aForm1 : aForm < 2.5 ? aForm2 : aForm < 3.5 ? aForm3 : aForm4;
+    .replace('#include <begin_vertex>', `float kind = mod(aForm + .5, 8.); vec3 transformed = kind < 1. ? position : kind < 2. ? aForm1 : kind < 3. ? aForm2 : kind < 4. ? aForm3 : aForm4;
+      if (aForm > 7.5) transformed *= 1. - smoothstep(${(NEAR * 0.6).toFixed(1)}, ${NEAR.toFixed(1)}, distance(cameraPosition, instanceMatrix[3].xyz)); // sprouts shrink away before their tile goes
       vec3 shardForm = transformed;
       vec2 shardAt = instanceMatrix[3].xz; float shardSeed = fract(sin(dot(shardAt, vec2(12.9898, 78.233))) * 43758.5453), sp = shardSeed * 6.2832;
       float up = max(transformed.y, 0.), gust = .5 + .5 * sin(uTime * .7 - dot(shardAt, uWindDir) * .012), rate = 1.3 + 1.4 * shardSeed;

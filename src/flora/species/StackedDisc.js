@@ -14,7 +14,7 @@ const PALETTES = [
 export class StackedDisc extends TreeSpecies {
   id = 'disc'; label = 'Stacked-disc canopy'; swatch = '#ffa8b8'; share = 1.25; archetypes = 16;
   motion = { twist: 0.04 };
-  shading = { sway: 0.4, streak: 0.03, glow: 0.12, fill: 0.1, night: 0.62 };
+  shading = { marks: 4, sway: 0.4, streak: 0.03, glow: 0.12, fill: 0.1, night: 0.62 };
 
   constructor() {
     super({

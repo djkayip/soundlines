@@ -10,7 +10,7 @@ const TEAL = gradient([[0, '#0f6f8e'], [0.3, '#2597b4'], [0.6, '#5fc1d3'], [0.85
 export class CloudCap extends TreeSpecies {
   id = 'cap'; label = 'Folded cloud-cap'; swatch = '#8fc3e0'; share = 0.5; archetypes = 9;
   motion = { pulse: 0.085 };
-  shading = { sway: 0.9, streak: 0.06, glow: 0.15, fill: 0.14, night: 0.75 };
+  shading = { marks: 3, sway: 0.9, streak: 0.06, glow: 0.15, fill: 0.14, night: 0.75 };
 
   constructor() {
     super({

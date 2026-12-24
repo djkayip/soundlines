@@ -10,7 +10,7 @@ const WHITE = C('#f4e6ee', 0.75), PEACH = C('#ff9a5e', 0.75);
 export class HelicalRibbon extends TreeSpecies {
   id = 'helical'; label = 'Helical ribbon'; swatch = '#ff6428'; share = 0.95;
   motion = { coil: 0.1, twist: 0.03 };
-  shading = { sway: 1, streak: 0.02, glow: 0.3, night: 1 };
+  shading = { marks: 1, sway: 1, streak: 0.02, glow: 0.3, night: 1 };
 
   constructor() {
     super({

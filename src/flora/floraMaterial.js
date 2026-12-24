@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLSL_GLOW } from '../atmosphere/GlowField.js';
+import { GLSL_MARKS } from './floraMarks.js';
 import { mist } from '../atmosphere/mist.js';
 import { shared } from '../core/uniforms.js';
 
@@ -84,7 +85,7 @@ export function createFloraMaterial(trees) {
       .replace('#include <common>', `#include <common>
         attribute vec3 aFront, aBack; attribute vec2 aSt;
         centroid varying vec3 vFrontC, vBackC; varying vec2 vSt; varying vec2 vLife; varying vec3 vPlace, vPlaceN;
-        varying vec4 vStyle, vSignature; varying vec2 vRhythm; ${PARS}`)
+        varying vec4 vStyle, vSignature; varying vec2 vRhythm; varying vec3 vBody; ${PARS}`)
       .replace('#include <batching_vertex>', LOAD)
       .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = floraTwist(aHinge.w > .5 ? floraRock() * normal : normal, floraTorsion());')
       .replace('#include <begin_vertex>', `vec3 transformed = floraDeform(position);
@@ -92,21 +93,30 @@ export function createFloraMaterial(trees) {
         vFrontC = mix(aFront * tint.rgb, vec3(1.02, .95, .98), tint.w);
         vBackC = mix(aBack * tint.rgb, vec3(1.02, .95, .98), tint.w); vSt = aSt * treeData(treeId, 5).w; vLife = aFlex;
         vSignature = treeData(treeId, 2); vStyle = treeData(treeId, 3); vRhythm = treeData(treeId, 5).xy;
+        vec3 grown = vec3(length(treeMatrix[0].xyz), length(treeMatrix[1].xyz), 0.); // its size, to turn the mesh's units into metres
+        vBody = vStyle.w < 2.5 ? vec3(aSt * (grown.x + grown.y) * .5, 0.) : (position - aHinge.xyz) * grown.xyx;
         vPlace = (treeMatrix * vec4(transformed, 1.)).xyz; vPlaceN = mat3(treeMatrix) * objectNormal;`);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
         centroid varying vec3 vFrontC, vBackC; varying vec2 vSt; varying vec2 vLife; varying vec3 vPlace, vPlaceN;
-        varying vec4 vStyle, vSignature; varying vec2 vRhythm; // style: streak, backlight, pigment
+        varying vec4 vStyle, vSignature; varying vec2 vRhythm; varying vec3 vBody; // style: streak, backlight, pigment, kind of marks
         uniform float uLit, uTime, uFill, uGlow; ${GLSL_GLOW}
         float fHash(vec2 p){ vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
         float fNoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f);
-          return mix(mix(fHash(i), fHash(i+vec2(1,0)), f.x), mix(fHash(i+vec2(0,1)), fHash(i+vec2(1,1)), f.x), f.y); }`)
+          return mix(mix(fHash(i), fHash(i+vec2(1,0)), f.x), mix(fHash(i+vec2(0,1)), fHash(i+vec2(1,1)), f.x), f.y); }
+        ${GLSL_MARKS}`)
       .replace('#include <color_fragment>', `
         diffuseColor.rgb = gl_FrontFacing ? vFrontC : vBackC;
         // Long bristle marks running with the stroke; faded out before they can alias.
         float bristleFade = 1. - smoothstep(.25, 1.2, fwidth(vSt.y) * 5.);
         float bristle = fNoise(vec2(vSt.x * .16, vSt.y * 5.)) * .65 + fNoise(vec2(vSt.x * .4, vSt.y * 13.)) * .35 - .5;
-        diffuseColor.rgb *= 1. + bristle * vStyle.x * 2.4 * bristleFade;`)
+        diffuseColor.rgb *= 1. + bristle * vStyle.x * 2.4 * bristleFade;
+        float bodyPx = max(length(dFdx(vBody)), length(dFdy(vBody))), inlay = 0.;
+        if (vStyle.w > .5) {
+          vec2 mark = floraMarks(vStyle.w, vBody, bodyPx); inlay = mark.y;
+          diffuseColor.rgb *= max(.4, 1. + mark.x);
+          diffuseColor.rgb = mix(diffuseColor.rgb, max(diffuseColor.rgb, 0.) * 1.25 + vec3(.2, .17, .18), min(1., inlay) * .55);
+        }`)
       .replace('#include <opaque_fragment>', `
         #if NUM_DIR_LIGHTS > 0
           float through = max(-dot(normal, directionalLights[0].direction), 0.);
@@ -119,7 +129,7 @@ export function createFloraMaterial(trees) {
           vec3 pig = max(diffuseColor.rgb, 0.); float lum = dot(pig, vec3(.3, .5, .2));
           vec3 own = max(mix(vec3(lum), pig, 1.65), 0.) * mix(vec3(1.), vSignature.rgb, .5);
           float beat = glowBeat(uTime, vRhythm.x - vLife.x * .14, vRhythm.y), rim = pow(1. - abs(dot(normal, normalize(vViewPosition))), 2.);
-          outgoingLight += own * uGlow * vSignature.w * beat * (.26 + .62 * vLife.x * vLife.x + .5 * vLife.y + .95 * rim);
+          outgoingLight += own * uGlow * vSignature.w * beat * (1. + .8 * inlay) * (.26 + .62 * vLife.x * vLife.x + .5 * vLife.y + .95 * rim);
           // Light arriving from neighbours, on the side that faces them.
           vec3 out3 = normalize(vPlaceN) * (gl_FrontFacing ? 1. : -1.);
           outgoingLight += (pig + .12) * glowLight(vPlace + vec3(out3.x, 0., out3.z) * 15., out3) * uGlow * .5 * (1. - .55 * vLife.x);
