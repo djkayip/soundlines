@@ -2,11 +2,12 @@ import * as THREE from 'three';
 import { RNG, hashSeed } from '../core/prng.js';
 import { C } from '../core/color.js';
 import { shared } from '../core/uniforms.js';
-import { CORE_HALF } from '../config.js';
+import { beyond } from '../core/math.js';
+import { CORE } from '../config.js';
 import { GLSL_GLOW } from '../atmosphere/GlowField.js';
 import { mist } from '../atmosphere/mist.js';
 
-const FORMS = 4, TILE = 300, VIEW = 520, GROUPS = 5200; // groups of stones: a larger one and what broke off it
+const FORMS = 4, TILE = 300, VIEW = 520, GROUPS = 12500; // groups of stones: a larger one and what broke off it
 const TONES = ['#e6d8b8', '#d3c3a0', '#bdb49c', '#efe7d4', '#a9a48f']; // dry sand and bone: neither the plum of the hills nor the coral of the plants
 
 /** Low-poly stones of 10 cm to 2.5 m lying about the valley floor, thickest under the hills, by the streams and around the ruins. */
@@ -32,7 +33,7 @@ export class Rocks extends THREE.Group {
 
     const tiles = new Map(), M = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), scale = new THREE.Vector3(), at = new THREE.Vector3();
     const put = (x, z, s, tone) => {
-      if (Math.max(Math.abs(x), Math.abs(z)) > CORE_HALF - 10 || field.distToTrack(x, z) < 8 + s || field.distToWater(x, z) < 5 || field.isMountain(x, z) || ruins.blocked(x, z)) return;
+      if (beyond(x, z, CORE) > -10 || field.distToTrack(x, z) < 8 + s || field.distToWater(x, z) < 5 || field.isMountain(x, z) || ruins.blocked(x, z)) return;
       e.set(rng.bell() * 0.35, rng.next() * 6.28, rng.bell() * 0.35);
       M.compose(at.set(x, field.heightAt(x, z) - s * 0.08, z), q.setFromEuler(e), scale.set(s * rng.range(0.8, 1.35), s * rng.range(0.5, 0.95), s));
       const key = `${Math.floor(x / TILE)},${Math.floor(z / TILE)}`, v = rng.range(0.88, 1.08);
@@ -41,7 +42,7 @@ export class Rocks extends THREE.Group {
     };
     for (let i = 0; i < GROUPS; i++) {
       const where = rng.next(), a = rng.next() * 6.28;
-      let x = rng.range(-CORE_HALF, CORE_HALF), z = rng.range(-CORE_HALF, CORE_HALF);
+      let x = rng.range(-CORE.x, CORE.x), z = rng.range(-CORE.z, CORE.z);
       if (where < 0.2 && water.length) { const p = rng.pick(rng.pick(water).points), d = 7 + 26 * rng.next() ** 1.5; x = p.x + Math.cos(a) * d; z = p.z + Math.sin(a) * d; }
       else if (where < 0.42 && ruins.list.length) { const r = rng.pick(ruins.list), d = r.reach * rng.range(0.6, 1.7); x = r.x + Math.cos(a) * d; z = r.z + Math.sin(a) * d; }
       else if (where < 0.8) { // scree: only where a hill rises close by

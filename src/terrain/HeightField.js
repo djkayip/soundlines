@@ -1,14 +1,14 @@
 import { CatmullRomCurve3, Vector3 } from 'three';
 import { Noise2D } from '../core/noise.js';
 import { RNG } from '../core/prng.js';
-import { clamp, smoothstep, lerp } from '../core/math.js';
+import { beyond, clamp, smoothstep, lerp } from '../core/math.js';
 import { lonLatToWorld, worldToLonLat } from '../data/projection.js';
-import { VERTICAL, DATUM_M, FAR_LIFT, CORE_HALF, WORLD_HALF, FAR_HALF, CELL, FACET_LINE, SUMMIT } from '../config.js';
+import { VERTICAL, DATUM_M, FAR_LIFT, CORE, WORLD, FAR_HALF, CELL, FACET_LINE, START, SUMMIT } from '../config.js';
 
 const FACET_CELL = 20, FAR_CELL = 92;  // size of a hill facet, near and far
 const HEM = 14;                        // facets go on this far below FACET_LINE, so that they end under the floor
 const HILL_LIFT = 1.4;                 // near hills rise a little more above FACET_LINE than the land does
-const KNOLLS = { count: 44, home: 12, radius: [38, 105], steep: [0.24, 0.42] }; // invented outcrops on the valley floor; `home` of them within 700 m of Wonheung
+const KNOLLS = { count: 112, home: 12, radius: [38, 105], steep: [0.24, 0.42] }; // invented outcrops on the valley floor; `home` of them within 700 m of Wonheung
 const CUTTING = [16, 62];              // hills give way to a track: gone at the first distance, whole at the second
 const BARE_CELL = 25, BARE_REACH = 3;  // grid on which buildings are taken off the elevation data
 
@@ -22,7 +22,7 @@ const BARE_CELL = 25, BARE_REACH = 3;  // grid on which buildings are taken off 
 export class HeightField {
   constructor(dataset) {
     this.dataset = dataset;
-    this.n = Math.round((WORLD_HALF * 2) / CELL) + 1;
+    this.nx = Math.round((WORLD.x * 2) / CELL) + 1; this.nz = Math.round((WORLD.z * 2) / CELL) + 1;
     this.paths = this.#buildPaths(dataset.lines);
     this.hubs = dataset.hubs.map((h) => { const [x, z] = lonLatToWorld(h.lon, h.lat); return { ...h, x, z }; });
     this.trackDist = this.#distanceRaster(this.paths.filter((p) => p.kind !== 'water'));
@@ -30,10 +30,10 @@ export class HeightField {
     this.bare = this.#bareEarth();
     this.ground = this.#buildGround();
     const crag = new Noise2D(412), knolls = this.#placeKnolls();
-    this.facets = this.#buildFacets(WORLD_HALF, FACET_CELL, (x, z) => {
+    this.facets = this.#buildFacets(WORLD, FACET_CELL, (x, z) => {
       const y = this.rawHeight(x, z), above = y - FACET_LINE;
       if (above < -HEM) return y;
-      const open = smoothstep(...CUTTING, Math.min(this.distToTrack(x, z), this.distToWater(x, z) + 8)), hill = above > 0 ? above * HILL_LIFT : above;
+      const open = smoothstep(...CUTTING, Math.min(this.distToTrack(x, z), this.distToWater(x, z) + 8)), hill = above > 0 ? above * lerp(HILL_LIFT, 1, smoothstep(0, WORLD.x - CORE.x - 100, beyond(x, z, CORE))) : above; // level with the far land where they meet
       const rough = clamp((above + 5) / 20, 0, 1);
       return FACET_LINE - HEM + (hill + HEM + (crag.at(x / 47, z / 47) * 7 + crag.at(x / 19 + 40, z / 19) * 2.5) * rough) * open;
     }, (x, z) => {
@@ -67,14 +67,14 @@ export class HeightField {
    * whatever is narrower than about 150 m and leaves the land.
    */
   #bareEarth() {
-    const half = WORLD_HALF + BARE_CELL * 8, n = Math.round((half * 2) / BARE_CELL) + 1, m = new Float32Array(n * n);
-    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) m[j * n + i] = this.metresAt(i * BARE_CELL - half, j * BARE_CELL - half);
-    return { n, half, data: blur(extreme(extreme(m, n, BARE_REACH, Math.min), n, BARE_REACH, Math.max), n, 1) };
+    const x0 = -WORLD.x - BARE_CELL * 8, z0 = -WORLD.z - BARE_CELL * 8, nx = Math.round((-2 * x0) / BARE_CELL) + 1, nz = Math.round((-2 * z0) / BARE_CELL) + 1, m = new Float32Array(nx * nz);
+    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) m[j * nx + i] = this.metresAt(x0 + i * BARE_CELL, z0 + j * BARE_CELL);
+    return { nx, nz, x0, z0, data: blur(extreme(extreme(m, nx, nz, BARE_REACH, Math.min), nx, nz, BARE_REACH, Math.max), nx, nz, 1) };
   }
 
   /** Land height in world units near the origin, buildings removed. */
   rawHeight(x, z) {
-    const { n, half, data } = this.bare, fx = clamp((x + half) / BARE_CELL, 0, n - 1.001), fz = clamp((z + half) / BARE_CELL, 0, n - 1.001);
+    const { nx: n, nz, x0, z0, data } = this.bare, fx = clamp((x - x0) / BARE_CELL, 0, n - 1.001), fz = clamp((z - z0) / BARE_CELL, 0, nz - 1.001);
     const i = fx | 0, j = fz | 0, u = fx - i, v = fz - j, k = j * n + i;
     return ((data[k] * (1 - u) + data[k + 1] * u) * (1 - v) + (data[k + n] * (1 - u) + data[k + n + 1] * u) * v - DATUM_M) * VERTICAL;
   }
@@ -90,19 +90,19 @@ export class HeightField {
       curve.updateArcLengths();
       // Resample evenly, then keep only what lies inside the terrain.
       const all = curve.getSpacedPoints(Math.max(2, Math.ceil(length / 5)));
-      const inside = all.filter((p) => Math.abs(p.x) < WORLD_HALF - 10 && Math.abs(p.z) < WORLD_HALF - 10);
+      const inside = all.filter((p) => beyond(p.x, p.z, WORLD) < -10);
       return inside.length > 8 ? { ...l, points: inside } : null;
     }).filter(Boolean);
   }
 
   /** Exact Euclidean distance transform (Felzenszwalb), in world units. */
   #distanceRaster(paths) {
-    const n = this.n, INF = 1e12, f = new Float64Array(n * n).fill(INF);
+    const { nx, nz } = this, most = Math.max(nx, nz), INF = 1e12, f = new Float64Array(nx * nz).fill(INF);
     for (const p of paths) for (const q of p.points) {
-      f[Math.round((q.z + WORLD_HALF) / CELL) * n + Math.round((q.x + WORLD_HALF) / CELL)] = 0;
+      f[Math.round((q.z + WORLD.z) / CELL) * nx + Math.round((q.x + WORLD.x) / CELL)] = 0;
     }
-    const v = new Int32Array(n), zz = new Float64Array(n + 1), g = new Float64Array(n);
-    const pass = (off, stride) => {
+    const v = new Int32Array(most), zz = new Float64Array(most + 1), g = new Float64Array(most);
+    const pass = (off, stride, n) => {
       for (let i = 0; i < n; i++) g[i] = f[off + i * stride];
       let k = 0; v[0] = 0; zz[0] = -INF; zz[1] = INF;
       for (let q = 1; q < n; q++) {
@@ -113,38 +113,38 @@ export class HeightField {
       k = 0;
       for (let q = 0; q < n; q++) { while (zz[k + 1] < q) k++; f[off + q * stride] = (q - v[k]) ** 2 + g[v[k]]; }
     };
-    for (let x = 0; x < n; x++) pass(x, n);
-    for (let y = 0; y < n; y++) pass(y * n, 1);
+    for (let x = 0; x < nx; x++) pass(x, nx, nz);
+    for (let y = 0; y < nz; y++) pass(y * nx, 1, nx);
     return Float32Array.from(f, (d) => Math.sqrt(d) * CELL);
   }
 
   #buildGround() {
-    const n = this.n, half = (n - 1) / 2 + 1 | 0;
+    const { nx, nz } = this, half = (nx - 1) / 2 + 1 | 0, rows = (nz - 1) / 2 + 1 | 0;
     // Evaluate at half resolution; the floor is smooth so bilinear upsampling is lossless enough.
-    const coarse = new Float32Array(half * half);
-    for (let j = 0; j < half; j++) for (let i = 0; i < half; i++) {
-      const y = this.rawHeight(i * CELL * 2 - WORLD_HALF, j * CELL * 2 - WORLD_HALF);
+    const coarse = new Float32Array(half * rows);
+    for (let j = 0; j < rows; j++) for (let i = 0; i < half; i++) {
+      const y = this.rawHeight(i * CELL * 2 - WORLD.x, j * CELL * 2 - WORLD.z);
       coarse[j * half + i] = floorOf(y);
     }
-    const soft = blur(blur(coarse, half, 4), half, 4);
-    const out = new Float32Array(n * n);
-    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-      const x = i / 2, y = j / 2, x0 = Math.min(x | 0, half - 2), y0 = Math.min(y | 0, half - 2), fx = x - x0, fy = y - y0, k = y0 * half + x0;
+    const soft = blur(blur(coarse, half, rows, 4), half, rows, 4);
+    const out = new Float32Array(nx * nz);
+    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+      const x = i / 2, y = j / 2, x0 = Math.min(x | 0, half - 2), y0 = Math.min(y | 0, rows - 2), fx = x - x0, fy = y - y0, k = y0 * half + x0;
       let h = (soft[k] * (1 - fx) + soft[k + 1] * fx) * (1 - fy) + (soft[k + half] * (1 - fx) + soft[k + half + 1] * fx) * fy;
-      const w = this.waterDist[j * n + i];
+      const w = this.waterDist[j * nx + i];
       h -= 3.4 * Math.exp(-((w / 17) ** 2)); // stream channels
-      out[j * n + i] = h;
+      out[j * nx + i] = h;
     }
-    return blur(out, n, 1);
+    return blur(out, nx, nz, 1);
   }
 
   /** Small outcrops in the open, clear of tracks and streams and of the view from Wonheung to Bukhansan. */
   #placeKnolls() {
-    const rng = new RNG(412), out = [], [sx, sz] = lonLatToWorld(SUMMIT.lon, SUMMIT.lat), far = Math.hypot(sx, sz);
-    for (let tries = 0; tries < 6000 && out.length < KNOLLS.count; tries++) {
-      const reach = out.length < KNOLLS.home ? 700 : CORE_HALF, x = rng.range(-reach, reach), z = rng.range(-reach, reach), r = rng.range(...KNOLLS.radius) * (tries > 2000 ? 0.6 : 1);
+    const rng = new RNG(412), out = [], [ox, oz] = lonLatToWorld(START.lon, START.lat), summit = lonLatToWorld(SUMMIT.lon, SUMMIT.lat), sx = summit[0] - ox, sz = summit[1] - oz, far = Math.hypot(sx, sz);
+    for (let tries = 0; tries < 15000 && out.length < KNOLLS.count; tries++) {
+      const home = out.length < KNOLLS.home, x = home ? ox + rng.range(-700, 700) : rng.range(-CORE.x, CORE.x), z = home ? oz + rng.range(-700, 700) : rng.range(-CORE.z, CORE.z), r = rng.range(...KNOLLS.radius) * (tries > 5000 ? 0.6 : 1);
       if (this.distToTrack(x, z) < r + 18 || this.distToWater(x, z) < r) continue;
-      const along = (x * sx + z * sz) / far, aside = Math.abs(x * sz - z * sx) / far;
+      const along = ((x - ox) * sx + (z - oz) * sz) / far, aside = Math.abs((x - ox) * sz - (z - oz) * sx) / far;
       if (along > -100 && aside < r + 60 + along * 0.06) continue;
       if (out.some((k) => Math.hypot(k.x - x, k.z - z) < k.r + r + 40)) continue;
       const a = rng.next() * Math.PI; out.push({ x, z, r, h: r * rng.range(...KNOLLS.steep), c: Math.cos(a), s: Math.sin(a) });
@@ -154,58 +154,58 @@ export class HeightField {
 
   /** Jittered coarse grid; triangles survive down to where all of them is under the floor, or their hem would hang in the air. */
   #buildFacets(half, cell, heightAt, knollAt) {
-    const m = Math.ceil((half * 2) / cell) + 1;
+    const m = Math.ceil((half.x * 2) / cell) + 1, rows = Math.ceil((half.z * 2) / cell) + 1;
     const jitter = new Noise2D(911);
-    const P = new Float32Array(m * m * 3), raw = new Float32Array(m * m), shown = new Uint8Array(m * m);
-    for (let j = 0; j < m; j++) for (let i = 0; i < m; i++) {
+    const P = new Float32Array(m * rows * 3), raw = new Float32Array(m * rows), shown = new Uint8Array(m * rows);
+    for (let j = 0; j < rows; j++) for (let i = 0; i < m; i++) {
       const k = j * m + i;
-      const x = -half + (i + jitter.at(i * 7.31, j * 5.17) * 0.42) * cell;
-      const z = -half + (j + jitter.at(i * 4.77 + 50, j * 8.23) * 0.42) * cell;
+      const x = -half.x + (i + jitter.at(i * 7.31, j * 5.17) * 0.42) * cell;
+      const z = -half.z + (j + jitter.at(i * 4.77 + 50, j * 8.23) * 0.42) * cell;
       const y = heightAt(x, z);
       raw[k] = y;
       P[k * 3] = x; P[k * 3 + 1] = y - 1.8 - 1.2 * Math.max(0, FACET_LINE - y); P[k * 3 + 2] = z;
       if (knollAt) { P[k * 3 + 1] = Math.max(P[k * 3 + 1], knollAt(x, z)); shown[k] = P[k * 3 + 1] > this.groundAt(x, z) - 1 ? 1 : 0; } else shown[k] = y > FACET_LINE - HEM ? 1 : 0;
     }
     // The summit of each massif, so low hills show the full plum-to-cream gradient too.
-    let peak = extreme(raw, m, Math.max(1, Math.round(800 / cell)), Math.max);
-    peak = blur(peak, m, Math.max(1, Math.round(180 / cell)));
+    let peak = extreme(raw, m, rows, Math.max(1, Math.round(800 / cell)), Math.max);
+    peak = blur(peak, m, rows, Math.max(1, Math.round(180 / cell)));
 
     const tris = [];
     const add = (a, b, c) => { if (shown[a] || shown[b] || shown[c]) tris.push(a, b, c); };
-    for (let j = 0; j < m - 1; j++) for (let i = 0; i < m - 1; i++) {
+    for (let j = 0; j < rows - 1; j++) for (let i = 0; i < m - 1; i++) {
       const a = j * m + i, b = a + 1, c = a + m, d = c + 1;
       if ((i + j) & 1) { add(a, c, b); add(b, c, d); } else { add(a, c, d); add(a, d, b); }
     }
     return { positions: P, peak, tris, m };
   }
 
-  /** Everything beyond WORLD_HALF, for looking at only: a coarse floor and the mountains on it. */
+  /** Everything beyond WORLD, for looking at only: a coarse floor and the mountains on it. */
   #buildFar() {
     const around = [[0, 0], [55, 0], [-55, 0], [0, 55], [0, -55]];
     const heightAt = (x, z) => {
       const near = around.map(([dx, dz]) => this.metresAt(x + dx, z + dz)), low = Math.min(...near), high = Math.max(...near);
-      const lift = lerp(1, FAR_LIFT, smoothstep(3000, 7000, Math.hypot(x, z)));
+      const lift = lerp(1, FAR_LIFT, smoothstep(0, 3000, beyond(x, z, WORLD)));
       return (lerp(low, high, smoothstep(90, 190, low)) - DATUM_M) * VERTICAL * lift; // towns lose their towers, summits keep their height
     };
-    const land = this.#buildFacets(FAR_HALF, FAR_CELL, heightAt), { m, positions: P } = land;
-    const beyond = (k) => Math.max(Math.abs(P[k * 3]), Math.abs(P[k * 3 + 2])) > WORLD_HALF - FACET_CELL;
+    const land = this.#buildFacets({ x: FAR_HALF, z: FAR_HALF }, FAR_CELL, heightAt), { m, positions: P } = land;
+    const outside = (k) => beyond(P[k * 3], P[k * 3 + 2], WORLD) > -FACET_CELL;
     const tris = [];
-    for (let t = 0; t < land.tris.length; t += 3) { const v = land.tris.slice(t, t + 3); if (v.some(beyond)) tris.push(...v); }
+    for (let t = 0; t < land.tris.length; t += 3) { const v = land.tris.slice(t, t + 3); if (v.some(outside)) tris.push(...v); }
     // The floor is sampled on a plain grid twice as coarse.
     const n = Math.ceil(m / 2), step = (FAR_HALF * 2) / (n - 1), y = new Float32Array(n * n);
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) y[j * n + i] = floorOf((Math.min(...around.map(([dx, dz]) => this.metresAt(i * step - FAR_HALF + dx, j * step - FAR_HALF + dz))) - DATUM_M) * VERTICAL);
-    return { positions: P, peak: land.peak, tris, floor: { n, step, y: blur(y, n, 1) } };
+    return { positions: P, peak: land.peak, tris, floor: { n, step, y: blur(y, n, n, 1) } };
   }
 
   #rasterizeSurface() {
-    const n = this.n, out = this.ground.slice(), { positions: P, tris } = this.facets;
+    const { nx: n, nz } = this, out = this.ground.slice(), { positions: P, tris } = this.facets;
     for (let t = 0; t < tris.length; t += 3) {
       const [a, b, c] = [tris[t] * 3, tris[t + 1] * 3, tris[t + 2] * 3];
-      const gx = (k) => (P[k] + WORLD_HALF) / CELL, gz = (k) => (P[k + 2] + WORLD_HALF) / CELL;
+      const gx = (k) => (P[k] + WORLD.x) / CELL, gz = (k) => (P[k + 2] + WORLD.z) / CELL;
       const ax = gx(a), az = gz(a), bx = gx(b), bz = gz(b), cx = gx(c), cz = gz(c);
       const det = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz);
       if (Math.abs(det) < 1e-9) continue;
-      const x1 = Math.min(n - 1, Math.floor(Math.max(ax, bx, cx))), z1 = Math.min(n - 1, Math.floor(Math.max(az, bz, cz)));
+      const x1 = Math.min(n - 1, Math.floor(Math.max(ax, bx, cx))), z1 = Math.min(nz - 1, Math.floor(Math.max(az, bz, cz)));
       for (let j = Math.max(0, Math.ceil(Math.min(az, bz, cz))); j <= z1; j++) for (let i = Math.max(0, Math.ceil(Math.min(ax, bx, cx))); i <= x1; i++) {
         const u = ((bz - cz) * (i - cx) + (cx - bx) * (j - cz)) / det, v = ((cz - az) * (i - cx) + (ax - cx) * (j - cz)) / det, w = 1 - u - v;
         if (u < -1e-6 || v < -1e-6 || w < -1e-6) continue;
@@ -217,7 +217,7 @@ export class HeightField {
   }
 
   #sample(raster, x, z) {
-    const n = this.n, fx = clamp((x + WORLD_HALF) / CELL, 0, n - 1.001), fz = clamp((z + WORLD_HALF) / CELL, 0, n - 1.001);
+    const n = this.nx, fx = clamp((x + WORLD.x) / CELL, 0, n - 1.001), fz = clamp((z + WORLD.z) / CELL, 0, this.nz - 1.001);
     const i = fx | 0, j = fz | 0, u = fx - i, v = fz - j, k = j * n + i;
     return (raster[k] * (1 - u) + raster[k + 1] * u) * (1 - v) + (raster[k + n] * (1 - u) + raster[k + n + 1] * u) * v;
   }
@@ -242,12 +242,12 @@ function floorOf(y) {
 }
 
 /** Lowest or highest value in the square around each point. */
-function extreme(src, n, r, pick) {
+function extreme(src, n, rows, r, pick) {
   const run = (a, along) => {
-    const out = new Float32Array(n * n);
-    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const out = new Float32Array(n * rows);
+    for (let j = 0; j < rows; j++) for (let i = 0; i < n; i++) {
       let v = a[j * n + i];
-      for (let k = -r; k <= r; k++) { const p = along ? clamp(i + k, 0, n - 1) : i, q = along ? j : clamp(j + k, 0, n - 1); v = pick(v, a[q * n + p]); }
+      for (let k = -r; k <= r; k++) { const p = along ? clamp(i + k, 0, n - 1) : i, q = along ? j : clamp(j + k, 0, rows - 1); v = pick(v, a[q * n + p]); }
       out[j * n + i] = v;
     }
     return out;
@@ -255,16 +255,16 @@ function extreme(src, n, r, pick) {
   return run(run(src, true), false);
 }
 
-/** Separable box blur of a square raster. */
-function blur(src, n, r) {
-  const tmp = new Float32Array(n * n), out = new Float32Array(n * n), w = 2 * r + 1;
-  const run = (a, b, off, stride) => {
+/** Separable box blur. */
+function blur(src, nx, nz, r) {
+  const tmp = new Float32Array(nx * nz), out = new Float32Array(nx * nz), w = 2 * r + 1;
+  const run = (a, b, off, stride, n) => {
     let s = 0;
     const at = (i) => a[off + clamp(i, 0, n - 1) * stride];
     for (let i = -r; i <= r; i++) s += at(i);
     for (let i = 0; i < n; i++) { b[off + i * stride] = s / w; s += at(i + r + 1) - at(i - r); }
   };
-  for (let j = 0; j < n; j++) run(src, tmp, j * n, 1);
-  for (let i = 0; i < n; i++) run(tmp, out, i, n);
+  for (let j = 0; j < nz; j++) run(src, tmp, j * nx, 1, nx);
+  for (let i = 0; i < nx; i++) run(tmp, out, i, nx, nz);
   return out;
 }

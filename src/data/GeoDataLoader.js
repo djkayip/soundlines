@@ -1,4 +1,4 @@
-import { BOUNDS, START } from '../config.js';
+import { BOUNDS, VALLEY } from '../config.js';
 import { ProceduralGeo } from './ProceduralGeo.js';
 import { projectionFor } from './projection.js';
 
@@ -199,7 +199,7 @@ function parseBuilding({ id, properties, geometry: g }, out) {
 
 const KM = 1000, dist = (a, b) => Math.hypot((a[0] - b[0]) * 88140, (a[1] - b[1]) * 110990);
 const metres = (coords) => coords.reduce((s, c, i, a) => (i ? s + dist(c, a[i - 1]) : 0), 0);
-const focusDistance = (c) => dist(c, [START.lon, START.lat]);
+const focusDistance = (c) => Math.min(...VALLEY.map((s) => dist(c, [s.lon, s.lat]))); // from the nearest of the four stations
 
 /** OSM splits lines into many short ways, drawn in either direction; rejoin them. */
 function stitch(lines) {
@@ -232,7 +232,7 @@ function stitch(lines) {
 
 /** Keep the network legible: prominent lines near the focus, one per corridor. */
 function selectLines(lines) {
-  const caps = { road: 18, rail: 4, water: 9 }, near = { road: 45, rail: 45, water: 25 };
+  const caps = { road: 36, rail: 5, water: 16 }, near = { road: 45, rail: 45, water: 25 };
   const score = (l) => {
     const mean = l.coords.reduce((s, c) => s + focusDistance(c), 0) / l.coords.length;
     return (metres(l.coords) * (4 - l.rank)) / (1 + (mean / (2.6 * KM)) ** 2);
@@ -271,7 +271,7 @@ function servesStations(line, hubs) {
   return stops >= 2 && metres(line.coords) / stops < 3 * KM; // metro spacing
 }
 
-/** One hub per station; Gupabal and Jichuk lead, the rest fade with distance. */
+/** One hub per station; those of the valley lead, the rest fade with distance. */
 function rankHubs(hubs) {
   const seen = new Set();
   return hubs.filter((h) => !seen.has(h.name) && seen.add(h.name)).map((h) => {

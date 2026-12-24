@@ -18,6 +18,8 @@ const ORDER = [[0, 0, 1, 1], [0, 1, 0, 1]];
 /** Midpoints that must agree with a corner before eight cells may become one. */
 const MID_FACES = [[0, 3, 1, 2], [4, 7, 5, 6], [0, 5, 1, 4], [2, 7, 3, 6], [0, 6, 2, 4], [1, 7, 3, 5]];
 
+/** A cell's sums. Plain numbers in a plain array: tens of thousands of tiny typed arrays are slow to make and long to be given back. */
+const nought = () => [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 const EMPTY = { mask: 0 }, FULL = { mask: 255 };
 const STEEPEST = 1.55; // no field here changes faster than this per unit
 
@@ -68,7 +70,7 @@ export function contour(field, box, { voxel, tolerance, coarsest = 8 }) {
     for (let c = 0; c < 8; c++) if (value(x + (c >> 2), y + ((c >> 1) & 1), z + (c & 1), list) < 0) mask |= 1 << c;
     if (mask === 0) return EMPTY;
     if (mask === 255) return FULL;
-    const cell = new Cell(1, mask, list), q = (cell.q = new Float64Array(17)); // ATA(6) ATb(3) bb, point(3), n, normal(3)
+    const cell = new Cell(1, mask, list), q = (cell.q = nought()); // ATA(6) ATb(3) bb, point(3), n, normal(3)
     for (let e = 0; e < 12; e++) {
       const [a, b] = EDGE[e];
       if (((mask >> a) & 1) === ((mask >> b) & 1)) continue;
@@ -115,7 +117,7 @@ export function contour(field, box, { voxel, tolerance, coarsest = 8 }) {
     const at = (c) => (mask >> c) & 1;
     for (const [a, b] of EDGE) { const m = sign(a, b); if (m !== at(a) && m !== at(b)) return cell; }
     for (const [a, b, c, d] of MID_FACES) { const m = sign(a, b); if (m !== at(a) && m !== at(b) && m !== at(c) && m !== at(d)) return cell; }
-    const q = new Float64Array(17);
+    const q = nought();
     for (const k of kids) if (drawable(k)) for (let i = 0; i < 17; i++) q[i] += k.q[i];
     const r = settle(q, x, y, z, cell.size);
     if (r.out || r.err > tolerance * tolerance) return cell;

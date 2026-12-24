@@ -2,8 +2,8 @@ import * as THREE from 'three';
 import { RNG, hashSeed } from '../core/prng.js';
 import { Noise2D } from '../core/noise.js';
 import { C } from '../core/color.js';
-import { clamp, smoothstep } from '../core/math.js';
-import { CORE_HALF, START, SUMMIT, WIND_DIR, WORLD_HALF } from '../config.js';
+import { beyond, clamp, smoothstep } from '../core/math.js';
+import { CORE, START, SUMMIT, WIND_DIR, WORLD } from '../config.js';
 import { lonLatToWorld } from '../data/projection.js';
 import { TreeGenome } from './TreeGenome.js';
 import { MeshBuilder } from './MeshBuilder.js';
@@ -25,13 +25,16 @@ const STATURE = {
   colossus: { tall: [580, 860], slim: 0.6, detail: 1.8, age: 1 },
 };
 const MARKED = [9, 38]; // height in metres at which the drawn marks of floraMarks.js begin, and are at full strength
-const COUNT = { grown: 440, outer: 150, sapling: 1100 };
+const COUNT = { grown: 1080, outer: 240, sapling: 2600 };
 const GREAT = 0.1;            // share of the trees in the valley that have grown great
 /** How many giants stand in the planted region and in the ring of open land around it, and how far apart. */
-const GIANTS = [['colossus', 3, false, 1000], ['colossus', 4, true, 900], ['giant', 12, false, 430], ['giant', 12, true, 480]];
+const GIANTS = [['colossus', 7, false, 1000], ['colossus', 5, true, 1100], ['giant', 30, false, 430], ['giant', 18, true, 480]];
+const GIANT_FORMS = { colossus: 2, giant: 3 }; // different meshes per species; further giants of a kind wear one of these
 const GIANT_SPECIES = { disc: 1.4, brush: 1.2, frond: 1, spindle: 0.7, cap: 0.4 };
-const DISC_COURTS = 30;       // stacked-disc trees placed around the stations before the rest
+const DISC_COURTS = 74;       // stacked-disc trees placed around the stations before the rest
 const HEADROOM = 24;          // a crown may reach over a track only above this height
+const LEAST = 0.006;          // a tree smaller than this share of its distance, a few hazy pixels, is not drawn
+const LOST = 1.7;             // nor is one below 100 m that lies so deep in the haze that 5 % of it would show (distance x fog density)
 const SHADOW_KEEP = 330;      // nearby trees are always drawn: they may cast shadows into view
 const WIND_YAW = Math.atan2(-WIND_DIR[1], WIND_DIR[0]);
 
@@ -69,7 +72,7 @@ export class Forest extends THREE.Group {
   }
 
   #plant(seed) {
-    const rng = new RNG(hashSeed(seed, 'plant')), cell = 40, grid = new Map(), reach = CORE_HALF * 0.93, outer = WORLD_HALF * 0.94, f = this.field;
+    const rng = new RNG(hashSeed(seed, 'plant')), cell = 40, grid = new Map(), reach = { x: CORE.x - 110, z: CORE.z - 110 }, outer = { x: WORLD.x - 150, z: WORLD.z - 150 }, f = this.field;
     const groves = this.species.map((sp) => new Noise2D(hashSeed(seed, 'grove', sp.id))), named = (id) => this.species.find((s) => s.id === id);
     const tree = (sp, site, stage, yaw) => ({ species: sp, stage, site, yaw, inRuin: false, size: 1, genome: new TreeGenome(sp, hashSeed(seed, sp.id, stage, this.trees.length), site).ripen(STATURE[stage].age) });
     const facing = (sp) => (sp.windAligned ? WIND_YAW + rng.bell() * 0.35 : rng.next() * Math.PI * 2);
@@ -90,24 +93,29 @@ export class Forest extends THREE.Group {
     };
 
     // The giants choose first. Each has a mesh of its own and tries spot after spot until its foot fits between the tracks.
-    const tall = Object.entries(GIANT_SPECIES).map(([id, w]) => [named(id), w]), weight = tall.reduce((s, t) => s + t[1], 0), elders = [];
+    const tall = Object.entries(GIANT_SPECIES).map(([id, w]) => [named(id), w]), weight = tall.reduce((s, t) => s + t[1], 0), elders = [], cuts = new Map();
     for (const [stage, count, ring, gap] of GIANTS) for (let n = 0; n < count; n++) {
       let w = rng.next() * weight, k = 0;
       while ((w -= tall[k][1]) > 0) k++;
       const sp = tall[k][0], [low, high] = STATURE[stage].tall, height = low + (high - low) * rng.next(), span = ring ? outer : reach;
       let t = null;
       for (let tries = 0; tries < 240; tries++) {
-        const x = rng.range(-span, span), z = rng.range(-span, span), away = Math.max(Math.abs(x), Math.abs(z));
-        if (ring && away < CORE_HALF || Math.hypot(x - ox, z - oz) < height * 0.9 || tooTall(x, z, height + f.heightAt(x, z))) continue;
+        const x = rng.range(-span.x, span.x), z = rng.range(-span.z, span.z);
+        if (ring && beyond(x, z, CORE) < 0 || Math.hypot(x - ox, z - oz) < height * 0.9 || tooTall(x, z, height + f.heightAt(x, z))) continue;
         if (f.isMountain(x, z) || elders.some((e) => Math.hypot(e.x - x, e.z - z) < gap)) continue;
         const site = this.site(x, z);
         if (site.slope > 0.4) continue;
-        if (!t) { t = tree(sp, site, stage, 0); t.tall = height; t.geometry = this.#grow(t); } else t.site = site;
+        if (!t) {
+          t = tree(sp, site, stage, 0); t.tall = height;
+          const key = stage + sp.id, made = cuts.get(key) ?? cuts.set(key, []).get(key);
+          if (made.length < GIANT_FORMS[stage]) made.push({ genome: t.genome, geometry: this.#grow(t) });
+          t.cut = made.length < GIANT_FORMS[stage] ? made.at(-1) : rng.pick(made);
+        } else t.site = site;
         t.yaw = facing(sp);
-        if (!this.#settle(t, t.genome, t.geometry) || nearRuin(x, z, t.foot + 6)) { t.matrix = null; continue; }
+        if (!this.#settle(t, t.cut.genome, t.cut.geometry) || nearRuin(x, z, t.foot + 6)) { t.matrix = null; continue; }
         break;
       }
-      if (t?.matrix) { this.trees.push(t); elders.push(t.site); claim(t.site.x, t.site.z, t.foot * 0.85); } else t?.geometry.dispose();
+      if (t?.matrix) { this.trees.push(t); elders.push(t.site); claim(t.site.x, t.site.z, t.foot * 0.85); }
     }
 
     // Arcades own the road.
@@ -116,7 +124,7 @@ export class Forest extends THREE.Group {
       const P = path.points;
       for (let i = rng.int(20, 50); i < P.length - 22; i += rng.int(90, 170)) {
         const a = P[i], b = P[i + 9], c = P[i + 18];
-        if (Math.max(Math.abs(a.x), Math.abs(a.z)) > reach) continue;
+        if (beyond(a.x, a.z, reach) > 0) continue;
         const yaw = Math.atan2(-(c.z - a.z), c.x - a.x);
         const drift = Math.hypot(b.x - (a.x + c.x) / 2, b.z - (a.z + c.z) / 2);
         if (drift > 3 || f.isMountain(b.x, b.z)) continue;
@@ -139,10 +147,10 @@ export class Forest extends THREE.Group {
     }
 
     // Disc trees next, in courts around the stations: ruins favour the same ground, so they choose early.
-    const disc = named('disc'), hubs = f.hubs.filter((h) => Math.max(Math.abs(h.x), Math.abs(h.z)) < reach);
-    for (let tries = 0, stood = 0; hubs.length && tries < 9000 && stood < DISC_COURTS; tries++) {
+    const disc = named('disc'), hubs = f.hubs.filter((h) => beyond(h.x, h.z, reach) < 0);
+    for (let tries = 0, stood = 0; hubs.length && tries < 20000 && stood < DISC_COURTS; tries++) {
       const h = rng.pick(hubs), a = rng.next() * Math.PI * 2, d = 50 + 620 * rng.next() ** 1.1, x = h.x + Math.cos(a) * d, z = h.z + Math.sin(a) * d;
-      if (Math.max(Math.abs(x), Math.abs(z)) > reach || f.distToTrack(x, z) < 34 || f.distToWater(x, z) < 26) continue;
+      if (beyond(x, z, reach) > 0 || f.distToTrack(x, z) < 34 || f.distToWater(x, z) < 26) continue;
       const site = this.site(x, z);
       if (site.mountain || site.slope > 0.35 || tooTall(x, z, site.y + 85) || taken(x, z, 30) || this.ruins.blocked(x, z, 12) || this.ruins.blocked(x, z, 26)) continue;
       claim(x, z, 30); add(disc, site, 'grown'); stood++;
@@ -151,9 +159,9 @@ export class Forest extends THREE.Group {
     // The forest: thick near the paths, thinning out into the open land beyond the planted region.
     const grow = (count, from, to) => {
       const most = this.trees.length + count;
-      for (let tries = 0; tries < 60000 && this.trees.length < most; tries++) {
-        const x = rng.range(-to, to), z = rng.range(-to, to);
-        if (Math.max(Math.abs(x), Math.abs(z)) < from) continue;
+      for (let tries = 0; tries < 140000 && this.trees.length < most; tries++) {
+        const x = rng.range(-to.x, to.x), z = rng.range(-to.z, to.z);
+        if (from && beyond(x, z, from) < 0) continue;
         if (f.distToTrack(x, z) > 420 && rng.chance(from ? 0.3 : 0.75)) continue; // spend detail near the paths
         const site = this.site(x, z);
         let total = 0;
@@ -169,15 +177,15 @@ export class Forest extends THREE.Group {
         claim(x, z, r); add(sp, site, great ? 'great' : 'grown');
       }
     };
-    grow(COUNT.grown, 0, reach); grow(COUNT.outer, reach, outer);
+    grow(COUNT.grown, null, reach); grow(COUNT.outer, reach, outer);
 
     // Saplings: families around older trees, and company for whoever walks the tracks.
-    const parents = this.trees.filter((t) => !t.inRuin && !t.species.arcade && t.stage !== 'colossus' && Math.max(Math.abs(t.site.x), Math.abs(t.site.z)) < reach), kinds = this.species.filter((s) => !s.arcade);
-    const tracks = f.paths.filter((p) => p.points.some((q) => Math.max(Math.abs(q.x), Math.abs(q.z)) < reach)), most = this.trees.length + COUNT.sapling;
+    const parents = this.trees.filter((t) => !t.inRuin && !t.species.arcade && t.stage !== 'colossus' && beyond(t.site.x, t.site.z, reach) < 0), kinds = this.species.filter((s) => !s.arcade);
+    const tracks = f.paths.filter((p) => p.points.some((q) => beyond(q.x, q.z, reach) < 0)), most = this.trees.length + COUNT.sapling;
     for (let tries = 0; tries < COUNT.sapling * 6 && this.trees.length < most; tries++) {
       const family = parents.length > 0 && (!tracks.length || rng.chance(0.55)), a = rng.next() * Math.PI * 2;
       const parent = family ? rng.pick(parents) : null, q = family ? parent.site : rng.pick(rng.pick(tracks).points), d = family ? rng.range(9, 52) : rng.range(9, 34), x = q.x + Math.cos(a) * d, z = q.z + Math.sin(a) * d;
-      if (Math.max(Math.abs(x), Math.abs(z)) > reach || f.distToTrack(x, z) < 8.5 || f.distToWater(x, z) < 7 || f.isMountain(x, z) || this.ruins.blocked(x, z, 4)) continue;
+      if (beyond(x, z, reach) > 0 || f.distToTrack(x, z) < 8.5 || f.distToWater(x, z) < 7 || f.isMountain(x, z) || this.ruins.blocked(x, z, 4)) continue;
       add(parent?.species ?? rng.pick(kinds), this.site(x, z), 'sapling');
     }
   }
@@ -194,7 +202,7 @@ export class Forest extends THREE.Group {
    * one for good. Trees of different stature never share one: a giant is not a sapling enlarged.
    */
   #realise(sp, all, forms) {
-    for (const t of all.filter((t) => t.geometry)) { t.form = forms.push(t.geometry) - 1; t.layer = sp.layer ?? sp.id; delete t.geometry; }
+    for (const t of all.filter((t) => t.cut)) { t.form = t.cut.form ??= forms.push(t.cut.geometry) - 1; t.layer = sp.layer ?? sp.id; delete t.cut; }
     for (const [stage, { archetypes }] of Object.entries(STATURE)) this.#cast(sp, all.filter((t) => t.stage === stage && t.form === undefined), archetypes ?? sp.archetypes, forms);
   }
 
@@ -247,6 +255,12 @@ export class Forest extends THREE.Group {
     this.mesh.sortObjects = false;
     // Culled in update() instead, with room for sway and for shadows thrown into view.
     this.mesh.frustumCulled = this.mesh.perObjectFrustumCulled = false;
+    // Only the trees inside the light's own box cast shadows; without this every tree in view is drawn twice.
+    const { onBeforeShadow } = this.mesh, mesh = this.mesh;
+    mesh.onBeforeShadow = (...args) => {
+      mesh.perObjectFrustumCulled = true; onBeforeShadow.apply(mesh, args); mesh.perObjectFrustumCulled = false;
+      for (let k = 0; k < 2; k++) mesh.setVisibleAt(0, !mesh.getVisibleAt(0)); // marks the draw list stale, so that the view gets its own again
+    };
     this.add(this.mesh);
   }
 
@@ -302,14 +316,15 @@ export class Forest extends THREE.Group {
   }
 
   /** Per-tree culling; only runs when the camera has moved. `keep` is how far off-screen trees still matter for shadows. */
-  update(camera, keep = SHADOW_KEEP) {
+  update(camera, keep = SHADOW_KEEP, fog = 0) {
     const p = camera.position, r = camera.quaternion;
     const key = `${p.x.toFixed(1)},${p.y.toFixed(1)},${p.z.toFixed(1)},${r.x.toFixed(3)},${r.y.toFixed(3)},${r.z.toFixed(3)},${r.w.toFixed(3)},${camera.aspect.toFixed(3)},${camera.fov.toFixed(1)}`;
     if (key === this.lastKey) return;
     this.lastKey = key;
     frustum.setFromProjectionMatrix(vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     for (const t of this.trees) {
-      this.mesh.setVisibleAt(t.id, this.#shown(t) && (t.sphere.center.distanceTo(p) - t.sphere.radius < keep || frustum.intersectsSphere(t.sphere)));
+      const away = t.sphere.center.distanceTo(p);
+      this.mesh.setVisibleAt(t.id, this.#shown(t) && (away - t.sphere.radius < keep || (t.sphere.radius * 2 > away * LEAST && (away * fog < LOST || t.height > 100) && frustum.intersectsSphere(t.sphere))));
     }
   }
 

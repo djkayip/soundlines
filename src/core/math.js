@@ -8,3 +8,5 @@ export const plateau = (a, b, c, d, x) => smoothstep(a, b, x) * (1 - smoothstep(
 
 /** Whole number between `lo` and `hi` for a mesh detail of 0..1. */
 export const grade = (lo, hi, detail) => Math.round(lerp(lo, hi, detail));
+/** Distance outside a rectangle about the origin with half-sizes `half`; negative inside it. */
+export const beyond = (x, z, half) => Math.max(Math.abs(x) - half.x, Math.abs(z) - half.z);

@@ -3,13 +3,13 @@ import { RNG, hashSeed } from '../core/prng.js';
 import { Noise2D } from '../core/noise.js';
 import { C } from '../core/color.js';
 import { shared } from '../core/uniforms.js';
-import { smoothstep } from '../core/math.js';
-import { CORE_HALF } from '../config.js';
+import { beyond, smoothstep } from '../core/math.js';
+import { CORE } from '../config.js';
 import { GLSL_GLOW } from '../atmosphere/GlowField.js';
 import { mist } from '../atmosphere/mist.js';
 
-const FORMS = 5, TILE = 400, FIELD_COUNT = 34000, VIEW = 820;
-const SPROUTS = 165000, NURSERY = 200, NEAR = 230; // plants of 10 cm to 1 m: how many, size of their tiles, and the distance by which they have shrunk away
+const FORMS = 5, TILE = 400, FIELD_COUNT = 78000, VIEW = 820;
+const SPROUTS = 370000, NURSERY = 200, NEAR = 230; // plants of 10 cm to 1 m: how many, size of their tiles, and the distance by which they have shrunk away
 
 /**
  * Tens of thousands of coral buds and pale shards. All five shard forms travel in one
@@ -23,6 +23,7 @@ export class Undergrowth extends THREE.Group {
     this.field = field;
     const rng = new RNG(hashSeed(seed, 'under')), patch = new Noise2D(hashSeed(seed, 'patch'));
     this.variants = Array.from({ length: FORMS }, (_, i) => shard(new RNG(hashSeed(seed, 'shard', i)), i));
+    this.small = Array.from({ length: FORMS }, (_, i) => shard(new RNG(hashSeed(seed, 'shard', i)), i, 4, 4)); // sprouts: the same, with half the facets
     this.material = new THREE.MeshLambertMaterial({ flatShading: true, side: THREE.DoubleSide });
     this.material.onBeforeCompile = (sh) => {
       pickForm(sh);
@@ -52,7 +53,7 @@ export class Undergrowth extends THREE.Group {
 
     const put = (x, z, scale, y = null, sprout = false) => {
       if (y === null) {
-        if (Math.max(Math.abs(x), Math.abs(z)) > CORE_HALF - 10 || field.distToTrack(x, z) < (sprout ? 6.5 : 14) || field.distToWater(x, z) < (sprout ? 8 : 11) || field.isMountain(x, z) || ruins.blocked(x, z)) return false;
+        if (beyond(x, z, CORE) > -10 || field.distToTrack(x, z) < (sprout ? 6.5 : 14) || field.distToWater(x, z) < (sprout ? 8 : 11) || field.isMountain(x, z) || ruins.blocked(x, z)) return false;
       }
       const size = sprout ? NURSERY : TILE, key = `${Math.floor(x / size)},${Math.floor(z / size)},${sprout ? 2 : y === null ? 0 : 1}`;
       const s = sprout ? 0.08 + 0.55 * rng.next() ** 2.2 : scale * (0.3 + 1.9 * rng.next() ** 2.5); // many small, few large
@@ -81,25 +82,25 @@ export class Undergrowth extends THREE.Group {
     }
     // Drifts across open ground, thickest along noise ridges.
     for (let i = 0, tries = 0; i < FIELD_COUNT && tries < FIELD_COUNT * 8; tries++) {
-      const x = rng.range(-CORE_HALF, CORE_HALF), z = rng.range(-CORE_HALF, CORE_HALF);
+      const x = rng.range(-CORE.x, CORE.x), z = rng.range(-CORE.z, CORE.z);
       const d = smoothstep(0.52, 0.86, patch.ridged(x / 170, z / 170, 3)) * (field.distToTrack(x, z) < 400 ? 1 : 0.35);
       if (!rng.chance(d)) continue;
       put(x, z, 1.05); i++;
     }
     // Sprouts come up in beds: at the feet of trees, along the tracks and in the open.
-    const tracks = field.paths.filter((p) => p.kind !== 'water'), feet = trees.filter((t) => Math.max(Math.abs(t.position.x), Math.abs(t.position.z)) < CORE_HALF);
+    const tracks = field.paths.filter((p) => p.kind !== 'water'), feet = trees.filter((t) => beyond(t.position.x, t.position.z, CORE) < 0);
     for (let i = 0, tries = 0; i < SPROUTS && tries < SPROUTS; tries++) {
       const where = rng.next(), a = rng.next() * 6.28;
-      let x = rng.range(-CORE_HALF, CORE_HALF), z = rng.range(-CORE_HALF, CORE_HALF);
+      let x = rng.range(-CORE.x, CORE.x), z = rng.range(-CORE.z, CORE.z);
       if (where < 0.62 && tracks.length) { const q = rng.pick(rng.pick(tracks).points), d = 8 + 62 * rng.next() ** 1.5; x = q.x + Math.cos(a) * d; z = q.z + Math.sin(a) * d; }
       else if (where < 0.76 && feet.length) { const t = rng.pick(feet), d = t.foot + rng.range(1, 14); x = t.position.x + Math.cos(a) * d; z = t.position.z + Math.sin(a) * d; }
-      if (Math.max(Math.abs(x), Math.abs(z)) > CORE_HALF) continue;
+      if (beyond(x, z, CORE) > 0) continue;
       const spread = rng.range(1.5, 9);
       for (let n = rng.int(6, 26); n > 0; n--) { const r = spread * rng.next() ** 0.8, b = rng.next() * 6.28; if (put(x + Math.cos(b) * r, z + Math.sin(b) * r, 1, null, true)) i++; }
     }
 
     this.tiles = [...tiles].map(([key, items]) => {
-      const [tx, tz, kind] = key.split(',').map(Number), geometry = this.#stack(items.form), sprout = kind === 2, size = sprout ? NURSERY : TILE;
+      const [tx, tz, kind] = key.split(',').map(Number), sprout = kind === 2, geometry = this.#stack(items.form, sprout ? this.small : this.variants), size = sprout ? NURSERY : TILE;
       const mesh = new THREE.InstancedMesh(geometry, this.material, items.form.length);
       mesh.instanceMatrix.array.set(items.matrix);
       mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(items.color), 3);
@@ -114,9 +115,9 @@ export class Undergrowth extends THREE.Group {
   }
 
   /** Form 0 is `position`; the others ride along as extra attributes shared by every tile. */
-  #stack(form) {
+  #stack(form, variants) {
     const g = new THREE.BufferGeometry();
-    this.variants.forEach((v, i) => g.setAttribute(i ? `aForm${i}` : 'position', v));
+    variants.forEach((v, i) => g.setAttribute(i ? `aForm${i}` : 'position', v));
     g.setAttribute('aForm', new THREE.InstancedBufferAttribute(new Float32Array(form), 1));
     return g;
   }
@@ -151,8 +152,8 @@ const pickForm = (sh) => {
 };
 
 /** A curled fin: lens-shaped sections stacked along a bending spine. */
-function shard(rng, kind) {
-  const sides = 6, levels = 5, curl = rng.range(0.8, 1.7), thick = rng.range(0.32, 0.6), rings = [];
+function shard(rng, kind, sides = 6, levels = 5) {
+  const curl = rng.range(0.8, 1.7), thick = rng.range(0.32, 0.6), rings = [];
   const pos = [];
   for (let l = 0; l < levels; l++) {
     const t = l / (levels - 1), w = (1 - t ** 1.7) * (1 + 0.25 * Math.sin(t * 5 + kind)), cx = curl * t * t, y = t * rng.range(1.25, 1.6);

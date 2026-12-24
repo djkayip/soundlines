@@ -3,9 +3,10 @@ import { RNG, hashSeed } from '../core/prng.js';
 import { C } from '../core/color.js';
 import { mist } from './mist.js';
 import { shared } from '../core/uniforms.js';
-import { CORE_HALF } from '../config.js';
+import { CORE, START } from '../config.js';
+import { lonLatToWorld } from '../data/projection.js';
 
-const PODS = 58, POD = 4, HOME = 16, COUNT = PODS * POD;
+const PODS = 124, POD = 4, HOME = 16, COUNT = PODS * POD;
 const LENGTH = 5.4;             // of the modelled body, without its tail ribbons
 const SIZE = [5.6, 8];          // body length in metres, the size of the visitor's own craft
 const SPEED = [12, 26];         // well below the visitor's cruise
@@ -22,7 +23,7 @@ export class Creatures extends THREE.InstancedMesh {
     super(geometry, gliderMaterial(), COUNT);
     this.name = 'creatures';
     this.frustumCulled = false;
-    const roads = field.paths.filter((p) => p.kind === 'road'), close = roads.map((p) => ({ points: p.points.filter((q) => Math.hypot(q.x - 560, q.z + 20) < 330) })).filter((p) => p.points.length), near = close.length ? close : roads;
+    const [ox, oz] = lonLatToWorld(START.lon, START.lat), roads = field.paths.filter((p) => p.kind === 'road'), close = roads.map((p) => ({ points: p.points.filter((q) => Math.hypot(q.x - ox - 560, q.z - oz + 20) < 330) })).filter((p) => p.points.length), near = close.length ? close : roads;
     this.flights = Array.from({ length: PODS }, (_, n) => {
       const { curve, length } = route(rng, n < HOME ? near : roads, surface, n < HOME ? LOW : HEIGHT), speed = rng.range(...SPEED), offset = rng.next();
       // The others follow the leader, a little behind and to alternate sides.
@@ -30,14 +31,17 @@ export class Creatures extends THREE.InstancedMesh {
     }).flat();
   }
 
-  update(time) {
+  /** Pods far from the camera move only every sixth frame; at that distance it cannot be seen. */
+  update(time, camera) {
+    this.beat = (this.beat ?? -1) + 1;
     this.flights.forEach((f, i) => {
+      if (f.last && (this.beat + i) % 6 && f.last.distanceTo(camera.position) > 1100) return;
       const at = (d) => (((f.offset + (time * f.speed + d) / f.length) % 1) + 1) % 1;
       f.curve.getPointAt(at(0), p); f.curve.getPointAt(at(9), ahead); f.curve.getPointAt(at(36), far);
       // Bank into the turn.
       const h1 = Math.atan2(ahead.x - p.x, ahead.z - p.z), h2 = Math.atan2(far.x - ahead.x, far.z - ahead.z), turn = Math.atan2(Math.sin(h2 - h1), Math.cos(h2 - h1));
       beside.set(Math.cos(h1), 0, -Math.sin(h1)).multiplyScalar(f.side);
-      dummy.position.copy(p).add(beside); dummy.up.set(0, 1, 0); dummy.lookAt(ahead.add(beside));
+      dummy.position.copy(p).add(beside); (f.last ??= new THREE.Vector3()).copy(p); dummy.up.set(0, 1, 0); dummy.lookAt(ahead.add(beside));
       dummy.rotateZ(THREE.MathUtils.clamp(-turn * 1.6, -0.9, 0.9));
       dummy.scale.setScalar(f.scale); dummy.updateMatrix();
       this.setMatrixAt(i, dummy.matrix);
@@ -54,7 +58,7 @@ function route(rng, roads, surface, height) {
   let best = null;
   for (let tries = 0; tries < 16; tries++) {
     const pts = rng.pick(roads).points, c = pts[rng.int(0, pts.length - 1)];
-    const cx = THREE.MathUtils.clamp(c.x, -CORE_HALF, CORE_HALF) * 0.9 + rng.bell() * 90, cz = THREE.MathUtils.clamp(c.z, -CORE_HALF, CORE_HALF) * 0.9 + rng.bell() * 90;
+    const cx = THREE.MathUtils.clamp(c.x, -CORE.x + 160, CORE.x - 160) + rng.bell() * 90, cz = THREE.MathUtils.clamp(c.z, -CORE.z + 160, CORE.z - 160) + rng.bell() * 90;
     const n = rng.int(5, 8), R = rng.range(110, 340), way = rng.sign(), a0 = rng.next() * 6.28;
     const knots = Array.from({ length: n }, (_, i) => {
       const a = a0 + (way * i / n) * Math.PI * 2, r = R * rng.range(0.6, 1.3), x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r;

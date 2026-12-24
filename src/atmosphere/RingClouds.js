@@ -16,7 +16,7 @@ export class RingClouds extends THREE.Group {
     this.items = [];
     const roads = field.paths.filter((p) => p.kind === 'road');
     const per = Array.from({ length: VARIANTS }, () => []);
-    for (let i = 0; i < 30; i++) {
+    for (let i = 0; i < 64; i++) {
       const pts = rng.pick(roads).points, a = pts[rng.int(0, pts.length - 1)];
       const x = a.x + rng.sign() * rng.range(200, 1100), z = a.z + rng.sign() * rng.range(200, 1100), y = rng.range(330, 780), R = rng.range(80, 230);
       for (let k = 0, n = rng.int(2, 5); k < n; k++) {

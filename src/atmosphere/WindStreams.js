@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 import { RNG, hashSeed } from '../core/prng.js';
-import { clamp } from '../core/math.js';
+import { beyond, clamp } from '../core/math.js';
 import { shared } from '../core/uniforms.js';
-import { CORE_HALF, WIND_DIR } from '../config.js';
+import { CORE, START, WIND_DIR } from '../config.js';
+import { lonLatToWorld } from '../data/projection.js';
 
-const STREAMS = 52, FLOCKS = 56, PER = 460, POLLEN = 1400;
-const RUNNERS = 150, RUN = 300, HOME = 18;     // low flocks, streaks in each, and how many start near the first view
-const ON_TRACKS = 74;                          // so many follow the tracks, the rest wander over open ground
+const STREAMS = 104, FLOCKS = 116, PER = 460, POLLEN = 1400;
+const RUNNERS = 330, RUN = 300, HOME = 18;     // low flocks, streaks in each, and how many start near the first view
+const ON_TRACKS = 164;                          // so many follow the tracks, the rest wander over open ground
 const KNOTS = 64, STRIDE = 3;                  // their way: this many knots, 15 m apart, every third point of a track
 const TRAVEL = 1100; // how far a flock flies before it dissolves and starts again
 
@@ -33,21 +34,21 @@ export class WindStreams extends THREE.Mesh {
     }
     const tracks = field.paths.filter((p) => p.kind !== 'water');
     for (let s = 0; s < FLOCKS && tracks.length; s++) {
-      const q = rng.pick(rng.pick(tracks).points), x = clamp(q.x, -CORE_HALF, CORE_HALF), z = clamp(q.z, -CORE_HALF, CORE_HALF), phase = rng.next() * 6.28;
+      const q = rng.pick(rng.pick(tracks).points), x = clamp(q.x, -CORE.x, CORE.x), z = clamp(q.z, -CORE.z, CORE.z), phase = rng.next() * 6.28;
       // Clear of most of what stands along the way, yet low enough to pass at eye level.
       const tops = Array.from({ length: 23 }, (_, i) => surface(x + WIND_DIR[0] * (i / 22 - 0.5) * TRAVEL, z + WIND_DIR[1] * (i / 22 - 0.5) * TRAVEL)).sort((a, b) => a - b);
       const y = tops[17] + rng.range(14, 46);
       for (let i = 0; i < PER; i++, k++) { origin.set([x, y, z, phase + 11], k * 4); rand.set([rng.next(), rng.next(), Math.sqrt(rng.next()), rng.next()], k * 4); }
     }
-    const ways = new Float32Array(RUNNERS * KNOTS * 4), inside = (q) => Math.max(Math.abs(q.x), Math.abs(q.z)) < CORE_HALF * 1.1;
+    const ways = new Float32Array(RUNNERS * KNOTS * 4), inside = (q) => beyond(q.x, q.z, CORE) < 160, [ox, oz] = lonLatToWorld(START.lon, START.lat);
     const launch = (s, way) => {
       way.forEach((q, i) => ways.set([q.x, field.heightAt(q.x, q.z), q.z, 0], (s * KNOTS + i) * 4));
       const phase = rng.next(), height = 3 + 11 * rng.next() ** 1.6, aside = rng.sign() * rng.range(2, 13);
       for (let i = 0; i < RUN; i++, k++) { origin.set([aside, height, phase, 100 + s], k * 4); rand.set([rng.next(), rng.next(), Math.sqrt(rng.next()), rng.next()], k * 4); }
     };
-    for (let s = 0, tries = 0; s < RUNNERS && tries < 12000; tries++) {
-      if (s >= ON_TRACKS || !tracks.length || tries > 6000) {
-        let x = rng.range(-CORE_HALF, CORE_HALF), z = rng.range(-CORE_HALF, CORE_HALF), a = rng.next() * 6.28, bend = rng.bell() * 0.05;
+    for (let s = 0, tries = 0; s < RUNNERS && tries < 26000; tries++) {
+      if (s >= ON_TRACKS || !tracks.length || tries > 13000) {
+        let x = rng.range(-CORE.x, CORE.x), z = rng.range(-CORE.z, CORE.z), a = rng.next() * 6.28, bend = rng.bell() * 0.05;
         const line = [];
         for (let i = 0; i < KNOTS; i++) { line.push({ x, z }); x += Math.cos(a) * 15; z += Math.sin(a) * 15; a += bend; }
         if (!line.every((q) => inside(q) && surface(q.x, q.z) < field.heightAt(q.x, q.z) + 2)) continue; // not through a ruin
@@ -57,7 +58,7 @@ export class WindStreams extends THREE.Mesh {
       const points = rng.pick(tracks).points, span = (KNOTS - 1) * STRIDE, from = rng.int(0, points.length - 1), way = [], back = rng.chance(0.5);
       if (from + span >= points.length) continue;
       const mid = points[from + (span >> 1)];
-      if (!inside(mid) || (s < HOME && tries < 3000 && Math.hypot(mid.x - 560, mid.z + 20) > 520)) continue;
+      if (!inside(mid) || (s < HOME && tries < 3000 && Math.hypot(mid.x - ox - 560, mid.z - oz + 20) > 520)) continue;
       for (let i = 0; i < KNOTS; i++) way.push(points[from + (back ? KNOTS - 1 - i : i) * STRIDE]);
       if (way.some((q, i) => i && q.distanceTo(way[i - 1]) > STRIDE * 5 * 1.6)) continue; // the track left the map and came back
       launch(s++, way);

@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { RNG, hashSeed } from '../core/prng.js';
 import { C } from '../core/color.js';
-import { CELL, RUINS, WORLD_HALF } from '../config.js';
+import { beyond } from '../core/math.js';
+import { CELL, RUINS, WORLD } from '../config.js';
 import { DECAY, settling } from './decay.js';
 import { Quarry } from './Quarry.js';
 import { STYLES, assemble, ruinGenome, stance, suits } from './sculpt.js';
@@ -29,10 +30,10 @@ export class Ruins extends THREE.Group {
     this.name = 'ruins';
     this.field = field; this.threshold = threshold; this.seed = seed; this.style = style; this.detail = detail;
     this.decay = { ...DECAY, ...decay };
-    this.n = field.n;
-    this.top = new Float32Array(this.n * this.n).fill(-Infinity);  // highest masonry per cell
-    this.low = new Float32Array(this.n * this.n).fill(Infinity);   // lowest masonry per cell
-    this.near = new Uint8Array(this.n * this.n);                   // cells with masonry in or next to them
+    this.n = field.nx;
+    this.top = new Float32Array(field.nx * field.nz).fill(-Infinity);  // highest masonry per cell
+    this.low = new Float32Array(field.nx * field.nz).fill(Infinity);   // lowest masonry per cell
+    this.near = new Uint8Array(field.nx * field.nz);                   // cells with masonry in or next to them
     this.material = createRuinMaterial(this.decay);
     this.sockets = [];
     const { sites, limit, stats } = selectSites(buildings, field, { threshold, seed });
@@ -147,7 +148,7 @@ export class Ruins extends THREE.Group {
     return buried * 3 < pts.length * 0.04;
   }
 
-  #index(x, z) { return Math.round((z + WORLD_HALF) / CELL) * this.n + Math.round((x + WORLD_HALF) / CELL); }
+  #index(x, z) { return Math.round((z + WORLD.z) / CELL) * this.n + Math.round((x + WORLD.x) / CELL); }
 
   #occupy(pts, { elements: e }) {
     for (let i = 0; i < pts.length; i += 3) {
@@ -174,7 +175,7 @@ export class Ruins extends THREE.Group {
    */
   solidAt(x, z, y = -Infinity, out = {}) {
     out.over = -Infinity; out.under = Infinity;
-    if (!this.visible || Math.max(Math.abs(x), Math.abs(z)) > WORLD_HALF - CELL * 2) return out;
+    if (!this.visible || beyond(x, z, WORLD) > -CELL * 2) return out;
     const k = this.#index(x, z);
     if (this.near[k] === 0) return out;
     const ground = this.field.heightAt(x, z);

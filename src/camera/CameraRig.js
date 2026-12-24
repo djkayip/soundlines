@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { clamp, smoothstep } from '../core/math.js';
-import { CORE_HALF, START, SUMMIT } from '../config.js';
+import { beyond, clamp, smoothstep } from '../core/math.js';
+import { CORE, START, SUMMIT } from '../config.js';
 import { lonLatToWorld } from '../data/projection.js';
 import { FlightController, FLIGHT, damp } from './FlightController.js';
 import { FlightInput } from './FlightInput.js';
 
-const EYE = 6, SPEED = 26, SPACING = 5, LIMIT = CORE_HALF * 1.25;
+const EYE = 6, SPEED = 26, SPACING = 5, LIMIT = { x: CORE.x + 400, z: CORE.z + 400 };
 const FOV = 52, TALL_FOV = 66, TURBO_WIDER = 16; // degrees, bottom to top; upright phones need the taller lens to see as much
 const TAKE_OFF = { height: 5, view: 420, reach: 480 }; // height above the road, how far ahead the way should be clear, and how far from the station to look for a spot
 
@@ -155,7 +155,7 @@ const matrix = new THREE.Matrix4(), quat = new THREE.Quaternion(), roll = new TH
 
 /** Longest in-bounds stretch of each major line, smoothed into a gliding path. */
 function buildRoutes(field) {
-  const inside = (p) => Math.max(Math.abs(p.x), Math.abs(p.z)) < CORE_HALF * 0.97;
+  const inside = (p) => beyond(p.x, p.z, CORE) < -50;
   const routes = [], focus = lonLatToWorld(START.lon, START.lat);
   for (const path of field.paths) {
     let best = [], run = [];

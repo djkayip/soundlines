@@ -113,7 +113,7 @@ export class World {
     this.undergrowth.update(camera); this.rocks.update(camera);
     this.rings.update(this.time);
     this.wind.update(dt);
-    this.creatures.update(this.time);
+    this.creatures.update(this.time, camera);
 
     // Thin the haze with altitude so the valley stays saturated from the air.
     const height = camera.position.y - this.field.heightAt(camera.position.x, camera.position.z);
@@ -122,7 +122,7 @@ export class World {
     // The shadow box grows as the view opens up from the air.
     const half = SHADOW_HALF * (1 + 2.2 * smoothstep(30, 220, height)), box = this.sun.shadow.camera;
     if (Math.abs(half - box.right) > 4) { box.left = box.bottom = -half; box.right = box.top = half; box.updateProjectionMatrix(); }
-    this.forest.update(camera, half * 1.65);
+    this.forest.update(camera, half * 1.65, shared.uFogDensity.value);
 
     // It rides ahead of the camera, snapped to texels to stop shimmer.
     camera.getWorldDirection(fwd).setY(0).normalize();

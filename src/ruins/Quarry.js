@@ -5,9 +5,10 @@ import { sculpt } from './sculpt.js';
  * refuses them) the same function runs here, one ruin at a time.
  */
 export class Quarry {
-  constructor(size = Math.min(10, Math.max(1, (globalThis.navigator?.hardwareConcurrency ?? 4) - 1))) { this.size = size; this.crew = null; }
+  constructor(size = Math.min(6, Math.max(1, (globalThis.navigator?.hardwareConcurrency ?? 4) - 1))) { this.size = size; this.crew = null; }
 
   /**
+   * Six workers at most: each holds up to 90 MB, which the browser gives back only seconds later.
    * Meshes in the order of the jobs, the same however many workers there are.
    * If `onProgress` returns false the work is dropped and the result is null.
    */
@@ -22,9 +23,10 @@ export class Quarry {
         if (onProgress(++done, jobs.length) === false) { dropped = true; next = jobs.length; }
         if (!worker) await new Promise((r) => setTimeout(r));
       }
+      worker?.terminate(); // no work left for this one: give its memory back at once
     };
     await Promise.all(this.crew.length ? this.crew.map(work) : [work(null)]);
-    // Rebuilds are rare: give the memory back in between.
+    // Rebuilds are rare: the next one hires again.
     this.crew.forEach((w) => w.terminate()); this.crew = null;
     return dropped ? null : out;
   }

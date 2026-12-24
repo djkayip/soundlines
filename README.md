@@ -86,8 +86,8 @@ add it to `species/index.js`. Planting, batching, wind, shadows, night glow (in 
 footprints. Refresh them with `npm run fetch-data`. If you publish the project, keep the credits
 shown in the Controls panel: both licences require attribution.
 
-One world unit is one metre, measured from Wonheung station. For now the living world covers about
-1.6 km around the station in each direction, with real terrain beyond it as far as Bukhansan.
+One world unit is one metre. The living world covers the valley from Wonheung through Samsong and
+Jichuk to Gupabal, 6.5 by 3.9 km, with real terrain beyond it as far as Bukhansan.
 
 Heights are exaggerated 1.5×, and distant mountains by a further 1.5× (`FAR_LIFT` in `config.js`). At 30 m resolution sharp granite summits are smoothed, so Baegundae
 reads about 802 m instead of 836 m. Remove the data files to use the procedural model, whose peaks,
