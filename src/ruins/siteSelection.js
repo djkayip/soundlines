@@ -60,7 +60,7 @@ export function filterMajor(buildings, threshold) {
 /** Valley floor or the very foot of a ridge, never the open mountainside. */
 function inValley(field, x, z) {
   const [gx, gz] = field.slopeAt(x, z, 20);
-  return field.heightAt(x, z) < FACET_LINE + 12 && Math.hypot(gx, gz) < 0.34;
+  return field.heightAt(x, z) < FACET_LINE + 31 && Math.hypot(gx, gz) < 0.34;
 }
 
 function fromBuilding(b, x, z, near) {

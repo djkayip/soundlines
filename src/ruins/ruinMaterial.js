@@ -18,13 +18,13 @@ export function createRuinMaterial({ erosion, overgrowth }) {
     for (const k of GROUND_UNIFORMS) sh.uniforms[k] = shared[k];
     sh.uniforms.uWorn = { value: erosion }; sh.uniforms.uMoss = { value: overgrowth };
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec4 stone; varying vec3 vRuin, vRuinN, vStand, vFace, vStone; varying float vEarth; varying float vKind;')
+      .replace('#include <common>', '#include <common>\nattribute vec4 stone; varying vec3 vRuin, vRuinN, vStand, vFace; centroid varying vec3 vStone; centroid varying float vEarth; varying float vKind;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         vRuin = position; vFace = normal; vRuinN = mat3(batchingMatrix) * normal; vStand = (batchingMatrix * vec4(position, 1.)).xyz;
         vStone = stone.xyw; float made = floor(stone.z * 255. + .5); vKind = floor(made / 32.); vEarth = (made - vKind * 32.) / 31.;`);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', /* glsl */`#include <common>
-        varying vec3 vRuin, vRuinN, vStand, vFace, vStone; varying float vEarth; varying float vKind; uniform float uFill, uGlow, uWorn, uMoss;
+        varying vec3 vRuin, vRuinN, vStand, vFace; centroid varying vec3 vStone; centroid varying float vEarth; varying float vKind; uniform float uFill, uGlow, uWorn, uMoss;
         ${GLSL_GLOW} ${GLSL_NOISE} ${GLSL_GROUND}
         // A dark joint every \`period\` units, never thinner than a pixel, gone before it could alias.
         float seam(float x, float period, float w, float px) {

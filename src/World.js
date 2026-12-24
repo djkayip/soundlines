@@ -36,7 +36,7 @@ export class World {
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.setScalar(SHADOW_MAP);
     Object.assign(this.sun.shadow.camera, { left: -SHADOW_HALF, right: SHADOW_HALF, top: SHADOW_HALF, bottom: -SHADOW_HALF, near: 10, far: 4200 });
-    this.sun.shadow.bias = -0.00028; this.sun.shadow.normalBias = 0.35; this.sun.shadow.intensity = 0.92;
+    this.sun.shadow.bias = -0.00028; this.sun.shadow.normalBias = 0.35; this.sun.shadow.intensity = 0.92; this.sun.shadow.radius = 2;
     const hemisphere = new THREE.HemisphereLight(0xffffff, 0xffffff, 1);
     this.scene.add(this.sun, this.sun.target, hemisphere);
     this.glow = new GlowField();
@@ -84,7 +84,7 @@ export class World {
     this.undergrowth = new Undergrowth(this.field, this.forest.trees, seed, this.ruins);
     this.sky = new SkyDome(seed);
     this.rings = new RingClouds(seed, this.field);
-    this.wind = new WindStreams(seed, this.forest.trees);
+    this.wind = new WindStreams(seed, this.forest.trees, this.field, (x, z) => this.surfaceAt(x, z, 1e4));
     this.creatures = new Creatures(seed, this.field, (x, z) => this.surfaceAt(x, z, 1e4));
     this.scene.add(this.sky, this.forest, this.undergrowth, this.rings, this.wind, this.creatures);
     for (const [layer, on] of this.visibility) this.setLayer(layer, on);

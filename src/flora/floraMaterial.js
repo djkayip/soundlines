@@ -13,6 +13,8 @@ export const TREE_TEXELS = 6;
  *
  * Per-tree values travel in ordinary varyings, never `flat` ones: on Metal, browsers
  * rewrite the whole index buffer on every draw whose shader holds a flat varying.
+ * Colours are `centroid`: on a sliver of a triangle they would otherwise be read outside
+ * it, far beyond either end of the gradient, and show as black or burning dots.
  */
 const PARS = /* glsl */`
 attribute vec2 aFlex; attribute vec4 aHinge;
@@ -81,7 +83,7 @@ export function createFloraMaterial(trees) {
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
         attribute vec3 aFront, aBack; attribute vec2 aSt;
-        varying vec3 vFrontC, vBackC; varying vec2 vSt; varying vec2 vLife; varying vec3 vPlace, vPlaceN;
+        centroid varying vec3 vFrontC, vBackC; varying vec2 vSt; varying vec2 vLife; varying vec3 vPlace, vPlaceN;
         varying vec4 vStyle, vSignature; varying vec2 vRhythm; ${PARS}`)
       .replace('#include <batching_vertex>', LOAD)
       .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = floraTwist(aHinge.w > .5 ? floraRock() * normal : normal, floraTorsion());')
@@ -93,7 +95,7 @@ export function createFloraMaterial(trees) {
         vPlace = (treeMatrix * vec4(transformed, 1.)).xyz; vPlaceN = mat3(treeMatrix) * objectNormal;`);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
-        varying vec3 vFrontC, vBackC; varying vec2 vSt; varying vec2 vLife; varying vec3 vPlace, vPlaceN;
+        centroid varying vec3 vFrontC, vBackC; varying vec2 vSt; varying vec2 vLife; varying vec3 vPlace, vPlaceN;
         varying vec4 vStyle, vSignature; varying vec2 vRhythm; // style: streak, backlight, pigment
         uniform float uLit, uTime, uFill, uGlow; ${GLSL_GLOW}
         float fHash(vec2 p){ vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }

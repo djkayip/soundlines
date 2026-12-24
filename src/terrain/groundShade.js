@@ -48,8 +48,8 @@ vec3 groundMarks(vec2 p, float px) {
   if (fine > .01) { float w = along * 13.96 + slNoise(p * 1.3) * 3.; m.xy += vec2(.86, .51) * cos(w) * .14 * fine * (.35 + .65 * sand); m.z += (slNoise(p * 5.) - .5) * .12 * fine; }
   // Dry plates, only between the fields of sand.
   float bare = 1. - smoothstep(.4, .54, zone), dry = bare * slSeen(2.4, px), wide = bare * slSeen(12., px);
-  if (wide > .01) { vec2 c = slPlates(p / 30. + slNoise(p * .07) * .4); float w = .014 + px / 30.; m.z -= (1. - smoothstep(0., w, c.x)) * .34 * wide * min(1., .02 / w); m.z += (c.y - .5) * .2 * wide; }
-  if (dry > .01) { vec2 c = slPlates(p / 6. + slNoise(p * .3) * .35); m.z -= (1. - smoothstep(.0, .035 + px / 6., c.x)) * .3 * dry * min(1., .035 / (px / 6. + .02)); m.z += (c.y - .5) * .11 * dry; }
+  if (wide > .01) { vec2 c = slPlates(p / 30. + slNoise(p * .07) * .4); float w = .014 + px / 30.; m.z -= (1. - smoothstep(0., w, c.x)) * .34 * wide * min(1., .02 / w); m.z += (c.y - .5) * .07 * wide; }
+  if (dry > .01) { vec2 c = slPlates(p / 6. + slNoise(p * .3) * .35); m.z -= (1. - smoothstep(.0, .035 + px / 6., c.x)) * .3 * dry * min(1., .035 / (px / 6. + .02)); m.z += (c.y - .5) * .07 * dry; }
   // Pebbles: long facetted stones, lit on one side and throwing a short shadow.
   float near = slSeen(.5, px);
   if (near > .01) for (int k = 0; k < 2; k++) {

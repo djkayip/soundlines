@@ -18,8 +18,8 @@ export const WORLD_HALF = 2600;  // fine terrain and giant trees continue to her
 export const FAR_HALF = 13000;   // coarse land and mountains beyond: Baegundae is 9.2 km away
 export const CELL = 5;           // ground raster cell size
 
-/** World height where smooth valley floor hands over to faceted mountain: 62 m above the sea. */
-export const FACET_LINE = 63;
+/** World height where smooth valley floor hands over to faceted hill: 49 m above the sea, so the low hills around Wonheung count too. */
+export const FACET_LINE = 44;
 
 /** Sun direction (towards the sun), shared by light, sky and shaders. */
 export const SUN_DIR = [-0.62, 0.62, 0.42];

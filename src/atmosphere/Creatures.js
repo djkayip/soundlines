@@ -5,11 +5,12 @@ import { mist } from './mist.js';
 import { shared } from '../core/uniforms.js';
 import { CORE_HALF } from '../config.js';
 
-const PODS = 22, POD = 3, COUNT = PODS * POD;
+const PODS = 58, POD = 4, HOME = 16, COUNT = PODS * POD;
 const LENGTH = 5.4;             // of the modelled body, without its tail ribbons
 const SIZE = [5.6, 8];          // body length in metres, the size of the visitor's own craft
 const SPEED = [12, 26];         // well below the visitor's cruise
-const HEIGHT = [12, 110];
+const HEIGHT = [12, 110];       // most keep low
+const LOW = [9, 42];            // HOME pods keep to the first view of a visit, from Wonheung towards Bukhansan
 
 /** Whale-bodied gliders with ribbon wings, in small pods on closed splines over the valley. At 7 to 8 m they give the trees and ruins their scale. */
 export class Creatures extends THREE.InstancedMesh {
@@ -21,9 +22,9 @@ export class Creatures extends THREE.InstancedMesh {
     super(geometry, gliderMaterial(), COUNT);
     this.name = 'creatures';
     this.frustumCulled = false;
-    const roads = field.paths.filter((p) => p.kind === 'road');
-    this.flights = Array.from({ length: PODS }, () => {
-      const { curve, length } = route(rng, roads, surface), speed = rng.range(...SPEED), offset = rng.next();
+    const roads = field.paths.filter((p) => p.kind === 'road'), close = roads.map((p) => ({ points: p.points.filter((q) => Math.hypot(q.x - 560, q.z + 20) < 330) })).filter((p) => p.points.length), near = close.length ? close : roads;
+    this.flights = Array.from({ length: PODS }, (_, n) => {
+      const { curve, length } = route(rng, n < HOME ? near : roads, surface, n < HOME ? LOW : HEIGHT), speed = rng.range(...SPEED), offset = rng.next();
       // The others follow the leader, a little behind and to alternate sides.
       return Array.from({ length: POD }, (_, k) => ({ curve, length, speed, offset: offset - (k * rng.range(12, 19)) / length, side: k ? (k % 2 ? 1 : -1) * rng.range(9, 16) : 0, scale: (k ? rng.range(SIZE[0], SIZE[1] * 0.9) : SIZE[1]) / LENGTH }));
     }).flat();
@@ -49,7 +50,7 @@ export class Creatures extends THREE.InstancedMesh {
 const dummy = new THREE.Object3D(), p = new THREE.Vector3(), ahead = new THREE.Vector3(), far = new THREE.Vector3(), beside = new THREE.Vector3();
 
 /** A closed path near a road that stays clear of ridges and ruins. */
-function route(rng, roads, surface) {
+function route(rng, roads, surface, height) {
   let best = null;
   for (let tries = 0; tries < 16; tries++) {
     const pts = rng.pick(roads).points, c = pts[rng.int(0, pts.length - 1)];
@@ -57,7 +58,7 @@ function route(rng, roads, surface) {
     const n = rng.int(5, 8), R = rng.range(110, 340), way = rng.sign(), a0 = rng.next() * 6.28;
     const knots = Array.from({ length: n }, (_, i) => {
       const a = a0 + (way * i / n) * Math.PI * 2, r = R * rng.range(0.6, 1.3), x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r;
-      return new THREE.Vector3(x, surface(x, z) + rng.range(...HEIGHT), z);
+      return new THREE.Vector3(x, surface(x, z) + height[0] + (height[1] - height[0]) * rng.next() ** 1.7, z);
     });
     const curve = new THREE.CatmullRomCurve3(knots, true, 'centripetal'), length = curve.getLength();
     let room = Infinity;

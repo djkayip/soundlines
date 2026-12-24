@@ -10,10 +10,10 @@ export const damp = (k, dt) => 1 - Math.exp(-k * dt);
  */
 export const FLIGHT = {
   cruise: 61, turbo: 150, slow: 19.5,       // metres per second: 220, 540 and 70 km/h
-  climb: 26,                                // straight up or down, on Q and E
-  pitchRate: 0.84, pitchLimit: 1.12,        // radians; well short of straight up or down
-  spring: 12, damping: 0.45, give: 0.112,    // let go of up or down and the nose swings back once, just past its line, and rests
-  bank: 0.64, turnGain: 0.87,               // full bank, and yaw rate per radian of bank: 32 degrees a second
+  climb: 34,                                // straight up or down, on Q and E
+  pitchRate: 0.98, pitchLimit: 1.12,        // radians; well short of straight up or down
+  spring: 12, damping: 0.45, give: 0.098,    // let go of up or down and the nose swings back once, just past its line, and rests
+  bank: 0.58, turnGain: 0.72,               // full bank, and yaw rate per radian of bank: 24 degrees a second
   cushion: [2.5, 4, 8],                     // height it settles at over open ground when slow, cruising and in turbo
   berth: 8,                                 // at least this much over masonry, whose shape is known only roughly
   floor: 1.5,                               // the height never crossed: a belly brushing the ground
@@ -87,7 +87,7 @@ export class FlightController {
     const nose = clamp(push, -1, 1) * (this.invert ? -1 : 1);
     let rate = nose * F.pitchRate * (1 - 0.25 * this.boost);
     if (rate * this.pitch > 0) rate *= 1 - smoothstep(0.7, 1, Math.abs(this.pitch) / F.pitchLimit);
-    this.pitchVel += (rate - this.pitchVel) * damp(Math.abs(nose) > 0.02 ? 8 : 18, h);
+    this.pitchVel += (rate - this.pitchVel) * damp(Math.abs(nose) > 0.02 ? 10 : 18, h);
     this.pitch += this.pitchVel * h;
     // On top of that the airframe flexes: the nose leans into a push, and on release a
     // spring swings it back, once, a little past the line. The lean follows the turn rate

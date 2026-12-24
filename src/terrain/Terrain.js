@@ -43,7 +43,7 @@ export class Terrain extends THREE.Group {
   /** Near and far mountains, one mesh. */
   #buildMountains(field) {
     const pos = [], col = [];
-    this.#facets(field.facets, pos, col); this.#facets(field.far, pos, col);
+    this.#facets(field.facets, pos, col, (x, z) => field.groundAt(x, z)); this.#facets(field.far, pos, col);
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
@@ -54,8 +54,8 @@ export class Terrain extends THREE.Group {
     return mesh;
   }
 
-  #facets({ positions: P, peak, tris }, pos, col) {
-    const ramp = gradient([[0, '#3b1d4d'], [0.2, '#5e2c69'], [0.4, '#8f3f86'], [0.6, '#c25a9e'], [0.78, '#e887b4'], [0.9, '#f7b4c4'], [1, '#f8e2c4']], 0.75);
+  #facets({ positions: P, peak, tris }, pos, col, floorAt = () => Infinity) {
+    const ramp = gradient([[0, '#6a3a86'], [0.2, '#85429a'], [0.4, '#a64c9c'], [0.6, '#c25a9e'], [0.78, '#e887b4'], [0.9, '#f7b4c4'], [1, '#f8e2c4']], 0.75);
     const noise = new Noise2D(77), sun = new THREE.Vector3(...SUN_DIR).normalize();
     const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), nrm = new THREE.Vector3(), tint = new THREE.Color();
     for (let t = 0; t < tris.length; t += 3) {
@@ -63,9 +63,9 @@ export class Terrain extends THREE.Group {
       for (let k = 0; k < 3; k++) { v[k].fromArray(P, tris[t + k] * 3); pos.push(v[k].x, v[k].y, v[k].z); }
       nrm.copy(b).sub(a).cross(c.clone().sub(a)).normalize();
       const y = (a.y + b.y + c.y) / 3, x = (a.x + b.x + c.x) / 3, z = (a.z + b.z + c.z) / 3;
-      const top = Math.max(peak[tris[t]], FACET_LINE + 90);
-      const h = clamp((y - FACET_LINE) / (top - FACET_LINE));
-      const s = Math.pow(h, 0.8) * 0.86 + nrm.dot(sun) * 0.3 - 0.06 + noise.at(x / 260, z / 260) * 0.12;
+      const top = Math.max(peak[tris[t]], FACET_LINE + 75);
+      const h = clamp(Math.max((y - FACET_LINE) / (top - FACET_LINE), (y - floorAt(x, z)) / 70)); // outcrops low in the valley show the gradient too
+      const s = Math.pow(h, 0.8) * 0.86 + nrm.dot(sun) * 0.34 - 0.03 + noise.at(x / 260, z / 260) * 0.12 + noise.at(x * 1.7, z * 1.7) * 0.07; // the last sets each facet a little apart from its neighbours
       ramp(clamp(s), tint);
       for (let k = 0; k < 3; k++) col.push(tint.r, tint.g, tint.b);
     }

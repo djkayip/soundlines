@@ -1,10 +1,15 @@
 import { CatmullRomCurve3, Vector3 } from 'three';
 import { Noise2D } from '../core/noise.js';
+import { RNG } from '../core/prng.js';
 import { clamp, smoothstep, lerp } from '../core/math.js';
 import { lonLatToWorld, worldToLonLat } from '../data/projection.js';
-import { VERTICAL, DATUM_M, FAR_LIFT, WORLD_HALF, FAR_HALF, CELL, FACET_LINE } from '../config.js';
+import { VERTICAL, DATUM_M, FAR_LIFT, CORE_HALF, WORLD_HALF, FAR_HALF, CELL, FACET_LINE, SUMMIT } from '../config.js';
 
-const FACET_CELL = 62, FAR_CELL = 125; // size of a mountain facet, near and far
+const FACET_CELL = 20, FAR_CELL = 92;  // size of a hill facet, near and far
+const HEM = 14;                        // facets go on this far below FACET_LINE, so that they end under the floor
+const HILL_LIFT = 1.4;                 // near hills rise a little more above FACET_LINE than the land does
+const KNOLLS = { count: 44, home: 12, radius: [38, 105], steep: [0.24, 0.42] }; // invented outcrops on the valley floor; `home` of them within 700 m of Wonheung
+const CUTTING = [16, 62];              // hills give way to a track: gone at the first distance, whole at the second
 const BARE_CELL = 25, BARE_REACH = 3;  // grid on which buildings are taken off the elevation data
 
 /**
@@ -24,7 +29,21 @@ export class HeightField {
     this.waterDist = this.#distanceRaster(this.paths.filter((p) => p.kind === 'water'));
     this.bare = this.#bareEarth();
     this.ground = this.#buildGround();
-    this.facets = this.#buildFacets(WORLD_HALF, FACET_CELL, (x, z) => this.rawHeight(x, z));
+    const crag = new Noise2D(412), knolls = this.#placeKnolls();
+    this.facets = this.#buildFacets(WORLD_HALF, FACET_CELL, (x, z) => {
+      const y = this.rawHeight(x, z), above = y - FACET_LINE;
+      if (above < -HEM) return y;
+      const open = smoothstep(...CUTTING, Math.min(this.distToTrack(x, z), this.distToWater(x, z) + 8)), hill = above > 0 ? above * HILL_LIFT : above;
+      const rough = clamp((above + 5) / 20, 0, 1);
+      return FACET_LINE - HEM + (hill + HEM + (crag.at(x / 47, z / 47) * 7 + crag.at(x / 19 + 40, z / 19) * 2.5) * rough) * open;
+    }, (x, z) => {
+      let rise = -40;
+      for (const k of knolls) {
+        const u = ((x - k.x) * k.c + (z - k.z) * k.s) / k.r, v = ((z - k.z) * k.c - (x - k.x) * k.s) / (k.r * 0.72), d = Math.hypot(u, v);
+        if (d < 1.5) rise = Math.max(rise, k.h * (1 - d ** 1.3) + crag.at(x / 26, z / 26) * k.h * 0.22);
+      }
+      return this.groundAt(x, z) + rise;
+    });
     this.far = this.#buildFar();
     this.surface = this.#rasterizeSurface();
   }
@@ -119,11 +138,25 @@ export class HeightField {
     return blur(out, n, 1);
   }
 
-  /** Jittered coarse grid; only triangles that break the FACET_LINE survive. */
-  #buildFacets(half, cell, heightAt) {
+  /** Small outcrops in the open, clear of tracks and streams and of the view from Wonheung to Bukhansan. */
+  #placeKnolls() {
+    const rng = new RNG(412), out = [], [sx, sz] = lonLatToWorld(SUMMIT.lon, SUMMIT.lat), far = Math.hypot(sx, sz);
+    for (let tries = 0; tries < 6000 && out.length < KNOLLS.count; tries++) {
+      const reach = out.length < KNOLLS.home ? 700 : CORE_HALF, x = rng.range(-reach, reach), z = rng.range(-reach, reach), r = rng.range(...KNOLLS.radius) * (tries > 2000 ? 0.6 : 1);
+      if (this.distToTrack(x, z) < r + 18 || this.distToWater(x, z) < r) continue;
+      const along = (x * sx + z * sz) / far, aside = Math.abs(x * sz - z * sx) / far;
+      if (along > -100 && aside < r + 60 + along * 0.06) continue;
+      if (out.some((k) => Math.hypot(k.x - x, k.z - z) < k.r + r + 40)) continue;
+      const a = rng.next() * Math.PI; out.push({ x, z, r, h: r * rng.range(...KNOLLS.steep), c: Math.cos(a), s: Math.sin(a) });
+    }
+    return out;
+  }
+
+  /** Jittered coarse grid; triangles survive down to where all of them is under the floor, or their hem would hang in the air. */
+  #buildFacets(half, cell, heightAt, knollAt) {
     const m = Math.ceil((half * 2) / cell) + 1;
     const jitter = new Noise2D(911);
-    const P = new Float32Array(m * m * 3), raw = new Float32Array(m * m);
+    const P = new Float32Array(m * m * 3), raw = new Float32Array(m * m), shown = new Uint8Array(m * m);
     for (let j = 0; j < m; j++) for (let i = 0; i < m; i++) {
       const k = j * m + i;
       const x = -half + (i + jitter.at(i * 7.31, j * 5.17) * 0.42) * cell;
@@ -131,13 +164,14 @@ export class HeightField {
       const y = heightAt(x, z);
       raw[k] = y;
       P[k * 3] = x; P[k * 3 + 1] = y - 1.8 - 1.2 * Math.max(0, FACET_LINE - y); P[k * 3 + 2] = z;
+      if (knollAt) { P[k * 3 + 1] = Math.max(P[k * 3 + 1], knollAt(x, z)); shown[k] = P[k * 3 + 1] > this.groundAt(x, z) - 1 ? 1 : 0; } else shown[k] = y > FACET_LINE - HEM ? 1 : 0;
     }
     // The summit of each massif, so low hills show the full plum-to-cream gradient too.
     let peak = extreme(raw, m, Math.max(1, Math.round(800 / cell)), Math.max);
     peak = blur(peak, m, Math.max(1, Math.round(180 / cell)));
 
     const tris = [];
-    const add = (a, b, c) => { if (Math.max(raw[a], raw[b], raw[c]) > FACET_LINE) tris.push(a, b, c); };
+    const add = (a, b, c) => { if (shown[a] || shown[b] || shown[c]) tris.push(a, b, c); };
     for (let j = 0; j < m - 1; j++) for (let i = 0; i < m - 1; i++) {
       const a = j * m + i, b = a + 1, c = a + m, d = c + 1;
       if ((i + j) & 1) { add(a, c, b); add(b, c, d); } else { add(a, c, d); add(a, d, b); }
