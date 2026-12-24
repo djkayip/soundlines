@@ -8,7 +8,7 @@ import { FlightInput } from './FlightInput.js';
 
 const EYE = 6, SPEED = 26, SPACING = 5, LIMIT = CORE_HALF * 1.25;
 const FOV = 52, TALL_FOV = 66, TURBO_WIDER = 16; // degrees, bottom to top; upright phones need the taller lens to see as much
-const TAKE_OFF = { height: 46, view: 420, reach: 240 }; // height above the ground, how far ahead no ruin may stand, and how far from the station to look for a spot
+const TAKE_OFF = { height: 5, view: 420, reach: 480 }; // height above the road, how far ahead the way should be clear, and how far from the station to look for a spot
 
 /** Owns the camera: flight, cinematic track flythrough, and orbit. */
 export class CameraRig {
@@ -20,7 +20,7 @@ export class CameraRig {
     this.routes = buildRoutes(field);
     this.route = 0; this.distance = 60;
     this.blend = null;
-    this.flight = new FlightController(surfaceAt, LIMIT, soffitAt);
+    this.flight = new FlightController(surfaceAt, LIMIT, soffitAt, (x, z) => field.heightAt(x, z));
     this.input = new FlightInput(dom, () => this.mode === 'fly');
     this.calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (this.calm) this.flight.bounce = 0.3;
@@ -62,18 +62,23 @@ export class CameraRig {
   seek(route, distance) { this.route = route % this.routes.length; this.distance = distance; this.#cinematic(0); }
 
   /**
-   * Opening pose in every world: over Wonheung, facing Bukhansan. Of the spots around the
-   * station it takes the one with the most open view of the summit.
+   * Opening pose in every world: low over a road or the metro line by Wonheung station, facing
+   * Bukhansan. Of the spots along them it takes one with an open view of the summit and, if it
+   * can, a track that runs that way.
    * @param {{x:number, z:number, r:number, top:number}[]} things  whatever may stand in the way
    */
   takeOff(things = []) {
     const [ox, oz] = lonLatToWorld(START.lon, START.lat), [sx, sz] = lonLatToWorld(SUMMIT.lon, SUMMIT.lat), away = Math.hypot(sx - ox, sz - oz), dx = (sx - ox) / away, dz = (sz - oz) / away;
     let best = Infinity;
-    for (let on = 0; on <= TAKE_OFF.reach; on += 30) for (let side = -TAKE_OFF.reach; side <= TAKE_OFF.reach; side += 30) {
-      const x = ox + dx * on - dz * side, z = oz + dz * on + dx * side;
-      let y = this.surfaceAt(x, z) + TAKE_OFF.height, cost = Math.hypot(on, side) * 0.001;
-      for (let d = 0; d <= TAKE_OFF.view; d += SPACING) y = Math.max(y, this.surfaceAt(x + dx * d, z + dz * d) + FLIGHT.clearance);
-      cost += (y - this.field.heightAt(x, z)) * 0.01;
+    const spots = this.field.paths.filter((p) => p.kind !== 'water').flatMap(({ points: P }) => P.flatMap((p, i) => {
+      const a = P[Math.max(0, i - 3)], b = P[Math.min(P.length - 1, i + 3)], l = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+      return i % 4 || Math.hypot(p.x - ox, p.z - oz) > TAKE_OFF.reach ? [] : [{ x: p.x, z: p.z, along: Math.abs((b.x - a.x) * dx + (b.z - a.z) * dz) / l }];
+    }));
+    for (const { x, z, along } of spots.length ? spots : [{ x: ox, z: oz, along: 1 }]) {
+      const y = this.surfaceAt(x, z) + TAKE_OFF.height;
+      let cost = Math.hypot(x - ox, z - oz) * 0.0008 + (1 - along) * 2, rise = 0;
+      for (let d = 0; d <= TAKE_OFF.view; d += SPACING) rise = Math.max(rise, this.surfaceAt(x + dx * d, z + dz * d) - y);
+      cost += rise * 0.06;
       for (const o of things) {
         const ahead = (o.x - x) * dx + (o.z - z) * dz, aside = Math.abs((o.z - z) * dx - (o.x - x) * dz), gap = Math.hypot(ahead, aside);
         const wide = o.r / gap, off = ahead > 0 ? aside / ahead - wide : 9; // share of the view it takes, and how far off its middle

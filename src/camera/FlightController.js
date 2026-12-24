@@ -11,13 +11,19 @@ export const damp = (k, dt) => 1 - Math.exp(-k * dt);
 export const FLIGHT = {
   cruise: 61, turbo: 150, slow: 19.5,       // metres per second: 220, 540 and 70 km/h
   climb: 26,                                // straight up or down, on Q and E
-  pitchRate: 0.62, pitchLimit: 1.12,        // radians; well short of straight up or down
-  spring: 12, damping: 0.45, give: 0.15,    // let go of up or down and the nose swings back once, just past its line, and rests
-  bank: 0.78, turnGain: 0.95,               // full bank, and yaw rate per radian of bank
-  clearance: 8, floor: 2.5,                 // cushion height, and the height never crossed
+  pitchRate: 0.84, pitchLimit: 1.12,        // radians; well short of straight up or down
+  spring: 12, damping: 0.45, give: 0.112,    // let go of up or down and the nose swings back once, just past its line, and rests
+  bank: 0.64, turnGain: 0.87,               // full bank, and yaw rate per radian of bank: 32 degrees a second
+  cushion: [2.5, 4, 8],                     // height it settles at over open ground when slow, cruising and in turbo
+  berth: 8,                                 // at least this much over masonry, whose shape is known only roughly
+  floor: 1.5,                               // the height never crossed: a belly brushing the ground
+  brake: 1,                                 // seconds ahead at which open ground is felt; ruins and steep rises are felt sooner
   ceiling: 1400,
   step: 1 / 120, maxDt: 0.1,
 };
+
+/** Cushion height at a speed. */
+export const cushionAt = (v) => { const { slow, cruise, turbo, cushion: [a, b, c] } = FLIGHT; return a + (b - a) * smoothstep(slow, cruise, v) + (c - b) * smoothstep(cruise, turbo, v); };
 
 /**
  * Light-aircraft handling, free of DOM and rendering so it can be tested on its own.
@@ -29,9 +35,10 @@ export class FlightController {
    * @param {(x:number, z:number, y:number) => number} surface  height of whatever lies below `y`
    * @param {number} limit                                      half-size of the flyable area
    * @param {(x:number, z:number, y:number) => number} soffit   underside of whatever hangs above `y`
+   * @param {(x:number, z:number) => number} ground             bare ground, so that it can be told from masonry
    */
-  constructor(surface, limit, soffit = () => Infinity) {
-    this.surface = surface; this.limit = limit; this.soffit = soffit;
+  constructor(surface, limit, soffit = () => Infinity, ground = surface) {
+    this.ground = ground; this.surface = surface; this.limit = limit; this.soffit = soffit;
     this.invert = true;          // W / up pushes the nose down, as on a stick
     this.throttle = 1;
     this.bounce = 1;             // strength of the spring in the pitch, 0 = none
@@ -79,8 +86,8 @@ export class FlightController {
     // Pitch: the stick asks for a rate; the last stretch before the limit resists.
     const nose = clamp(push, -1, 1) * (this.invert ? -1 : 1);
     let rate = nose * F.pitchRate * (1 - 0.25 * this.boost);
-    if (rate * this.pitch > 0) rate *= 1 - smoothstep(0.55, 1, Math.abs(this.pitch) / F.pitchLimit);
-    this.pitchVel += (rate - this.pitchVel) * damp(Math.abs(nose) > 0.02 ? 4 : 18, h);
+    if (rate * this.pitch > 0) rate *= 1 - smoothstep(0.7, 1, Math.abs(this.pitch) / F.pitchLimit);
+    this.pitchVel += (rate - this.pitchVel) * damp(Math.abs(nose) > 0.02 ? 8 : 18, h);
     this.pitch += this.pitchVel * h;
     // On top of that the airframe flexes: the nose leans into a push, and on release a
     // spring swings it back, once, a little past the line. The lean follows the turn rate
@@ -109,32 +116,40 @@ export class FlightController {
     let vy = Math.sin(attitude) * this.speed + clamp(lift, -1, 1) * F.climb;
     if (vy > 0) vy *= 1 - smoothstep(F.ceiling * 0.7, F.ceiling, p.y);
 
-    // Cushion: look along the path and find the climb that clears everything ahead.
-    let climb = -Infinity;
+    // Cushion: look along the path and find the climb that clears everything ahead. Open ground
+    // counts only for the next second, so one can come down to it; masonry and steep rises count all the way.
+    const soft = cushionAt(this.speed), berth = Math.max(soft, F.berth), here = this.ground(p.x, p.z), pace = Math.max(1, Math.hypot(vx, vz));
+    let climb = -Infinity, wall = -Infinity;
     let sink = Infinity;
     const reach = clamp(190 / Math.max(this.speed, 1), 2.3, 3.4), looks = clamp(Math.ceil((this.speed * reach) / 6), 8, 60); // seconds ahead; no more than ~6 units apart
     for (let i = 0; i <= looks; i++) {
       const t = reach * (i / looks);
       const x = p.x + vx * t, z = p.z + vz * t, over = this.surface(x, z, p.y), under = this.soffit(x, z, p.y);
-      climb = Math.max(climb, (over + F.clearance - p.y) / Math.max(t, 0.3));
+      const land = this.ground(x, z), built = smoothstep(0, 2, over - land), late = Math.max(t, 0.3);
+      const heed = Math.max(1 - smoothstep(F.brake, F.brake * 1.4, t), smoothstep(0.08, 0.2, (land - here) / (pace * late)));
+      climb = Math.max(climb, (land + soft - p.y) / late - (1 - heed) * 90);
+      if (built > 0) wall = Math.max(wall, (over + soft + (berth - soft) * built - p.y) / late);
       // Under a wing the cushion presses down instead, but never below the floor's own.
-      if (under < Infinity) sink = Math.min(sink, (Math.max(under - F.clearance, over + F.floor * 1.5) - p.y) / Math.max(t, 0.3));
+      if (under < Infinity) sink = Math.min(sink, (Math.max(under - berth, over + 3) - p.y) / Math.max(t, 0.3));
     }
+    climb = Math.max(climb, wall);
     if (vy > sink && climb < sink) vy = Math.max(sink, -60);
     const need = clamp(climb - vy, 0, 40 + this.speed);
-    this.lift += (need - this.lift) * damp(need > this.lift ? 7 : 2.5, h);
+    this.lift += (need - this.lift) * damp(need > this.lift ? 7 : wall > -12 ? 2.5 : 8, h); // let go at once over open ground, gently by a ruin
     vy += this.lift;
-    // The nose follows the lift, so skimming a slope looks like flying it.
+    // The nose follows the lift, so skimming a slope looks like flying it. While the
+    // stick holds it down it may stay a little lowered, with the horizon still in view.
     if (this.lift > 0.5 && this.speed > 1) {
-      const path = clamp(vy / this.speed, -0.6, 0.6);
-      if (path > this.pitch) this.pitch += (path - this.pitch) * damp(1.5 * smoothstep(0.5, 45, this.lift), h);
+      const held = nose < -0.1, path = Math.min(clamp(vy / this.speed, -0.6, 0.6), held ? -0.1 : 1);
+      if (path > this.pitch) this.pitch += (path - this.pitch) * damp(held ? 3 * smoothstep(0.02, 0.3, this.lift / this.speed) : 1.5 * smoothstep(0.5, 45, this.lift), h);
     }
 
     p.x = clamp(p.x + vx * h, -this.limit, this.limit);
     p.z = clamp(p.z + vz * h, -this.limit, this.limit);
     const from = p.y;
-    p.y = Math.min(p.y + vy * h, this.soffit(p.x, p.z, from) - F.floor);
-    p.y = Math.max(p.y, this.surface(p.x, p.z, from) + F.floor);
+    p.y = Math.min(p.y + vy * h, this.soffit(p.x, p.z, from) - 2.5);
+    const under = this.surface(p.x, p.z, from);
+    p.y = Math.max(p.y, under + F.floor + clamp(under - this.ground(p.x, p.z), 0, 1));
   }
 
   #pose() {

@@ -50,19 +50,23 @@ vec3 groundMarks(vec2 p, float px) {
   float bare = 1. - smoothstep(.4, .54, zone), dry = bare * slSeen(2.4, px), wide = bare * slSeen(12., px);
   if (wide > .01) { vec2 c = slPlates(p / 30. + slNoise(p * .07) * .4); float w = .014 + px / 30.; m.z -= (1. - smoothstep(0., w, c.x)) * .34 * wide * min(1., .02 / w); m.z += (c.y - .5) * .2 * wide; }
   if (dry > .01) { vec2 c = slPlates(p / 6. + slNoise(p * .3) * .35); m.z -= (1. - smoothstep(.0, .035 + px / 6., c.x)) * .3 * dry * min(1., .035 / (px / 6. + .02)); m.z += (c.y - .5) * .11 * dry; }
-  // Pebbles, lit on one side.
+  // Pebbles: long facetted stones, lit on one side and throwing a short shadow.
   float near = slSeen(.5, px);
   if (near > .01) for (int k = 0; k < 2; k++) {
     float size = k == 0 ? 1.3 : .42; vec2 q = p / size + float(k) * 5.7, i = floor(q); float h = slHash(i + 17.);
-    vec2 d = q - i - .28 - .44 * vec2(fract(h * 31.1), fract(h * 77.7)); float r = (.08 + .15 * fract(h * 13.3)) * (1. + .22 * sin(atan(d.y, d.x) * 3. + h * 40.) + .12 * sin(atan(d.y, d.x) * 5. + h * 90.)), on = step(.66, h) * (1. - smoothstep(r * .86, r, length(d))) * near;
-    m.xy += d / r * .22 * on; m.z += (fract(h * 53.) > .45 ? .5 : -.3) * on;
-    m.z -= .16 * step(.66, h) * (1. - on) * (1. - smoothstep(r, r * 1.7, length(d))) * near;
+    if (h < .7) continue;
+    float r = .05 + .13 * fract(h * 13.3) * fract(h * 7.1), a = h * 90.; mat2 turn = mat2(cos(a), sin(a), -sin(a), cos(a));
+    vec2 d = q - i - .3 - .4 * vec2(fract(h * 31.1), fract(h * 77.7)), e = turn * d, s = turn * (d + uLightDir.xz * r * .8);
+    float soft = px / size, in1 = max(abs(e.x) * .62, abs(e.x) * .36 + abs(e.y)), in2 = max(abs(s.x) * .62, abs(s.x) * .36 + abs(s.y));
+    float on = (1. - smoothstep(r - soft, r + soft, in1)) * near;
+    m.z -= .3 * (1. - on) * (1. - smoothstep(r * .75, r * 1.25 + soft, in2)) * near;
+    m.xy = mix(m.xy, d / r * .5, on); m.z = mix(m.z, (fract(h * 53.) - .5) * .22, on);
   }
   return m;
 }
 vec3 groundShade(vec3 at, vec3 n, float lit, float px) {
   vec3 V = cameraPosition - at; float dist = length(V); V /= dist;
-  vec3 marks = groundMarks(at.xz, px); marks.xy *= .35 + .65 * smoothstep(.02, .3, V.y); // calmer toward the horizon
+  vec3 marks = groundMarks(at.xz, px); marks.xy *= .08 + .92 * smoothstep(.03, .45, V.y); // calmer toward the horizon
   n = normalize(n + vec3(marks.x, 0., marks.y) * .5);
   float broad = slFbm(at.xz * .006), silk = slFbm(vec2(at.x * .012 + at.z * .03, at.z * .16 - at.x * .05));
   // View-angle term, nudged by surface tilt so undulations catch the gradient.
