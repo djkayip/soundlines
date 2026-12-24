@@ -17,10 +17,13 @@ vec4 mistAlong(vec3 ray, float eye){
 
 /**
  * Haze lies in the valley and thins with height, so whatever is tall enough stands clear
- * of it: the crowns of giant trees, and Bukhansan, 9 km from Wonheung.
+ * of it: the crowns of giant trees, and Bukhansan, 9 km from Wonheung. Colours begin to pale
+ * from about 200 m, and a thin layer hangs at the waist of the giants, 70 m up.
  */
 export const GLSL_HAZE = /* glsl */`
-float hazeAt(float density, float dist, float y){ float f = density * dist; return (1. - exp(-f * f)) * mix(1., .36, smoothstep(60., 760., y)); }`;
+float hazeAt(float density, float dist, float y){
+  float f = density * dist, air = f * f + density * .3 * max(dist - 200., 0.), waist = (y - 70.) / 26.;
+  return (1. - exp(-air - .26 * exp(-waist * waist) * smoothstep(250., 900., dist))) * mix(1., .36, smoothstep(60., 760., y)); }`;
 
 /** Add haze and mist to a built-in lit material, in place of its fog. Call from onBeforeCompile. */
 export function mist(sh) {

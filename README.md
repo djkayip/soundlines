@@ -61,7 +61,8 @@ building can be followed from new to remnant. Ruins are recut in the background,
   meshes the result with crisp edges and few triangles on flat walls. This runs in a pool of workers.
   Trees and shards then root in its crevices and terraces.
 - `src/ruins/ruinMaterial` draws brick courses, cast joints, tiles, stairs and rubble in the shader, along
-  with stains and lichen. Lines fade into plain colour with distance.
+  with stains and lichen. Courses, steps and doorways have real
+  sizes, so they tell how large a ruin is. Lines fade into plain colour with distance.
 - `src/atmosphere/DayCycle` runs 24 hours in 180 seconds. Its `KEYS` list holds the mood of each hour
   (sky, light, fog, ground, glow) and writes it into `src/core/uniforms.js`, which every shader shares.
   One light plays sun and moon, changing over while it is dark. It also times the dawn mist (`mist.js`).

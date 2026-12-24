@@ -15,12 +15,55 @@ export const GROUND_UNIFORMS = ['uLightDir', 'uKeyed', 'uGround', 'uShade', 'uFi
  * distance, mint and cream at grazing angles. From the air, that is cross-faded to a
  * map-like gradient driven by height and noise. `lit` is the sunlight reaching the point,
  * shadow included: it tints rather than darkens. Needs GLSL_NOISE and GLSL_GLOW.
+ *
+ * Marks of known size tell the eye how large the land is: folds tens of metres wide, dunes
+ * of 14 m, cracked plates of 30 and 6 m, wind ripples of 2 m and 45 cm, pebbles of a hand or two. Each fades before it
+ * is smaller than `px`, the metres one pixel covers, so a new one appears as you come closer.
  */
 export const GLSL_GROUND = /* glsl */`
 uniform float uKeyed; uniform vec3 uLightDir, uGround, uShade;
 vec3 groundRamp(float s){ vec3 c = ${STOPS[0][1]}; ${RAMP} return c; }
-vec3 groundShade(vec3 at, vec3 n, float lit) {
+float slSeen(float size, float px) { return 1. - smoothstep(.16, .5, px / size); }
+/** x = distance to the crack between two plates, y = which plate. */
+vec2 slPlates(vec2 p) {
+  vec2 i = floor(p), f = p - i; float a = 9., b = 9., id = 0.;
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    vec2 g = vec2(x, y); float h = slHash(i + g); vec2 r = g + .1 + .8 * vec2(h, fract(h * 47.3)) - f; float d = dot(r, r);
+    if (d < a) { b = a; a = d; id = fract(h * 91.7); } else if (d < b) b = d;
+  }
+  return vec2(sqrt(b) - sqrt(a), id);
+}
+/** xy = how the surface tilts, z = how much lighter or darker it is. */
+vec3 groundMarks(vec2 p, float px) {
+  vec3 m = vec3(0.);
+  float zone = slNoise(p * .011 + 3.1), bend = slNoise(p * .05) * 6.;
+  float fold = slNoise(p * vec2(.021, .034) + bend * .05), e = 2.;
+  m.xy += (fold - vec2(slNoise((p + vec2(e, 0.)) * vec2(.021, .034) + bend * .05), slNoise((p + vec2(0., e)) * vec2(.021, .034) + bend * .05))) * 3.2;
+  m.z += (fold - .5) * .34;
+  // Ripples lie across the wind and come and go in fields.
+  float sand = smoothstep(.35, .62, zone), along = dot(p, vec2(.86, .51)) + bend, big = slSeen(2.1, px) * sand, fine = slSeen(.45, px);
+  float dune = slSeen(14., px) * sand;
+  if (dune > .01) { float w = along * .449 + slNoise(p * .06) * 5.; m.xy += vec2(.86, .51) * cos(w) * .2 * dune; m.z += sin(w) * .1 * dune; }
+  if (big > .01) { float w = along * 2.99 + slNoise(p * .4) * 2.4; m.xy += vec2(.86, .51) * cos(w) * .3 * big; m.z += sin(w) * .08 * big; }
+  if (fine > .01) { float w = along * 13.96 + slNoise(p * 1.3) * 3.; m.xy += vec2(.86, .51) * cos(w) * .14 * fine * (.35 + .65 * sand); m.z += (slNoise(p * 5.) - .5) * .12 * fine; }
+  // Dry plates, only between the fields of sand.
+  float bare = 1. - smoothstep(.4, .54, zone), dry = bare * slSeen(2.4, px), wide = bare * slSeen(12., px);
+  if (wide > .01) { vec2 c = slPlates(p / 30. + slNoise(p * .07) * .4); float w = .014 + px / 30.; m.z -= (1. - smoothstep(0., w, c.x)) * .34 * wide * min(1., .02 / w); m.z += (c.y - .5) * .2 * wide; }
+  if (dry > .01) { vec2 c = slPlates(p / 6. + slNoise(p * .3) * .35); m.z -= (1. - smoothstep(.0, .035 + px / 6., c.x)) * .3 * dry * min(1., .035 / (px / 6. + .02)); m.z += (c.y - .5) * .11 * dry; }
+  // Pebbles, lit on one side.
+  float near = slSeen(.5, px);
+  if (near > .01) for (int k = 0; k < 2; k++) {
+    float size = k == 0 ? 1.3 : .42; vec2 q = p / size + float(k) * 5.7, i = floor(q); float h = slHash(i + 17.);
+    vec2 d = q - i - .28 - .44 * vec2(fract(h * 31.1), fract(h * 77.7)); float r = (.08 + .15 * fract(h * 13.3)) * (1. + .22 * sin(atan(d.y, d.x) * 3. + h * 40.) + .12 * sin(atan(d.y, d.x) * 5. + h * 90.)), on = step(.66, h) * (1. - smoothstep(r * .86, r, length(d))) * near;
+    m.xy += d / r * .22 * on; m.z += (fract(h * 53.) > .45 ? .5 : -.3) * on;
+    m.z -= .16 * step(.66, h) * (1. - on) * (1. - smoothstep(r, r * 1.7, length(d))) * near;
+  }
+  return m;
+}
+vec3 groundShade(vec3 at, vec3 n, float lit, float px) {
   vec3 V = cameraPosition - at; float dist = length(V); V /= dist;
+  vec3 marks = groundMarks(at.xz, px); marks.xy *= .35 + .65 * smoothstep(.02, .3, V.y); // calmer toward the horizon
+  n = normalize(n + vec3(marks.x, 0., marks.y) * .5);
   float broad = slFbm(at.xz * .006), silk = slFbm(vec2(at.x * .012 + at.z * .03, at.z * .16 - at.x * .05));
   // View-angle term, nudged by surface tilt so undulations catch the gradient.
   float s = dot(V, normalize(mix(vec3(0,1,0), n, .75)));
@@ -30,7 +73,8 @@ vec3 groundShade(vec3 at, vec3 n, float lit) {
   s = mix(s, air, smoothstep(35., 190., cameraPosition.y - at.y) * smoothstep(.05, .3, V.y));
   vec3 grad = groundRamp(s) * (.93 + .14 * silk);
   float k = mix(1., smoothstep(.05, .85, lit), uKeyed);
-  vec3 c = grad * uGround * mix(uShade, vec3(1.), k);
+  float facing = dot(vec3(marks.x, 0., marks.y), uLightDir); // relief shows where the sun rakes across it
+  vec3 c = grad * uGround * mix(uShade, vec3(1.), k) * max(.4, 1. + marks.z + facing * .55 * k * uKeyed);
   // Soft moving sheen, strongest at grazing angles.
   vec3 H = normalize(V + uLightDir);
   float sheen = pow(max(dot(normalize(n + vec3(silk - .5, 0., broad - .5) * .35), H), 0.), 42.);

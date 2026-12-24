@@ -117,7 +117,7 @@ function createGroundMaterial() {
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWorld = (modelMatrix * vec4(position, 1.)).xyz; vWN = normal;');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>\nvarying vec3 vWorld; varying vec3 vWN; uniform float uFill, uGlow; ${GLSL_GLOW} ${GLSL_NOISE} ${GLSL_GROUND}`)
-      .replace('#include <opaque_fragment>', `outgoingLight = groundShade(vWorld, vWN, ${GLSL_LIT});\n#include <opaque_fragment>`);
+      .replace('#include <opaque_fragment>', `outgoingLight = groundShade(vWorld, vWN, ${GLSL_LIT}, max(length(dFdx(vWorld.xz)), length(dFdy(vWorld.xz))));\n#include <opaque_fragment>`);
     mist(sh);
   };
   return mat;
