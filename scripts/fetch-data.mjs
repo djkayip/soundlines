@@ -54,7 +54,7 @@ async function map() {
     way[railway~"^(subway|rail|light_rail)$"][!service](${BOX});
     way[waterway~"^(river|stream|canal)$"](${BOX});
     node[railway=station](${BOX}););out geom;`);
-  const keep = ['name', 'name:en', 'name:ko', 'highway', 'railway', 'waterway', 'station', 'tunnel', 'oneway', 'ref'];
+  const keep = ['name', 'name:en', 'name:ko', 'highway', 'railway', 'waterway', 'station', 'tunnel', 'oneway', 'lanes', 'width', 'ref'];
   await save('map.geojson', elements.map((e) => ({
     type: 'Feature', id: `${e.type}/${e.id}`, properties: pick(e.tags, keep),
     geometry: e.type === 'node' ? { type: 'Point', coordinates: [round(e.lon), round(e.lat)] }

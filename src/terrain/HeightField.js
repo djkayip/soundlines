@@ -11,6 +11,8 @@ const HILL_LIFT = 1.4;                 // near hills rise a little more above FA
 const KNOLLS = { count: 112, home: 12, radius: [38, 105], steep: [0.24, 0.42] }; // invented outcrops on the valley floor; `home` of them within 700 m of Wonheung
 const AROUND = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]];
 const CUTTING = [16, 62];              // hills give way to a track: gone at the first distance, whole at the second
+const USUAL_WIDTH = { road: [30, 16, 8], rail: [9, 9, 9], water: [18, 12, 8] }; // metres by rank, where the data does not say
+const VERGE = 6;                       // half-width of a track that the clearances of plants and ruins already allow for
 const BARE_CELL = 25, BARE_REACH = 3;  // grid on which buildings are taken off the elevation data
 
 /**
@@ -80,9 +82,10 @@ export class HeightField {
     return ((data[k] * (1 - u) + data[k + 1] * u) * (1 - v) + (data[k + n] * (1 - u) + data[k + n + 1] * u) * v - DATUM_M) * VERTICAL;
   }
 
+  /** Points every 5 m along each line; `half` on a point is half the width of the track there. */
   #buildPaths(lines) {
     return lines.map((l) => {
-      const pts = l.coords.map(([lon, lat]) => { const [x, z] = lonLatToWorld(lon, lat); return new Vector3(x, 0, z); })
+      const pts = l.coords.map(([lon, lat, wide]) => { const [x, z] = lonLatToWorld(lon, lat); return Object.assign(new Vector3(x, 0, z), { half: (wide ?? USUAL_WIDTH[l.kind][l.rank - 1]) / 2 }); })
         .filter((p, i, a) => i === 0 || p.distanceToSquared(a[i - 1]) > 1);
       if (pts.length < 2) return null;
       const curve = new CatmullRomCurve3(pts, false, 'centripetal');
@@ -91,17 +94,23 @@ export class HeightField {
       curve.updateArcLengths();
       // Resample evenly, then keep only what lies inside the terrain.
       const all = curve.getSpacedPoints(Math.max(2, Math.ceil(length / 5)));
+      let k = 0;
+      for (const p of all) { while (k < pts.length - 1 && p.distanceToSquared(pts[k + 1]) <= p.distanceToSquared(pts[k])) k++; p.half = pts[k].half; }
       const inside = all.filter((p) => beyond(p.x, p.z, WORLD) < -10);
       return inside.length > 8 ? { ...l, points: inside } : null;
     }).filter(Boolean);
   }
 
-  /** Exact Euclidean distance transform (Felzenszwalb), in world units. */
+  /** Exact Euclidean distance transform (Felzenszwalb), in world units: 0 on the middle of a track, and on all of a wide one but its VERGE. */
   #distanceRaster(paths) {
     const { nx, nz } = this, most = Math.max(nx, nz), INF = 1e12, f = new Float64Array(nx * nz).fill(INF);
-    for (const p of paths) for (const q of p.points) {
-      f[Math.round((q.z + WORLD.z) / CELL) * nx + Math.round((q.x + WORLD.x) / CELL)] = 0;
-    }
+    for (const { kind, points: P } of paths) P.forEach((q, i) => {
+      const a = P[Math.max(0, i - 1)], b = P[Math.min(P.length - 1, i + 1)], d = Math.hypot(b.x - a.x, b.z - a.z) || 1, reach = kind === 'road' ? Math.max(0, q.half - VERGE) : 0, n = Math.ceil(reach / CELL);
+      for (let k = -n; k <= n; k++) {
+        const o = n ? (k / n) * reach : 0, x = Math.round((q.x - ((b.z - a.z) / d) * o + WORLD.x) / CELL), z = Math.round((q.z + ((b.x - a.x) / d) * o + WORLD.z) / CELL);
+        if (x >= 0 && z >= 0 && x < nx && z < nz) f[z * nx + x] = 0;
+      }
+    });
     const v = new Int32Array(most), zz = new Float64Array(most + 1), g = new Float64Array(most);
     const pass = (off, stride, n) => {
       for (let i = 0; i < n; i++) g[i] = f[off + i * stride];

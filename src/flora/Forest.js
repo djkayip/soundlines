@@ -184,7 +184,7 @@ export class Forest extends THREE.Group {
     const tracks = f.paths.filter((p) => p.points.some((q) => beyond(q.x, q.z, reach) < 0)), most = this.trees.length + COUNT.sapling;
     for (let tries = 0; tries < COUNT.sapling * 6 && this.trees.length < most; tries++) {
       const family = parents.length > 0 && (!tracks.length || rng.chance(0.55)), a = rng.next() * Math.PI * 2;
-      const parent = family ? rng.pick(parents) : null, q = family ? parent.site : rng.pick(rng.pick(tracks).points), d = family ? rng.range(9, 52) : rng.range(9, 34), x = q.x + Math.cos(a) * d, z = q.z + Math.sin(a) * d;
+      const parent = family ? rng.pick(parents) : null, q = family ? parent.site : rng.pick(rng.pick(tracks).points), d = family ? rng.range(9, 52) : q.half + rng.range(3, 28), x = q.x + Math.cos(a) * d, z = q.z + Math.sin(a) * d;
       if (beyond(x, z, reach) > 0 || f.distToTrack(x, z) < 8.5 || f.distToWater(x, z) < 7 || f.isMountain(x, z) || this.ruins.blocked(x, z, 4)) continue;
       add(parent?.species ?? rng.pick(kinds), this.site(x, z), 'sapling');
     }

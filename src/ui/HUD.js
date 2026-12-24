@@ -50,7 +50,7 @@ export class HUD {
         <p class="credits" hidden></p><p class="warn" hidden></p>
       </div>`;
     this.place = document.createElement('div');
-    this.place.id = 'place';
+    this.place.id = 'place'; this.place.lang = 'ko';
     this.place.innerHTML = '<strong></strong><span></span>';
     this.keys = document.createElement('div');
     this.keys.id = 'keys';
@@ -171,8 +171,8 @@ export class HUD {
     const { x, z } = camera.position, [lon, lat] = worldToLonLat(x, z), f = this.world.field;
     const hub = f.hubs.reduce((a, b) => (Math.hypot(b.x - x, b.z - z) < Math.hypot(a.x - x, a.z - z) ? b : a));
     const [title, sub] = this.place.children;
-    title.textContent = this.rig.mode === 'cinematic' && this.rig.routeName ? this.rig.routeName : `Near ${hub.name}`;
-    sub.textContent = `${hub.nameKo ?? hub.name}  ${lat.toFixed(4)}° N  ${lon.toFixed(4)}° E  ${Math.round(f.heightAt(x, z) / VERTICAL + DATUM_M)} m${this.rig.mode === 'fly' ? `  ${Math.round((this.rig.motion.speed * METERS_PER_UNIT * 3.6) / 10) * 10} km/h` : ''}`;
+    title.textContent = this.rig.mode === 'cinematic' && this.rig.routeName ? this.rig.routeName : `${hub.nameKo ?? hub.name}역 근처`;
+    sub.textContent = `북위 ${lat.toFixed(4)}°  동경 ${lon.toFixed(4)}°  해발 ${Math.round(f.heightAt(x, z) / VERTICAL + DATUM_M)} m${this.rig.mode === 'fly' ? `  ${Math.round((this.rig.motion.speed * METERS_PER_UNIT * 3.6) / 10) * 10} km/h` : ''}`;
   }
 }
 

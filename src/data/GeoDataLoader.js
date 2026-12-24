@@ -11,7 +11,8 @@ import { projectionFor } from './projection.js';
  * @property {'road'|'rail'|'water'} kind
  * @property {string} name
  * @property {1|2|3} rank        1 = major corridor
- * @property {[number, number][]} coords   lon/lat, WGS84
+ * @property {string} [ko]     name in Korean
+ * @property {number[][]} coords   lon/lat, WGS84, then the width of the road there in metres if known
  *
  * @typedef {Object} Building
  * @property {string} id
@@ -70,10 +71,10 @@ export class GeoDataLoader {
       }
     }
 
-    const real = lines.filter((l) => !l.buried || servesStations(l, hubs)), stitched = selectLines(stitch(real)), stations = rankHubs(hubs);
+    const real = lines.filter((l) => !l.buried || servesStations(l, hubs)), stitched = selectLines(stitch(real)), stations = rankHubs(hubs), lanes = oneWays(lines);
     return {
       elevation,
-      lines: stitched.length ? stitched : procedural.lines,
+      lines: stitched.length ? stitched.map((l) => (l.kind === 'road' ? spanCarriageways(l, lanes) : l)) : procedural.lines,
       streets: real.length ? real : procedural.lines,
       hubs: stations.length ? stations : procedural.hubs,
       buildings,
@@ -154,6 +155,14 @@ function classify(p) {
   return null;
 }
 
+const USUAL_LANES = { motorway: 4, trunk: 4, primary: 3, secondary: 2 }; // each way, where the data does not say
+
+/** Width of one way's paving in metres: as surveyed, or from its lanes. */
+function paved(p) {
+  const lanes = parseFloat(p.lanes) || (USUAL_LANES[p.highway] ?? 1) * (p.oneway === 'yes' ? 1 : 2);
+  return Math.min(60, parseFloat(p.width) || lanes * 3.3 + 1);
+}
+
 function parseGeoJson(json, lines, hubs, buildings) {
   for (const f of json.features ?? [json]) {
     const p = f.properties ?? {}, g = f.geometry;
@@ -172,7 +181,7 @@ function parseGeoJson(json, lines, hubs, buildings) {
       const tunnel = p.tunnel && p.tunnel !== 'no';
       if (tunnel && p.highway && metres(coords) > 250) continue;
       if (Math.abs(coords[0][0]) > 180 || Math.abs(coords[0][1]) > 90) throw new Error('GeoJSON must be lon/lat (EPSG:4326)');
-      lines.push({ ...c, buried: Boolean(tunnel && p.railway && p.railway !== 'subway'), name: p['name:en'] ?? p.name ?? '', coords: coords.map((q) => [q[0], q[1]]) });
+      lines.push({ ...c, buried: Boolean(tunnel && p.railway && p.railway !== 'subway'), name: p['name:en'] ?? p.name ?? '', ko: p['name:ko'] ?? p.name, coords: coords.map((q) => (c.kind === 'road' ? [q[0], q[1], paved(p), p.oneway === 'yes'] : [q[0], q[1]])) });
     }
   }
 }
@@ -252,6 +261,42 @@ function selectLines(lines) {
     }
     return kept;
   });
+}
+
+const APART = 45, flat = (c) => [c[0] * 88140, c[1] * 110990];
+
+/** Points along every one-way carriageway, by grid square, to find the other half of a divided road. */
+function oneWays(lines) {
+  const grid = new Map();
+  for (const l of lines) if (l.kind === 'road' && l.coords[0][3]) {
+    const P = densify(l.coords, 10).map(flat);
+    P.forEach(([x, y], i) => {
+      const a = P[Math.max(0, i - 1)], b = P[Math.min(P.length - 1, i + 1)], d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, key = `${Math.floor(x / APART)},${Math.floor(y / APART)}`;
+      const point = { x, y, tx: (b[0] - a[0]) / d, ty: (b[1] - a[1]) / d, half: l.coords[0][2] / 2, name: l.name };
+      grid.has(key) ? grid.get(key).push(point) : grid.set(key, [point]);
+    });
+  }
+  return grid;
+}
+
+/** A divided road is two lines in the data: this one is moved to the middle of both and given their full width. */
+function spanCarriageways(line, grid) {
+  const src = line.coords, C = [];
+  for (let i = 1; i < src.length; i++) densify([src[i - 1], src[i]], 15).forEach((c, k) => { if (k || i === 1) C.push([c[0], c[1], src[i][2], src[i][3]]); });
+  const P = C.map(flat), n = C.length;
+  const sides = P.map(([x, y], i) => {
+    const a = P[Math.max(0, i - 2)], b = P[Math.min(n - 1, i + 2)], d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, tx = (b[0] - a[0]) / d, ty = (b[1] - a[1]) / d, half = C[i][2] / 2;
+    let lo = -half, hi = half;
+    if (C[i][3]) for (let u = -1; u < 2; u++) for (let v = -1; v < 2; v++) for (const q of grid.get(`${Math.floor(x / APART) + u},${Math.floor(y / APART) + v}`) ?? []) {
+      const dx = q.x - x, dy = q.y - y, off = dy * tx - dx * ty;
+      if (q.name !== line.name || Math.abs(dx * tx + dy * ty) > 8 || Math.abs(off) > APART || Math.abs(q.tx * tx + q.ty * ty) < 0.9) continue;
+      lo = Math.min(lo, off - q.half); hi = Math.max(hi, off + q.half);
+    }
+    return { tx, ty, shift: (lo + hi) / 2, wide: hi - lo };
+  });
+  const even = (key) => { let v = sides.map((s) => s[key]); for (let pass = 0; pass < 2; pass++) v = v.map((_, i) => { const w = v.slice(Math.max(0, i - 4), i + 5); return w.reduce((s, e) => s + e, 0) / w.length; }); return v; };
+  const shift = even('shift'), wide = even('wide');
+  return { ...line, coords: P.map(([x, y], i) => [(x - sides[i].ty * shift[i]) / 88140, (y + sides[i].tx * shift[i]) / 110990, wide[i]]) };
 }
 
 function densify(coords, step) {

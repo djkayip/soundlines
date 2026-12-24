@@ -5,10 +5,10 @@ import { sculpt } from './sculpt.js';
  * refuses them) the same function runs here, one ruin at a time.
  */
 export class Quarry {
-  constructor(size = Math.min(6, Math.max(1, (globalThis.navigator?.hardwareConcurrency ?? 4) - 1))) { this.size = size; this.crew = null; }
+  constructor(size = Math.min(4, Math.max(1, (globalThis.navigator?.hardwareConcurrency ?? 4) - 1))) { this.size = size; this.crew = null; }
 
   /**
-   * Six workers at most: each holds up to 90 MB, which the browser gives back only seconds later.
+   * Four workers at most: each holds up to 90 MB, which the browser gives back only seconds later.
    * Meshes in the order of the jobs, the same however many workers there are.
    * If `onProgress` returns false the work is dropped and the result is null.
    */

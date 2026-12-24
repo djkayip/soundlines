@@ -28,7 +28,7 @@ Row 0 is the northern edge. `data` may be flat or an array of rows; use `null` f
 
 ## GeoJSON properties
 
-- Roads: `highway` = motorway, trunk, primary, secondary or tertiary (smaller ones are ignored)
+- Roads: `highway` = motorway, trunk, primary, secondary or tertiary (smaller ones are ignored). `lanes`, `width` and `oneway` set how wide each is drawn
 - Rail: `railway` = subway, rail or light_rail
 - Water: `waterway` = river, stream or canal
 - Hubs: Point features with `railway=station`; stacked-disc trees cluster around them

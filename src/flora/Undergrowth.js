@@ -92,7 +92,7 @@ export class Undergrowth extends THREE.Group {
     for (let i = 0, tries = 0; i < SPROUTS && tries < SPROUTS; tries++) {
       const where = rng.next(), a = rng.next() * 6.28;
       let x = rng.range(-CORE.x, CORE.x), z = rng.range(-CORE.z, CORE.z);
-      if (where < 0.62 && tracks.length) { const q = rng.pick(rng.pick(tracks).points), d = 8 + 62 * rng.next() ** 1.5; x = q.x + Math.cos(a) * d; z = q.z + Math.sin(a) * d; }
+      if (where < 0.62 && tracks.length) { const q = rng.pick(rng.pick(tracks).points), d = q.half + 2 + 62 * rng.next() ** 1.5; x = q.x + Math.cos(a) * d; z = q.z + Math.sin(a) * d; }
       else if (where < 0.76 && feet.length) { const t = rng.pick(feet), d = t.foot + rng.range(1, 14); x = t.position.x + Math.cos(a) * d; z = t.position.z + Math.sin(a) * d; }
       if (beyond(x, z, CORE) > 0) continue;
       const spread = rng.range(1.5, 9);
@@ -105,6 +105,7 @@ export class Undergrowth extends THREE.Group {
       mesh.instanceMatrix.array.set(items.matrix);
       mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(items.color), 3);
       mesh.computeBoundingSphere();
+      for (const a of [mesh.instanceMatrix, mesh.instanceColor]) a.onUpload(function () { this.array = null; }); // nothing moves here: the graphics card's copy is enough
       mesh.receiveShadow = true;
       mesh.customDepthMaterial = this.depthMaterial;
       mesh.userData.center = new THREE.Vector3((tx + 0.5) * size, 0, (tz + 0.5) * size);

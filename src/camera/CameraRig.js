@@ -8,7 +8,7 @@ import { FlightInput } from './FlightInput.js';
 
 const EYE = 6, SPEED = 26, SPACING = 5;
 const FOV = 52, TALL_FOV = 66, TURBO_WIDER = 16; // degrees, bottom to top; upright phones need the taller lens to see as much
-const TAKE_OFF = { height: 5, view: 420, reach: 480 }; // height above the road, how far ahead the way should be clear, and how far from the station to look for a spot
+const TAKE_OFF = { height: 5, view: 420, reach: 540 }; // height above the road, how far ahead the way should be clear, and how far from the station to look for a spot
 
 /** Owns the camera: flight, cinematic track flythrough, and orbit. */
 export class CameraRig {
@@ -71,12 +71,14 @@ export class CameraRig {
     const [ox, oz] = lonLatToWorld(START.lon, START.lat), [sx, sz] = lonLatToWorld(SUMMIT.lon, SUMMIT.lat), away = Math.hypot(sx - ox, sz - oz), dx = (sx - ox) / away, dz = (sz - oz) / away;
     let best = Infinity;
     const spots = this.field.paths.filter((p) => p.kind !== 'water').flatMap(({ points: P }) => P.flatMap((p, i) => {
-      const a = P[Math.max(0, i - 3)], b = P[Math.min(P.length - 1, i + 3)], l = Math.hypot(b.x - a.x, b.z - a.z) || 1;
-      return i % 4 || Math.hypot(p.x - ox, p.z - oz) > TAKE_OFF.reach ? [] : [{ x: p.x, z: p.z, along: Math.abs((b.x - a.x) * dx + (b.z - a.z) * dz) / l }];
+      if (i % 4 || Math.hypot(p.x - ox, p.z - oz) > TAKE_OFF.reach) return [];
+      // How well the track keeps to the line of sight, 80 and 160 m on, whichever way it is drawn.
+      const toward = (k) => { const q = P[clamp(i + k, 0, P.length - 1)], l = Math.hypot(q.x - p.x, q.z - p.z); return l > 60 ? ((q.x - p.x) * dx + (q.z - p.z) * dz) / l : -1; };
+      return [{ x: p.x, z: p.z, along: Math.max(Math.min(toward(16), toward(32)), Math.min(toward(-16), toward(-32)), 0) }];
     }));
     for (const { x, z, along } of spots.length ? spots : [{ x: ox, z: oz, along: 1 }]) {
       const y = this.surfaceAt(x, z) + TAKE_OFF.height;
-      let cost = Math.hypot(x - ox, z - oz) * 0.0008 + (1 - along) * 2, rise = 0;
+      let cost = Math.hypot(x - ox, z - oz) * 0.0008 + (1 - along) * 30, rise = 0;
       for (let d = 0; d <= TAKE_OFF.view; d += SPACING) rise = Math.max(rise, this.surfaceAt(x + dx * d, z + dz * d) - y);
       cost += rise * 0.06;
       for (const o of things) {
@@ -167,7 +169,7 @@ function buildRoutes(field) {
     const curve = new THREE.CatmullRomCurve3(best.filter((_, i) => i % 4 === 0).map((p, i) => new THREE.Vector3(p.x, Math.max(y[i * 4], field.heightAt(p.x, p.z) - 2) + EYE, p.z)), false, 'centripetal');
     curve.arcLengthDivisions = Math.min(3000, n);
     const length = curve.getLength();
-    routes.push({ name: path.name, length, score: (length / path.rank) * (path.kind === 'road' ? 1.6 : 1) / (1 + (Math.hypot(...best.reduce((c, p) => [c[0] + (p.x - focus[0]) / n, c[1] + (p.z - focus[1]) / n], [0, 0])) / 900) ** 2), at: (d, t) => curve.getPointAt(clamp(d / length), t) });
+    routes.push({ name: path.ko ?? path.name, length, score: (length / path.rank) * (path.kind === 'road' ? 1.6 : 1) / (1 + (Math.hypot(...best.reduce((c, p) => [c[0] + (p.x - focus[0]) / n, c[1] + (p.z - focus[1]) / n], [0, 0])) / 900) ** 2), at: (d, t) => curve.getPointAt(clamp(d / length), t) });
   }
   return routes.sort((a, b) => b.score - a.score).slice(0, 6);
 }
