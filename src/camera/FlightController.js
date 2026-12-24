@@ -13,7 +13,8 @@ export const FLIGHT = {
   climb: 34,                                // straight up or down, on Q and E
   pitchRate: 0.98, pitchLimit: 1.12,        // radians; well short of straight up or down
   spring: 12, damping: 0.45, give: 0.098,    // let go of up or down and the nose swings back once, just past its line, and rests
-  bank: 0.58, turnGain: 0.72,               // full bank, and yaw rate per radian of bank: 24 degrees a second
+  bank: 0.8, turnGain: 0.57,                // full bank (46 degrees), and yaw rate per radian of bank: 26 degrees a second
+  roll: 4,                                  // how briskly it leans over: eases in and out, there in about 1.2 s
   cushion: [2.5, 4, 8],                     // height it settles at over open ground when slow, cruising and in turbo
   berth: 8,                                 // at least this much over masonry, whose shape is known only roughly
   floor: 1.5,                               // the height never crossed: a belly brushing the ground
@@ -47,7 +48,7 @@ export class FlightController {
   }
 
   reset() {
-    this.yaw = this.pitch = this.roll = 0;
+    this.yaw = this.pitch = this.roll = this.rollVel = 0;
     this.pitchVel = this.flex = this.flexVel = this.yawVel = this.speed = this.lift = this.boost = 0;
   }
 
@@ -101,9 +102,11 @@ export class FlightController {
     this.pitch += -this.pitch * damp(0.3 * (1 - Math.min(1, Math.abs(nose) * 4)), h);
     if (Math.abs(this.pitch) > F.pitchLimit) this.pitch += (Math.sign(this.pitch) * F.pitchLimit - this.pitch) * damp(3, h);
 
-    // Bank first, turn as a consequence of the bank.
+    // Bank first, turn as a consequence of the bank. The body has weight: it starts to lean
+    // slowly, swings through and settles without overshoot (a critically damped spring, solved exactly).
     const bank = -clamp(turn, -1, 1) * F.bank;
-    this.roll += (bank - this.roll) * damp(Math.abs(turn) > 0.02 ? 10 : 6, h);
+    const tilt = this.roll - bank, swing = this.rollVel + F.roll * tilt, ease = Math.exp(-F.roll * h);
+    this.roll = bank + (tilt + swing * h) * ease; this.rollVel = (this.rollVel - F.roll * swing * h) * ease;
     this.yawVel += (this.roll * F.turnGain * (1 - 0.3 * this.boost) - this.yawVel) * damp(20, h);
     this.yaw += this.yawVel * h;
 
@@ -153,7 +156,7 @@ export class FlightController {
   }
 
   #pose() {
-    const ok = [this.yaw, this.pitch, this.flex, this.roll, this.speed, this.lift, this.position.x, this.position.y, this.position.z].every(Number.isFinite);
+    const ok = [this.yaw, this.pitch, this.flex, this.roll, this.rollVel, this.speed, this.lift, this.position.x, this.position.y, this.position.z].every(Number.isFinite);
     if (!ok) { this.reset(); this.position.copy(this.safe ?? this.position.set(0, 120, 0)); } // never hand a broken pose to the renderer
     (this.safe ??= new THREE.Vector3()).copy(this.position);
     this.yaw = Math.atan2(Math.sin(this.yaw), Math.cos(this.yaw));

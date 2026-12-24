@@ -4,18 +4,22 @@ import { clamp } from '../core/math.js';
 import { shared } from '../core/uniforms.js';
 import { CORE_HALF, WIND_DIR } from '../config.js';
 
-const STREAMS = 40, FLOCKS = 34, PER = 460, POLLEN = 1400;
+const STREAMS = 52, FLOCKS = 56, PER = 460, POLLEN = 1400;
+const RUNNERS = 150, RUN = 300, HOME = 18;     // low flocks, streaks in each, and how many start near the first view
+const ON_TRACKS = 74;                          // so many follow the tracks, the rest wander over open ground
+const KNOTS = 64, STRIDE = 3;                  // their way: this many knots, 15 m apart, every third point of a track
 const TRAVEL = 1100; // how far a flock flies before it dissolves and starts again
 
 /**
  * Luminous streaks animated entirely on the GPU. Streams are flow tubes that pinch
  * and swirl through canopies; flocks are the same tubes, let loose to cross the valley low over
- * the tracks; pollen is a box of motes that wraps around the camera.
+ * the tracks; runners keep to a track or the open ground, at the height of a low flight, their way read from
+ * a small texture; pollen is a box of motes that wraps around the camera.
  */
 export class WindStreams extends THREE.Mesh {
   /** @param {(x:number, z:number) => number} surface  top of whatever stands here */
   constructor(seed, trees, field, surface) {
-    const rng = new RNG(hashSeed(seed, 'wind')), n = (STREAMS + FLOCKS) * PER + POLLEN;
+    const rng = new RNG(hashSeed(seed, 'wind')), n = (STREAMS + FLOCKS) * PER + RUNNERS * RUN + POLLEN;
     const origin = new Float32Array(n * 4), rand = new Float32Array(n * 4);
     const hosts = trees.filter((t) => t.site.track < 130 && t.height > 25 && t.height < 130);
     let k = 0;
@@ -35,6 +39,31 @@ export class WindStreams extends THREE.Mesh {
       const y = tops[17] + rng.range(14, 46);
       for (let i = 0; i < PER; i++, k++) { origin.set([x, y, z, phase + 11], k * 4); rand.set([rng.next(), rng.next(), Math.sqrt(rng.next()), rng.next()], k * 4); }
     }
+    const ways = new Float32Array(RUNNERS * KNOTS * 4), inside = (q) => Math.max(Math.abs(q.x), Math.abs(q.z)) < CORE_HALF * 1.1;
+    const launch = (s, way) => {
+      way.forEach((q, i) => ways.set([q.x, field.heightAt(q.x, q.z), q.z, 0], (s * KNOTS + i) * 4));
+      const phase = rng.next(), height = 3 + 11 * rng.next() ** 1.6, aside = rng.sign() * rng.range(2, 13);
+      for (let i = 0; i < RUN; i++, k++) { origin.set([aside, height, phase, 100 + s], k * 4); rand.set([rng.next(), rng.next(), Math.sqrt(rng.next()), rng.next()], k * 4); }
+    };
+    for (let s = 0, tries = 0; s < RUNNERS && tries < 12000; tries++) {
+      if (s >= ON_TRACKS || !tracks.length || tries > 6000) {
+        let x = rng.range(-CORE_HALF, CORE_HALF), z = rng.range(-CORE_HALF, CORE_HALF), a = rng.next() * 6.28, bend = rng.bell() * 0.05;
+        const line = [];
+        for (let i = 0; i < KNOTS; i++) { line.push({ x, z }); x += Math.cos(a) * 15; z += Math.sin(a) * 15; a += bend; }
+        if (!line.every((q) => inside(q) && surface(q.x, q.z) < field.heightAt(q.x, q.z) + 2)) continue; // not through a ruin
+        launch(s++, line);
+        continue;
+      }
+      const points = rng.pick(tracks).points, span = (KNOTS - 1) * STRIDE, from = rng.int(0, points.length - 1), way = [], back = rng.chance(0.5);
+      if (from + span >= points.length) continue;
+      const mid = points[from + (span >> 1)];
+      if (!inside(mid) || (s < HOME && tries < 3000 && Math.hypot(mid.x - 560, mid.z + 20) > 520)) continue;
+      for (let i = 0; i < KNOTS; i++) way.push(points[from + (back ? KNOTS - 1 - i : i) * STRIDE]);
+      if (way.some((q, i) => i && q.distanceTo(way[i - 1]) > STRIDE * 5 * 1.6)) continue; // the track left the map and came back
+      launch(s++, way);
+    }
+    const wayMap = new THREE.DataTexture(ways, KNOTS, RUNNERS, THREE.RGBAFormat, THREE.FloatType);
+    wayMap.needsUpdate = true;
     for (let i = 0; i < POLLEN; i++, k++) { // w = 0 marks pollen
       origin.set([rng.range(0, 240), rng.range(0, 70), rng.range(0, 240), 0], k * 4);
       rand.set([rng.next(), rng.next(), rng.next(), rng.next()], k * 4);
@@ -47,9 +76,9 @@ export class WindStreams extends THREE.Mesh {
     g.instanceCount = k;
     super(g, new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, blending: THREE.NormalBlending, side: THREE.DoubleSide,
-      uniforms: { uTime: shared.uTime, uWind: shared.uWind, uWindDir: shared.uWindDir, uPhase: { value: 0 }, uFill: shared.uFill, uGlow: shared.uGlow },
+      uniforms: { uWays: { value: wayMap }, uTime: shared.uTime, uWind: shared.uWind, uWindDir: shared.uWindDir, uPhase: { value: 0 }, uFill: shared.uFill, uGlow: shared.uGlow },
       vertexShader: /* glsl */`
-        attribute vec4 aOrigin, aRand; uniform float uTime, uWind, uPhase; uniform vec2 uWindDir;
+        attribute vec4 aOrigin, aRand; uniform highp sampler2D uWays; uniform float uTime, uWind, uPhase; uniform vec2 uWindDir;
         varying vec2 vQ; varying float vA;
         float roam = 0.; // how far along its way a flock is
         vec3 stream(float t){
@@ -58,9 +87,24 @@ export class WindStreams extends THREE.Mesh {
           return aOrigin.xyz + dir * ((t - .5) * 190. + roam)
             + side * (sin(t * 5.5 + ph) * 16. + cos(a) * r * 1.15) + vec3(0., 1., 0.) * (sin(t * 4.2 + ph * 1.7) * 11. + sin(a) * r * .75);
         }
+        vec3 way(float u){ // u in knots
+          int row = int(aOrigin.w - 99.5), i = int(clamp(u, 0., ${KNOTS - 2}.));
+          return mix(texelFetch(uWays, ivec2(i, row), 0).xyz, texelFetch(uWays, ivec2(i + 1, row), 0).xyz, clamp(u - float(i), 0., 1.));
+        }
+        vec3 runner(float t, float head){
+          float u = head + (t - .5) * 7.; vec3 p = way(u), d = way(u + 1.) - way(u - 1.); vec2 side = normalize(vec2(-d.z, d.x) + 1e-5);
+          float ph = aOrigin.z * 40., a = aRand.y * 6.2832 + t * 6. + ph, r = aRand.z * (1.2 + 11. * pow(abs(t - .45), 1.2));
+          p.xz += side * (aOrigin.x + sin(u * .9 + ph) * 5. + cos(a) * r);
+          p.y += max(.7, aOrigin.y + sin(u * .7 + ph * 1.7) * 2. + sin(a) * r * .6);
+          return p;
+        }
         void main(){
           vec3 a, b; float width, fade;
-          if (aOrigin.w > .5) {
+          if (aOrigin.w > 99.) {
+            float go = fract(uPhase * .026 + aOrigin.z), head = 4. + go * ${KNOTS - 9}., t = fract(aRand.x + uPhase * (.05 + .05 * aRand.w));
+            a = runner(t, head); b = runner(t + .012 + .014 * aRand.w, head);
+            width = mix(.035, .1, aRand.w * aRand.w); fade = smoothstep(0., .14, t) * smoothstep(1., .72, t) * (.55 + .45 * aRand.w) * smoothstep(0., .08, go) * smoothstep(1., .92, go);
+          } else if (aOrigin.w > .5) {
             float whole = 1.;
             if (aOrigin.w > 10.) { float way = fract(uPhase * .021 + aOrigin.w * .7); roam = (way - .5) * ${TRAVEL}.; whole = smoothstep(0., .12, way) * smoothstep(1., .88, way); }
             float t = fract(aRand.x + uPhase * (.03 + .03 * aRand.w));
@@ -78,7 +122,7 @@ export class WindStreams extends THREE.Mesh {
           vec2 dir2 = vb.xy / max(-vb.z, .1) - va.xy / max(-va.z, .1); dir2 = length(dir2) > 1e-6 ? normalize(dir2) : vec2(1., 0.);
           float w = max(width, -va.z * .0011); fade *= width / w * .6 + .4;
           vec4 p = mix(va, vb, position.x); p.xy += vec2(-dir2.y, dir2.x) * position.y * w + dir2 * (position.x * 2. - 1.) * w;
-          vQ = vec2(position.x * 2. - 1., position.y); vA = fade * smoothstep(1600., 500., -va.z);
+          vQ = vec2(position.x * 2. - 1., position.y); vA = fade * smoothstep(1600., 500., -va.z) * smoothstep(1.5, 9., -va.z);
           gl_Position = projectionMatrix * p;
         }`,
       fragmentShader: /* glsl */`
@@ -92,5 +136,5 @@ export class WindStreams extends THREE.Mesh {
 
   // Integrate phase so changing wind speed never makes particles jump.
   update(dt) { this.material.uniforms.uPhase.value += dt * (0.25 + shared.uWind.value * 1.1); }
-  dispose() { this.geometry.dispose(); this.material.dispose(); }
+  dispose() { this.material.uniforms.uWays.value.dispose(); this.geometry.dispose(); this.material.dispose(); }
 }
