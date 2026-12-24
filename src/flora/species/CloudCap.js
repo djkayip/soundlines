@@ -25,7 +25,7 @@ export class CloudCap extends TreeSpecies {
   }
 
   suitability(s) {
-    return (s.mountain ? 0.25 : 1) * smoothstep(28, 55, s.track) * smoothstep(0.05, 0.55, s.grove) * (0.4 + 0.6 * plateau(4, 12, 40, 90, s.elevation)) * (1 - s.slope);
+    return (s.mountain ? 0.25 : 1) * smoothstep(28, 55, s.track) * smoothstep(0.05, 0.55, s.grove) * (0.4 + 0.6 * plateau(18, 52, 175, 400, s.elevation)) * (1 - s.slope);
   }
 
   adapt(g, site, rng) {

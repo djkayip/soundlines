@@ -37,12 +37,12 @@ export class GoldenFrond extends TreeSpecies {
     const wet = 1 - smoothstep(10, 120, site.water);
     g.height *= 0.9 + 0.22 * wet;
     g.blades += wet * 3;
-    g.drift += 0.12 * Math.min(1, Math.max(0, site.elevation) / 30);
+    g.drift += 0.12 * Math.min(1, Math.max(0, site.elevation) / 130);
   }
 
   build(g, rng, detail, mb) {
     const seg = grade(4, 9, detail), shells = detail > 0.6 ? 2 : 1, blades = Math.round(g.blades * lerp(0.55, 1, detail));
-    const fatten = lerp(1.7, 1, detail);
+    const fatten = detail > 1 ? 1 / lerp(0.55, 1, detail) ** 0.5 : lerp(1.7, 1, detail);
     for (let c = 0; c < g.clumps; c++) {
       const t = c / (g.clumps - 1), size = g.frond * lerp(1.12, 1.12 * g.taper + 0.2, t) * rng.range(0.88, 1.12);
       const cy = lerp(size * 0.42, g.height - size * 0.5, Math.pow(t, 0.92));

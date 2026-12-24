@@ -1,5 +1,5 @@
 import { worldToLonLat } from '../data/projection.js';
-import { DATUM_M, RUINS, VERTICAL } from '../config.js';
+import { DATUM_M, METERS_PER_UNIT, RUINS, VERTICAL } from '../config.js';
 import { DECAY, DECAY_PRESETS } from '../ruins/decay.js';
 import { DAY_SECONDS, PRESETS } from '../atmosphere/DayCycle.js';
 
@@ -167,7 +167,7 @@ export class HUD {
     const hub = f.hubs.reduce((a, b) => (Math.hypot(b.x - x, b.z - z) < Math.hypot(a.x - x, a.z - z) ? b : a));
     const [title, sub] = this.place.children;
     title.textContent = this.rig.mode === 'cinematic' && this.rig.routeName ? this.rig.routeName : `Near ${hub.name}`;
-    sub.textContent = `${hub.nameKo ?? hub.name}  ${lat.toFixed(4)}° N  ${lon.toFixed(4)}° E  ${Math.round(f.heightAt(x, z) / VERTICAL + DATUM_M)} m`;
+    sub.textContent = `${hub.nameKo ?? hub.name}  ${lat.toFixed(4)}° N  ${lon.toFixed(4)}° E  ${Math.round(f.heightAt(x, z) / VERTICAL + DATUM_M)} m${this.rig.mode === 'fly' ? `  ${Math.round((this.rig.motion.speed * METERS_PER_UNIT * 3.6) / 10) * 10} km/h` : ''}`;
   }
 }
 

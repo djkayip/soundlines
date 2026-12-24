@@ -34,9 +34,9 @@ export class BrushRibbon extends TreeSpecies {
 
   adapt(g, site, rng) {
     super.adapt(g, site, rng);
-    g.spread += (0.5 - Math.min(1, site.elevation / 40)) * 0.12;
+    g.spread += (0.5 - Math.min(1, site.elevation / 175)) * 0.12;
     g.legs += site.slope * 4; // braces itself on slopes
-    g.feather += Math.max(0, site.elevation) * 0.08;
+    g.feather += Math.max(0, site.elevation) * 0.018;
   }
 
   build(g, rng, detail, mb) {
@@ -66,7 +66,7 @@ export class BrushRibbon extends TreeSpecies {
         mb.ribbon(pts, () => widthDir,
           (u) => w * (0.62 + 0.38 * Math.sin(Math.PI * Math.min(1, u * 0.9 + 0.1))) * (feather ? lerp(1, 0.86, u) : 1),
           paintAt(tone + f * 0.22),
-          { across: detail > 0.7 ? 2 : 1, slant: w * (feather ? 0.16 : 0.42), tip: (u) => (feather ? 0.6 * u * u : 0.12 * u),
+          { across: detail > 1.5 ? 4 : detail > 0.7 ? 2 : 1, slant: w * (feather ? 0.16 : 0.42), tip: (u) => (feather ? 0.6 * u * u : 0.12 * u),
             teeth: feather ? grade(3, 7, detail) : 0, toothLength: w * 0.42, toothJitter: () => rng.range(0.55, 1.35) });
       }
       return base[seg];

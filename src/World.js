@@ -35,8 +35,8 @@ export class World {
     this.sun = new THREE.DirectionalLight(0xffffff, 1); // the moon too, after dark
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.setScalar(SHADOW_MAP);
-    Object.assign(this.sun.shadow.camera, { left: -SHADOW_HALF, right: SHADOW_HALF, top: SHADOW_HALF, bottom: -SHADOW_HALF, near: 10, far: 1900 });
-    this.sun.shadow.bias = -0.0006; this.sun.shadow.normalBias = 0.35; this.sun.shadow.intensity = 0.92;
+    Object.assign(this.sun.shadow.camera, { left: -SHADOW_HALF, right: SHADOW_HALF, top: SHADOW_HALF, bottom: -SHADOW_HALF, near: 10, far: 4200 });
+    this.sun.shadow.bias = -0.00028; this.sun.shadow.normalBias = 0.35; this.sun.shadow.intensity = 0.92;
     const hemisphere = new THREE.HemisphereLight(0xffffff, 0xffffff, 1);
     this.scene.add(this.sun, this.sun.target, hemisphere);
     this.glow = new GlowField();
@@ -68,7 +68,7 @@ export class World {
 
   /** Everything tall enough to block a view: centre, radius and top. */
   landmarks() {
-    return [...this.forest.trees.map(({ sphere: { center: c, radius: r } }) => ({ x: c.x, z: c.z, r: r * 0.7, top: c.y + r * 0.8 })), ...this.ruins.list.map((r) => ({ x: r.x, z: r.z, r: r.reach, top: r.ground + r.genome.H }))];
+    return [...this.forest.trees.filter((t) => t.sphere.radius > 14).map(({ sphere: { center: c, radius: r } }) => ({ x: c.x, z: c.z, r: r * 0.7, top: c.y + r * 0.8 })), ...this.ruins.list.map((r) => ({ x: r.x, z: r.z, r: r.reach, top: r.ground + r.genome.H }))];
   }
 
   regenerate(seed = this.seed) {
@@ -115,7 +115,7 @@ export class World {
 
     // Thin the haze with altitude so the valley stays saturated from the air.
     const height = camera.position.y - this.field.heightAt(camera.position.x, camera.position.z);
-    shared.uFogDensity.value = this.scene.fog.density = FOG_DENSITY * (1 - 0.42 * smoothstep(40, 320, height)) * (1 + 0.9 * shared.uMist.value);
+    shared.uFogDensity.value = this.scene.fog.density = FOG_DENSITY * (1 - 0.4 * smoothstep(60, 700, height)) * (1 + 0.9 * shared.uMist.value);
 
     // The shadow box grows as the view opens up from the air.
     const half = SHADOW_HALF * (1 + 2.2 * smoothstep(30, 220, height)), box = this.sun.shadow.camera;
@@ -132,7 +132,7 @@ export class World {
     local.x = Math.round(local.x / texel) * texel; local.y = Math.round(local.y / texel) * texel;
     focus.copy(local.applyMatrix4(basis));
     this.sun.target.position.copy(focus);
-    this.sun.position.copy(focus).addScaledVector(this.cycle.lightDir, 900);
+    this.sun.position.copy(focus).addScaledVector(this.cycle.lightDir, 2200);
   }
 }
 const solid = { over: 0, under: 0 };

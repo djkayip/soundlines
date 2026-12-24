@@ -5,17 +5,17 @@ import { clamp, smoothstep } from '../core/math.js';
 export const damp = (k, dt) => 1 - Math.exp(-k * dt);
 
 /**
- * The craft is a whale the size of a city bus: 12 m, or 2.7 units. Speeds, cushion and
- * climb follow from that, so the valley keeps its real size: about 5 lengths a second.
+ * The craft is a whale of 7 to 8 m, and a unit is a metre, so these are true speeds:
+ * cruising is 220 km/h, about 8 lengths a second.
  */
 export const FLIGHT = {
-  cruise: 14, turbo: 50, slow: 4.5,         // world units per second: about 220, 790 and 70 km/h
-  climb: 9,                                 // straight up or down, on Q and E
+  cruise: 61, turbo: 150, slow: 19.5,       // metres per second: 220, 540 and 70 km/h
+  climb: 26,                                // straight up or down, on Q and E
   pitchRate: 0.62, pitchLimit: 1.12,        // radians; well short of straight up or down
   spring: 12, damping: 0.45, give: 0.15,    // let go of up or down and the nose swings back once, just past its line, and rests
   bank: 0.78, turnGain: 0.95,               // full bank, and yaw rate per radian of bank
-  clearance: 5, floor: 1.8,                 // cushion height, and the height never crossed
-  ceiling: 1000,
+  clearance: 8, floor: 2.5,                 // cushion height, and the height never crossed
+  ceiling: 1400,
   step: 1 / 120, maxDt: 0.1,
 };
 
@@ -112,7 +112,7 @@ export class FlightController {
     // Cushion: look along the path and find the climb that clears everything ahead.
     let climb = -Infinity;
     let sink = Infinity;
-    const reach = clamp(42 / Math.max(this.speed, 1), 2.1, 3.2), looks = clamp(Math.ceil((this.speed * reach) / 6), 8, 36); // seconds ahead; no more than ~6 units apart
+    const reach = clamp(190 / Math.max(this.speed, 1), 2.3, 3.4), looks = clamp(Math.ceil((this.speed * reach) / 6), 8, 60); // seconds ahead; no more than ~6 units apart
     for (let i = 0; i <= looks; i++) {
       const t = reach * (i / looks);
       const x = p.x + vx * t, z = p.z + vz * t, over = this.surface(x, z, p.y), under = this.soffit(x, z, p.y);
@@ -120,14 +120,14 @@ export class FlightController {
       // Under a wing the cushion presses down instead, but never below the floor's own.
       if (under < Infinity) sink = Math.min(sink, (Math.max(under - F.clearance, over + F.floor * 1.5) - p.y) / Math.max(t, 0.3));
     }
-    if (vy > sink && climb < sink) vy = Math.max(sink, -40);
+    if (vy > sink && climb < sink) vy = Math.max(sink, -60);
     const need = clamp(climb - vy, 0, 40 + this.speed);
     this.lift += (need - this.lift) * damp(need > this.lift ? 7 : 2.5, h);
     vy += this.lift;
     // The nose follows the lift, so skimming a slope looks like flying it.
     if (this.lift > 0.5 && this.speed > 1) {
       const path = clamp(vy / this.speed, -0.6, 0.6);
-      if (path > this.pitch) this.pitch += (path - this.pitch) * damp(1.5 * smoothstep(0.5, 14, this.lift), h);
+      if (path > this.pitch) this.pitch += (path - this.pitch) * damp(1.5 * smoothstep(0.5, 45, this.lift), h);
     }
 
     p.x = clamp(p.x + vx * h, -this.limit, this.limit);

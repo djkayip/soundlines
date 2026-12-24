@@ -12,7 +12,7 @@ export class WindStreams extends THREE.Mesh {
   constructor(seed, trees) {
     const rng = new RNG(hashSeed(seed, 'wind')), n = STREAMS * PER + POLLEN;
     const origin = new Float32Array(n * 4), rand = new Float32Array(n * 4);
-    const hosts = trees.filter((t) => t.site.track < 130);
+    const hosts = trees.filter((t) => t.site.track < 130 && t.height > 25 && t.height < 130);
     let k = 0;
     for (let s = 0; s < STREAMS; s++) {
       const t = hosts.length ? rng.pick(hosts) : null, phase = rng.next() * 6.28;

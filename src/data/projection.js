@@ -1,8 +1,8 @@
 import { ORIGIN, METERS_PER_UNIT } from '../config.js';
 
 const RAD = Math.PI / 180;
-const M_LAT = 110990; // metres per degree at 37.65 N
-const M_LON = 111320 * Math.cos(ORIGIN.lat * RAD);
+const M_LAT = 110991; // metres per degree at 37.65 N, on the WGS84 ellipsoid
+const M_LON = 111412.84 * Math.cos(ORIGIN.lat * RAD) - 93.5 * Math.cos(3 * ORIGIN.lat * RAD);
 
 /** lon/lat (WGS84) -> world x (east) / z (south). North is -z. */
 export const lonLatToWorld = (lon, lat) => [

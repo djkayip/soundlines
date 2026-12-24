@@ -2,15 +2,35 @@ import * as THREE from 'three';
 import { RNG, hashSeed } from '../core/prng.js';
 import { Noise2D } from '../core/noise.js';
 import { C } from '../core/color.js';
-import { clamp } from '../core/math.js';
-import { CORE_HALF, WIND_DIR } from '../config.js';
+import { clamp, smoothstep } from '../core/math.js';
+import { CORE_HALF, START, SUMMIT, WIND_DIR, WORLD_HALF } from '../config.js';
+import { lonLatToWorld } from '../data/projection.js';
 import { TreeGenome } from './TreeGenome.js';
 import { MeshBuilder } from './MeshBuilder.js';
 import { TREE_TEXELS, createFloraMaterial, createFloraDepthMaterial } from './floraMaterial.js';
 import { createSpecies } from './species/index.js';
 
-const TARGET = 400;           // trees in the valley
-const DISC_COURTS = 34;       // stacked-disc trees placed around the stations before the rest
+/**
+ * Sizes run from knee-high saplings to a few trees as tall as the mountain, all in
+ * metres. `tall` is the height aimed for (or two thirds of the width, for trees that
+ * spread); full-grown trees keep the size their genes give them, times `scale`.
+ * The largest are `slim`, or their feet would cover whole blocks of the valley.
+ * `detail` is mesh density, `age` how elaborate the form (see TreeGenome.ripen).
+ */
+const STATURE = {
+  sapling: { tall: [1.5, 17], detail: 0.12, age: -0.7, archetypes: 4 },
+  grown: { scale: [0.34, 1.4], detail: 1, age: 0 },
+  great: { tall: [105, 200], detail: 1.35, age: 0.4, archetypes: 3 },
+  giant: { tall: [250, 440], slim: 0.8, detail: 2, age: 0.8 },
+  colossus: { tall: [580, 860], slim: 0.6, detail: 2.6, age: 1 },
+};
+const COUNT = { grown: 440, outer: 150, sapling: 1100 };
+const GREAT = 0.1;            // share of the trees in the valley that have grown great
+/** How many giants stand in the planted region and in the ring of open land around it, and how far apart. */
+const GIANTS = [['colossus', 3, false, 1000], ['colossus', 4, true, 900], ['giant', 12, false, 430], ['giant', 12, true, 480]];
+const GIANT_SPECIES = { disc: 1.4, brush: 1.2, frond: 1, spindle: 0.7, cap: 0.4 };
+const DISC_COURTS = 30;       // stacked-disc trees placed around the stations before the rest
+const HEADROOM = 24;          // a crown may reach over a track only above this height
 const SHADOW_KEEP = 330;      // nearby trees are always drawn: they may cast shadows into view
 const WIND_YAW = Math.atan2(-WIND_DIR[1], WIND_DIR[0]);
 
@@ -43,97 +63,154 @@ export class Forest extends THREE.Group {
   site(x, z, groveNoise = 0) {
     const f = this.field, gradient = f.slopeAt(x, z);
     let hub = 0;
-    for (const h of f.hubs) hub = Math.max(hub, h.weight * Math.exp(-(((x - h.x) ** 2 + (z - h.z) ** 2) / 170 ** 2)));
-    return { x, z, gradient, elevation: f.heightAt(x, z), slope: Math.min(1, Math.hypot(...gradient)), track: f.distToTrack(x, z), water: f.distToWater(x, z), hub, mountain: f.isMountain(x, z), grove: groveNoise };
+    for (const h of f.hubs) hub = Math.max(hub, h.weight * Math.exp(-(((x - h.x) ** 2 + (z - h.z) ** 2) / 260 ** 2)));
+    return { x, z, gradient, y: f.heightAt(x, z), elevation: f.heightAt(x, z), slope: Math.min(1, Math.hypot(...gradient)), track: f.distToTrack(x, z), water: f.distToWater(x, z), hub, mountain: f.isMountain(x, z), grove: groveNoise };
   }
 
   #plant(seed) {
-    const rng = new RNG(hashSeed(seed, 'plant')), cell = 72, grid = new Map(), reach = CORE_HALF * 0.93;
-    const groves = this.species.map((sp) => new Noise2D(hashSeed(seed, 'grove', sp.id)));
-    const add = (sp, site, yaw, inRuin = false) => {
-      const genome = new TreeGenome(sp, hashSeed(seed, sp.id, this.trees.length), site);
-      this.trees.push({ species: sp, genome, site, yaw, inRuin });
-    };
-    const claim = (x, z, r) => { const key = Math.floor(x / cell) * 1000 + Math.floor(z / cell); grid.has(key) ? grid.get(key).push({ x, z, r }) : grid.set(key, [{ x, z, r }]); };
+    const rng = new RNG(hashSeed(seed, 'plant')), cell = 40, grid = new Map(), reach = CORE_HALF * 0.93, outer = WORLD_HALF * 0.94, f = this.field;
+    const groves = this.species.map((sp) => new Noise2D(hashSeed(seed, 'grove', sp.id))), named = (id) => this.species.find((s) => s.id === id);
+    const tree = (sp, site, stage, yaw) => ({ species: sp, stage, site, yaw, inRuin: false, size: 1, genome: new TreeGenome(sp, hashSeed(seed, sp.id, stage, this.trees.length), site).ripen(STATURE[stage].age) });
+    const facing = (sp) => (sp.windAligned ? WIND_YAW + rng.bell() * 0.35 : rng.next() * Math.PI * 2);
+    const add = (sp, site, stage, yaw = facing(sp)) => { const t = tree(sp, site, stage, yaw), { tall, scale } = STATURE[stage]; if (tall) t.tall = tall[0] + (tall[1] - tall[0]) * rng.next() ** 1.5; else t.size = scale[0] + (scale[1] - scale[0]) * rng.next() ** 1.15; this.trees.push(t); return t; };
 
-    // Arcades first: they own the road.
+    // Ground already taken, as circles filed under every cell they touch.
+    const cells = (x, z, r, visit) => { for (let j = Math.floor((z - r) / cell); j <= Math.floor((z + r) / cell); j++) for (let i = Math.floor((x - r) / cell); i <= Math.floor((x + r) / cell); i++) if (visit(i * 4096 + j)) return true; return false; };
+    const claim = (x, z, r) => { const o = { x, z, r }; cells(x, z, r, (key) => { grid.has(key) ? grid.get(key).push(o) : grid.set(key, [o]); }); };
+    const taken = (x, z, r) => cells(x, z, r, (key) => (grid.get(key) ?? []).some((o) => Math.hypot(o.x - x, o.z - z) < r + o.r));
+    const nearRuin = (x, z, r) => this.ruins.list.some((o) => Math.hypot(o.x - x, o.z - z) < r + o.reach);
+
+    // From the station the view to Bukhansan stays open: nothing on that side rises into the ridge.
+    const [ox, oz] = lonLatToWorld(START.lon, START.lat), [sx, sz] = lonLatToWorld(SUMMIT.lon, SUMMIT.lat), aim = Math.atan2(sz - oz, sx - ox);
+    const tooTall = (x, z, top) => {
+      const d = Math.hypot(x - ox, z - oz), off = Math.abs(Math.atan2(Math.sin(Math.atan2(z - oz, x - ox) - aim), Math.cos(Math.atan2(z - oz, x - ox) - aim)));
+      const limit = off < 0.2 ? 0.07 : off < 0.62 ? 0.07 + 0.36 * smoothstep(0.2, 0.62, off) : Infinity;
+      return top - 46 > d * limit;
+    };
+
+    // The giants choose first. Each has a mesh of its own and tries spot after spot until its foot fits between the tracks.
+    const tall = Object.entries(GIANT_SPECIES).map(([id, w]) => [named(id), w]), weight = tall.reduce((s, t) => s + t[1], 0), elders = [];
+    for (const [stage, count, ring, gap] of GIANTS) for (let n = 0; n < count; n++) {
+      let w = rng.next() * weight, k = 0;
+      while ((w -= tall[k][1]) > 0) k++;
+      const sp = tall[k][0], [low, high] = STATURE[stage].tall, height = low + (high - low) * rng.next(), span = ring ? outer : reach;
+      let t = null;
+      for (let tries = 0; tries < 240; tries++) {
+        const x = rng.range(-span, span), z = rng.range(-span, span), away = Math.max(Math.abs(x), Math.abs(z));
+        if (ring && away < CORE_HALF || Math.hypot(x - ox, z - oz) < height * 0.9 || tooTall(x, z, height + f.heightAt(x, z))) continue;
+        if (f.isMountain(x, z) || elders.some((e) => Math.hypot(e.x - x, e.z - z) < gap)) continue;
+        const site = this.site(x, z);
+        if (site.slope > 0.4) continue;
+        if (!t) { t = tree(sp, site, stage, 0); t.tall = height; t.geometry = this.#grow(t); } else t.site = site;
+        t.yaw = facing(sp);
+        if (!this.#settle(t, t.genome, t.geometry) || nearRuin(x, z, t.foot + 6)) { t.matrix = null; continue; }
+        break;
+      }
+      if (t?.matrix) { this.trees.push(t); elders.push(t.site); claim(t.site.x, t.site.z, t.foot * 0.85); } else t?.geometry.dispose();
+    }
+
+    // Arcades own the road.
     const arcade = this.species.find((s) => s.arcade);
-    for (const path of this.field.paths.filter((p) => p.kind === 'road')) {
+    for (const path of f.paths.filter((p) => p.kind === 'road')) {
       const P = path.points;
-      for (let i = rng.int(20, 50); i < P.length - 22; i += rng.int(120, 210)) {
+      for (let i = rng.int(20, 50); i < P.length - 22; i += rng.int(90, 170)) {
         const a = P[i], b = P[i + 9], c = P[i + 18];
         if (Math.max(Math.abs(a.x), Math.abs(a.z)) > reach) continue;
         const yaw = Math.atan2(-(c.z - a.z), c.x - a.x);
         const drift = Math.hypot(b.x - (a.x + c.x) / 2, b.z - (a.z + c.z) / 2);
-        if (drift > 3 || this.field.isMountain(b.x, b.z)) continue;
+        if (drift > 3 || f.isMountain(b.x, b.z)) continue;
         // An arch may only span its own road, never wall off a crossing line.
-        const crossed = this.field.paths.some((o) => o !== path && o.points.some((q) => Math.hypot(q.x - b.x, q.z - b.z) < 85));
-        if (crossed || [a, b, c].some((q) => this.ruins.blocked(q.x, q.z, 16))) continue;
-        add(arcade, this.site(a.x, a.z), yaw);
+        const crossed = f.paths.some((o) => o !== path && o.points.some((q) => Math.hypot(q.x - b.x, q.z - b.z) < 85));
+        if (crossed || [a, b, c].some((q) => this.ruins.blocked(q.x, q.z, 16) || taken(q.x, q.z, 24))) continue;
+        add(arcade, this.site(a.x, a.z), 'grown', yaw).size = 1;
+        claim(b.x, b.z, 40);
       }
     }
 
     // Then the ruins: trees root in their crevices and on their terraces.
-    const settlers = ['helical', 'brush', 'frond'].map((id) => this.species.find((s) => s.id === id));
+    const settlers = ['helical', 'brush', 'frond'].map(named);
     for (const { x, z, y, kind } of this.ruins.sockets) {
       const sp = settlers[Math.floor(rng.next() ** 1.3 * settlers.length)], site = this.site(x, z);
-      if (kind === 'terrace') Object.assign(site, { elevation: y, slope: 0, gradient: [0, 0] });
-      add(sp, site, sp.windAligned ? WIND_YAW + rng.bell() * 0.35 : rng.next() * Math.PI * 2, true);
-      this.trees.at(-1).genome.genes.size *= kind === 'terrace' ? 0.5 : 0.66;
-      claim(x, z, 13);
+      if (kind === 'terrace') Object.assign(site, { y, slope: 0, gradient: [0, 0] });
+      const t = add(sp, site, 'grown');
+      t.inRuin = true; t.size = (kind === 'terrace' ? 0.38 : 0.52) * rng.range(0.6, 1.25);
+      claim(x, z, 10);
     }
 
-    const blocked = (x, z, r) => {
-      const ci = Math.floor(x / cell), cj = Math.floor(z / cell);
-      for (let j = cj - 1; j <= cj + 1; j++) for (let i = ci - 1; i <= ci + 1; i++) {
-        for (const o of grid.get(i * 1000 + j) ?? []) if (Math.hypot(o.x - x, o.z - z) < r + o.r) return true;
-      }
-      return false;
-    };
     // Disc trees next, in courts around the stations: ruins favour the same ground, so they choose early.
-    const disc = this.species.find((sp) => sp.id === 'disc'), hubs = this.field.hubs.filter((h) => Math.max(Math.abs(h.x), Math.abs(h.z)) < reach);
+    const disc = named('disc'), hubs = f.hubs.filter((h) => Math.max(Math.abs(h.x), Math.abs(h.z)) < reach);
     for (let tries = 0, stood = 0; hubs.length && tries < 9000 && stood < DISC_COURTS; tries++) {
-      const h = rng.pick(hubs), a = rng.next() * Math.PI * 2, d = 40 + 470 * rng.next() ** 1.2, x = h.x + Math.cos(a) * d, z = h.z + Math.sin(a) * d;
-      if (Math.max(Math.abs(x), Math.abs(z)) > reach || this.field.distToTrack(x, z) < 36 || this.field.distToWater(x, z) < 30) continue;
+      const h = rng.pick(hubs), a = rng.next() * Math.PI * 2, d = 50 + 620 * rng.next() ** 1.1, x = h.x + Math.cos(a) * d, z = h.z + Math.sin(a) * d;
+      if (Math.max(Math.abs(x), Math.abs(z)) > reach || f.distToTrack(x, z) < 34 || f.distToWater(x, z) < 26) continue;
       const site = this.site(x, z);
-      if (site.mountain || site.slope > 0.35 || blocked(x, z, 33) || this.ruins.blocked(x, z, 12) || this.ruins.blocked(x, z, 26)) continue;
-      claim(x, z, 33); add(disc, site, rng.next() * Math.PI * 2); stood++;
+      if (site.mountain || site.slope > 0.35 || tooTall(x, z, site.y + 85) || taken(x, z, 30) || this.ruins.blocked(x, z, 12) || this.ruins.blocked(x, z, 26)) continue;
+      claim(x, z, 30); add(disc, site, 'grown'); stood++;
     }
-    for (let tries = 0; tries < 60000 && this.trees.length < TARGET; tries++) {
-      const x = rng.range(-reach, reach), z = rng.range(-reach, reach);
-      if (this.field.distToTrack(x, z) > 520 && rng.chance(0.8)) continue; // spend detail near the paths
-      const site = this.site(x, z);
-      let total = 0;
-      const w = this.species.map((sp, i) => {
-        const s = clamp(sp.suitability({ ...site, grove: groves[i].fbm(x / 190, z / 190, 2) * 1.6 })) * sp.share;
-        total += s; return s;
-      });
-      if (total < 0.02 || !rng.chance(Math.min(1, total * 0.9))) continue;
-      let pick = rng.next() * total, k = 0;
-      while ((pick -= w[k]) > 0 && k < w.length - 1) k++;
-      const sp = this.species[k], r = (site.hub > 0.35 ? 23 : 32) + (sp.id === 'helical' ? 8 : 0);
-      if (blocked(x, z, r) || this.ruins.blocked(x, z, 12) || this.ruins.blocked(x, z, 26)) continue;
-      claim(x, z, r);
-      add(sp, site, sp.windAligned ? WIND_YAW + rng.bell() * 0.35 : rng.next() * Math.PI * 2);
+
+    // The forest: thick near the paths, thinning out into the open land beyond the planted region.
+    const grow = (count, from, to) => {
+      const most = this.trees.length + count;
+      for (let tries = 0; tries < 60000 && this.trees.length < most; tries++) {
+        const x = rng.range(-to, to), z = rng.range(-to, to);
+        if (Math.max(Math.abs(x), Math.abs(z)) < from) continue;
+        if (f.distToTrack(x, z) > 420 && rng.chance(from ? 0.3 : 0.75)) continue; // spend detail near the paths
+        const site = this.site(x, z);
+        let total = 0;
+        const w = this.species.map((sp, i) => {
+          const s = clamp(sp.suitability({ ...site, grove: groves[i].fbm(x / 190, z / 190, 2) * 1.6 })) * sp.share;
+          total += s; return s;
+        });
+        if (total < 0.02 || !rng.chance(Math.min(1, total * 0.9))) continue;
+        let pick = rng.next() * total, k = 0;
+        while ((pick -= w[k]) > 0 && k < w.length - 1) k++;
+        const sp = this.species[k], great = rng.chance(from ? GREAT * 2 : GREAT), r = great ? 48 : (site.hub > 0.35 ? 22 : 29) + (sp.id === 'helical' ? 8 : 0);
+        if (tooTall(x, z, site.y + (great ? 170 : 60)) || taken(x, z, r) || this.ruins.blocked(x, z, 12) || this.ruins.blocked(x, z, 26)) continue;
+        claim(x, z, r); add(sp, site, great ? 'great' : 'grown');
+      }
+    };
+    grow(COUNT.grown, 0, reach); grow(COUNT.outer, reach, outer);
+
+    // Saplings: families around older trees, and company for whoever walks the tracks.
+    const parents = this.trees.filter((t) => !t.inRuin && !t.species.arcade && t.stage !== 'colossus' && Math.max(Math.abs(t.site.x), Math.abs(t.site.z)) < reach), kinds = this.species.filter((s) => !s.arcade);
+    const tracks = f.paths.filter((p) => p.points.some((q) => Math.max(Math.abs(q.x), Math.abs(q.z)) < reach)), most = this.trees.length + COUNT.sapling;
+    for (let tries = 0; tries < COUNT.sapling * 6 && this.trees.length < most; tries++) {
+      const family = parents.length > 0 && (!tracks.length || rng.chance(0.55)), a = rng.next() * Math.PI * 2;
+      const parent = family ? rng.pick(parents) : null, q = family ? parent.site : rng.pick(rng.pick(tracks).points), d = family ? rng.range(9, 52) : rng.range(9, 34), x = q.x + Math.cos(a) * d, z = q.z + Math.sin(a) * d;
+      if (Math.max(Math.abs(x), Math.abs(z)) > reach || f.distToTrack(x, z) < 8.5 || f.distToWater(x, z) < 7 || f.isMountain(x, z) || this.ruins.blocked(x, z, 4)) continue;
+      add(parent?.species ?? rng.pick(kinds), this.site(x, z), 'sapling');
     }
   }
 
-  /** Pick archetypes by farthest-point sampling in gene space; every tree wears the nearest one for good. */
-  #realise(sp, trees, forms) {
+  /** Cut one tree's mesh, as fine as its stature needs. */
+  #grow({ species, genome, stage }) {
+    const mb = new MeshBuilder();
+    species.build(genome.genes, genome.rng(1), Math.max(0.1, STATURE[stage].detail * (stage === 'sapling' ? 1 : this.detail)), mb);
+    return mb.build();
+  }
+
+  /**
+   * Pick archetypes by farthest-point sampling in gene space; every tree wears the nearest
+   * one for good. Trees of different stature never share one: a giant is not a sapling enlarged.
+   */
+  #realise(sp, all, forms) {
+    for (const t of all.filter((t) => t.geometry)) { t.form = forms.push(t.geometry) - 1; t.layer = sp.layer ?? sp.id; delete t.geometry; }
+    for (const [stage, { archetypes }] of Object.entries(STATURE)) this.#cast(sp, all.filter((t) => t.stage === stage && t.form === undefined), archetypes ?? sp.archetypes, forms);
+  }
+
+  #cast(sp, trees, archetypes, forms) {
     if (!trees.length) return;
     const vec = trees.map((t) => t.genome.shapeVector());
     const dist = (a, b) => a.reduce((s, v, i) => s + (v - b[i]) ** 2, 0);
     const chosen = [0], best = vec.map((v) => dist(v, vec[0])), owner = vec.map(() => 0);
-    while (chosen.length < Math.min(sp.archetypes, trees.length)) {
+    while (chosen.length < Math.min(archetypes, trees.length)) {
       let far = 0;
       for (let i = 1; i < best.length; i++) if (best[i] > best[far]) far = i;
       const c = chosen.push(far) - 1;
       vec.forEach((v, i) => { const d = dist(v, vec[far]); if (d < best[i]) { best[i] = d; owner[i] = c; } });
     }
     chosen.forEach((ti, c) => {
-      const { genome } = trees[ti], mb = new MeshBuilder();
-      sp.build(genome.genes, genome.rng(1), this.detail, mb);
-      const geometry = mb.build(), mine = trees.filter((t, i) => owner[i] === c && this.#settle(t, genome, geometry));
+      const { genome } = trees[ti], geometry = this.#grow(trees[ti]);
+      const mine = trees.filter((t, i) => owner[i] === c && this.#settle(t, genome, geometry));
       if (!mine.length) { geometry.dispose(); return; }
       for (const t of mine) { t.form = forms.length; t.layer = sp.layer ?? sp.id; }
       forms.push(geometry);
@@ -158,7 +235,7 @@ export class Forest extends THREE.Group {
         ...[tone.r, tone.g, tone.b].map((v) => Math.max(0, v) / peak), s.night ?? 1,
         s.streak ?? 0.1, s.glow ?? 0.2, s.fill ?? 0.06, 0,
         m.twist ?? 0, m.pulse ?? 0, m.coil ?? 0, m.sweep ?? 0,
-        t.phase, t.period, 0, 0,
+        t.phase, t.period, t.tempo, Math.max(1, t.size ** 0.7), // giants carry finer brush marks for their size
       ], t.id * TREE_TEXELS * 4);
     });
     const texture = new THREE.DataTexture(data, TREE_TEXELS, trees.length, THREE.RGBAFormat, THREE.FloatType);
@@ -174,25 +251,17 @@ export class Forest extends THREE.Group {
 
   /** Fit a tree onto the terrain; false if it would block a track. */
   #settle(tree, archetype, geometry) {
-    const { genes: g } = tree.genome, { site } = tree, sp = tree.species, f = this.field;
-    const size = g.size, a = archetype.genes;
+    const { genes: g } = tree.genome, { site } = tree, sp = tree.species, f = this.field, a = archetype.genes, height = geometry.userData.height;
     // Carry over the height difference the archetype could not express.
-    const tall = clamp(g.height && a.height ? g.height / a.height : 1, 0.75, 1.3);
-    const sy = size * g.stretch * tall, height = geometry.userData.height;
-    geometry.computeBoundingBox();
-    const { min, max } = geometry.boundingBox;
-    const rng = tree.genome.rng(2), margin = sp.id === 'helical' ? 10 : 17;
-    // Sample the whole footprint, at most 8 units apart.
-    const nx = Math.ceil(((max.x - min.x) * size) / 8), nz = Math.ceil(((max.z - min.z) * size) / 8);
+    const upright = g.stretch * clamp(g.height && a.height ? g.height / a.height : 1, 0.75, 1.3);
+    const slim = STATURE[tree.stage].slim ?? 1;
+    if (tree.tall) tree.size = tree.tall / Math.max(height * upright, geometry.userData.radius * slim * 1.25) / g.size;
+    const sy = g.size * tree.size * upright, size = g.size * tree.size * slim, rng = tree.genome.rng(2), small = tree.stage === 'sapling';
+    // Only what is low enough to stand in the way counts, so a crown may arch over a track.
+    const margin = small ? 7 : sp.id === 'helical' ? 10 : 17, feet = lowPoints(geometry, size, HEADROOM / sy, small ? 3 : 7);
     const clear = (yaw) => {
       const c = Math.cos(yaw), s = Math.sin(yaw);
-      for (let i = 0; i <= nx; i++) for (let j = 0; j <= nz; j++) {
-        const u = i / nx, v = j / nz;
-        const lx = (min.x + (max.x - min.x) * u) * size, lz = (min.z + (max.z - min.z) * v) * size;
-        const px = site.x + lx * c + lz * s, pz = site.z - lx * s + lz * c;
-        if (f.distToTrack(px, pz) < margin || f.distToWater(px, pz) < 12) return false;
-      }
-      return true;
+      return feet.every(([lx, lz]) => { const px = site.x + lx * c + lz * s, pz = site.z - lx * s + lz * c; return f.distToTrack(px, pz) >= margin && f.distToWater(px, pz) >= (small ? 5 : 12); });
     };
     if (!sp.arcade) {
       let tries = 0;
@@ -200,16 +269,22 @@ export class Forest extends THREE.Group {
     }
 
     // Lean the root plane a little into the slope; arcades follow the road's pitch.
-    const [gx, gz] = site.gradient, k = sp.arcade ? 1 : 0.35;
+    const [gx, gz] = site.gradient, k = sp.arcade ? 1 : tree.size > 2 ? 0 : 0.35;
     const up = new THREE.Vector3(-gx * k, 1, -gz * k).normalize();
     const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), up)
       .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), tree.yaw));
-    tree.position = new THREE.Vector3(site.x, site.elevation - 0.4 - site.slope * 3, site.z);
+    // A wide foot sinks to the lowest ground under it, so no side of it hangs in the air.
+    let ground = site.y;
+    if (tree.size > 2) { const c = Math.cos(tree.yaw), s = Math.sin(tree.yaw); for (const [lx, lz] of feet) ground = Math.min(ground, Math.max(site.y - height * sy * 0.05, f.heightAt(site.x + lx * c + lz * s, site.z - lx * s + lz * c))); }
+    tree.foot = feet.reduce((r, [lx, lz]) => Math.max(r, Math.hypot(lx, lz)), 1);
+    tree.height = height * sy;
+    tree.tempo = clamp((60 / tree.height) ** 0.45, 0.3, 2.2);
+    tree.position = new THREE.Vector3(site.x, ground - (0.4 + site.slope * 3) * Math.min(1.5, size), site.z);
     tree.matrix = new THREE.Matrix4().compose(tree.position, q, new THREE.Vector3(size, sy, size));
     tree.gene = [g.torsion, g.lean * height, rng.range(0, 6.28), sp.shading.sway];
     const w = clamp(g.warmth, -1, 1), v = rng.range(0.93, 1.07);
     tree.tint = [v, v * (1 + 0.13 * w), v * (1 - 0.08 * w), g.pallor];
-    tree.sphere = new THREE.Sphere(tree.position.clone().setY(tree.position.y + (height * sy) / 2), Math.hypot(geometry.userData.radius * size, (height * sy) / 2) * 1.15 + 4);
+    tree.sphere = new THREE.Sphere(tree.position.clone().setY(tree.position.y + tree.height / 2), Math.hypot(geometry.userData.radius * size, tree.height / 2) * 1.15 + 4 * Math.min(1, size));
     return true;
   }
 
@@ -220,8 +295,8 @@ export class Forest extends THREE.Group {
   /** What each visible tree casts on its surroundings after dark. */
   pools() {
     return this.trees.filter((t) => this.#shown(t)).map((t) => ({
-      x: t.sphere.center.x, z: t.sphere.center.z, reach: clamp(t.sphere.radius * 2, 46, 120),
-      color: poolColor(t), phase: t.phase, period: t.period, strength: 0.62,
+      x: t.sphere.center.x, z: t.sphere.center.z, reach: clamp(t.sphere.radius * 2, 14, 420),
+      color: poolColor(t), phase: t.phase, period: t.period, strength: t.stage === 'sapling' ? 0.3 : 0.62,
     }));
   }
 
@@ -245,3 +320,10 @@ export class Forest extends THREE.Group {
 const DISC_TINTS = ['#ff9bb4', '#e9dcff', '#7fe6f2'];
 const poolColor = ({ species: sp, genome }) => { const c = C(sp.id === 'disc' ? DISC_TINTS[genome.genes.tint] : sp.swatch, 0.7); for (const k of ['r', 'g', 'b']) c[k] = Math.max(0, c[k]); return c; };
 const frustum = new THREE.Frustum(), vp = new THREE.Matrix4();
+
+/** Where a tree of this scale meets the first metres of air: points in its own plan, `step` metres apart at most. */
+function lowPoints(geometry, size, below, step) {
+  const p = geometry.attributes.position.array, seen = new Map();
+  for (let i = 0; i < p.length; i += 3) if (p[i + 1] < below) { const x = Math.round((p[i] * size) / step), z = Math.round((p[i + 2] * size) / step); seen.set(x * 65536 + z, [x * step, z * step]); }
+  return [...seen.values()];
+}

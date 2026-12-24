@@ -18,9 +18,9 @@ export class RingClouds extends THREE.Group {
     const per = Array.from({ length: VARIANTS }, () => []);
     for (let i = 0; i < 30; i++) {
       const pts = rng.pick(roads).points, a = pts[rng.int(0, pts.length - 1)];
-      const x = a.x + rng.sign() * rng.range(110, 420), z = a.z + rng.sign() * rng.range(110, 420), y = rng.range(125, 250), R = rng.range(26, 66);
+      const x = a.x + rng.sign() * rng.range(200, 1100), z = a.z + rng.sign() * rng.range(200, 1100), y = rng.range(330, 780), R = rng.range(80, 230);
       for (let k = 0, n = rng.int(2, 5); k < n; k++) {
-        per[rng.int(0, VARIANTS - 1)].push({ x: x + rng.bell() * 10, y: y + k * R * 0.17, z: z + rng.bell() * 10, r: R * (1 - k * 0.15) * rng.range(0.85, 1.1), yaw: rng.next() * 6.28, spin: rng.range(0.015, 0.06) * rng.sign(), tx: rng.bell() * 0.12, tz: rng.bell() * 0.12, phase: rng.next() * 6.28 });
+        per[rng.int(0, VARIANTS - 1)].push({ x: x + rng.bell() * 30, y: y + k * R * 0.17, z: z + rng.bell() * 30, r: R * (1 - k * 0.15) * rng.range(0.85, 1.1), yaw: rng.next() * 6.28, spin: rng.range(0.015, 0.06) * rng.sign(), tx: rng.bell() * 0.12, tz: rng.bell() * 0.12, phase: rng.next() * 6.28 });
       }
     }
     per.forEach((items, v) => {
@@ -37,7 +37,7 @@ export class RingClouds extends THREE.Group {
   update(time) {
     for (const { mesh, items } of this.items) {
       items.forEach((o, i) => {
-        dummy.position.set(o.x, o.y + Math.sin(time * 0.25 + o.phase) * 3, o.z);
+        dummy.position.set(o.x, o.y + Math.sin(time * 0.18 + o.phase) * 8, o.z);
         dummy.rotation.set(o.tx, o.yaw + time * o.spin, o.tz);
         dummy.scale.setScalar(o.r);
         dummy.updateMatrix();

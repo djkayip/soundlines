@@ -23,11 +23,11 @@ export class StringSpindle extends TreeSpecies {
   }
 
   suitability(s) {
-    return smoothstep(40, 80, s.track) * smoothstep(0.1, 0.6, s.grove) * plateau(3, 10, 60, 130, s.elevation) * (1 - s.slope * 0.7) * (s.mountain ? 0.8 : 1);
+    return smoothstep(40, 80, s.track) * smoothstep(0.1, 0.6, s.grove) * plateau(13, 44, 265, 570, s.elevation) * (1 - s.slope * 0.7) * (s.mountain ? 0.8 : 1);
   }
 
   build(g, rng, detail, mb) {
-    const n = Math.round(g.strings * lerp(0.5, 1, detail)), w = lerp(0.5, 0.26, detail), rings = [];
+    const n = Math.round(g.strings * lerp(0.5, 1, detail)), w = Math.max(0.12, lerp(0.5, 0.26, detail)), rings = [];
     for (let i = 0; i <= g.cells; i++) {
       const t = i / g.cells, r = i === g.cells ? 0.05 : i === 0 ? 0.35 : (i % 2 ? 1 : 0.24) * (1 + g.swell * Math.sin(t * 5 + 1) * 0.5) * (1 - t * 0.35);
       rings.push([r * g.radius, g.height * Math.pow(t, 0.9), rng.range(0, TAU)]);

@@ -23,7 +23,7 @@ async function start() {
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.info.autoReset = false; // composer renders several times per frame
   document.body.prepend(renderer.domElement);
-  const camera = new THREE.PerspectiveCamera(62, 1, 0.5, 10000);
+  const camera = new THREE.PerspectiveCamera(52, 1, 0.6, 17000);
 
   const dataset = await new GeoDataLoader().load();
   await step('Raising ridges');

@@ -3,6 +3,11 @@ import { clamp, smoothstep, lerp } from '../core/math.js';
 import { lonLatToWorld } from './projection.js';
 import { METERS_PER_UNIT } from '../config.js';
 
+/** The model was drawn in steps of 4.4 m around this point; it keeps that frame wherever the world is centred. */
+const STEP_M = 4.4, MIDDLE = lonLatToWorld(126.93, 37.648), STEP = STEP_M / METERS_PER_UNIT;
+const local = (x, z) => [(x - MIDDLE[0]) / STEP, (z - MIDDLE[1]) / STEP];
+const place = (lon, lat) => local(...lonLatToWorld(lon, lat));
+
 /*
  * Mathematical stand-in for the Gupabal–Jichuk basin. Positions and summit
  * heights are approximate, hand-placed from general knowledge of the area:
@@ -26,7 +31,7 @@ const RIDGES = [
   [[126.905, 37.6655, 150], [126.913, 37.6725, 175]],
   [[126.881, 37.676, 130], [126.876, 37.684, 150]],
   [[126.932, 37.6425, 118], [126.9355, 37.6385, 135]],
-].map((r) => r.map(([lon, lat, h]) => [...lonLatToWorld(lon, lat), h]));
+].map((r) => r.map(([lon, lat, h]) => [...place(lon, lat), h]));
 
 const LINES = [
   { kind: 'road', name: 'Tongil-ro', rank: 1, coords: [[126.936, 37.585], [126.93, 37.606], [126.9212, 37.6192], [126.9178, 37.6285], [126.9193, 37.6367], [126.9135, 37.6445], [126.9035, 37.6502], [126.8945, 37.6545], [126.8885, 37.663], [126.8872, 37.674], [126.881, 37.69], [126.874, 37.71]] },
@@ -38,6 +43,7 @@ const LINES = [
 ];
 
 const HUBS = [
+  { name: 'Wonheung', nameKo: '원흥', lon: 126.8737, lat: 37.6505, weight: 1 },
   { name: 'Gupabal', nameKo: '구파발', lon: 126.9188, lat: 37.6367, weight: 1 },
   { name: 'Jichuk', nameKo: '지축', lon: 126.9138, lat: 37.648, weight: 1 },
   { name: 'Samsong', nameKo: '삼송', lon: 126.8955, lat: 37.6531, weight: 0.55 },
@@ -54,12 +60,12 @@ export class ProceduralGeo {
     this.noise = new Noise2D(3719); // fixed: geography does not change with the flora seed
     this.lines = LINES;
     this.hubs = HUBS;
-    this.corridors = LINES.map((l) => l.coords.map(([lon, lat]) => lonLatToWorld(lon, lat)));
+    this.corridors = LINES.map((l) => l.coords.map(([lon, lat]) => place(lon, lat)));
   }
 
   /** Elevation in metres at world x/z. Defined everywhere, not just in bounds. */
-  elevationAt(x, z) {
-    const n = this.noise;
+  elevationAt(worldX, worldZ) {
+    const n = this.noise, [x, z] = local(worldX, worldZ);
     // Valley floor drains west/south-west toward the Han river.
     let base = 38 + clamp((x + 200) / 1500, -0.6, 1) * 16
       + n.fbm(x / 230, z / 230, 2) * 13 + n.at(x / 78 + 40, z / 78) * 3.2;
@@ -72,7 +78,7 @@ export class ProceduralGeo {
         const a = ridge[i], b = ridge[i + 1];
         const [d, t] = distToSegment(wx, wz, a, b);
         const h = lerp(a[2], b[2], t) - base;
-        const reach = (h * 2.5 + 130) / METERS_PER_UNIT;
+        const reach = (h * 2.5 + 130) / STEP_M;
         if (d >= reach) continue;
         const f = 1 - d / reach;
         mtn = Math.max(mtn, h * (0.55 * f + 0.45 * f * f * f));

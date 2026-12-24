@@ -26,7 +26,7 @@ vec3 groundShade(vec3 at, vec3 n, float lit) {
   float s = dot(V, normalize(mix(vec3(0,1,0), n, .75)));
   s = max(s, 0.) * (1. + (broad - .5) * .7) + (broad - .5) * .05 * smoothstep(.02, .15, s);
   // Aerial term: low ground is deep, rises turn turquoise.
-  float air = clamp(.40 - at.y * .016 + (broad - .5) * .62, .07, .7);
+  float air = clamp(.40 - at.y * .0036 + (broad - .5) * .62, .07, .7);
   s = mix(s, air, smoothstep(35., 190., cameraPosition.y - at.y) * smoothstep(.05, .3, V.y));
   vec3 grad = groundRamp(s) * (.93 + .14 * silk);
   float k = mix(1., smoothstep(.05, .85, lit), uKeyed);

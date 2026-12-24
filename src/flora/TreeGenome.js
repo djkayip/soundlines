@@ -1,5 +1,5 @@
 import { RNG, hashSeed } from '../core/prng.js';
-import { clamp } from '../core/math.js';
+import { clamp, lerp } from '../core/math.js';
 
 /**
  * Everything that makes one individual of a species.
@@ -24,6 +24,12 @@ export class TreeGenome {
       this.genes[name] = clamp(this.genes[name], g.min, g.max);
       if (g.int) this.genes[name] = Math.round(this.genes[name]);
     }
+  }
+
+  /** Young trees are simple and old ones elaborate: `age` -1..1 moves every counted gene (tiers, blades, forks) toward its least or most. */
+  ripen(age) {
+    for (const [name, g] of Object.entries(this.species.genes)) if (g.int && name !== 'tint') this.genes[name] = Math.round(lerp(this.genes[name], age < 0 ? g.min : g.max, Math.abs(age)));
+    return this;
   }
 
   /** Independent random stream for geometry detail. */

@@ -34,7 +34,7 @@ export function selectSites(buildings, field, { threshold, seed }) {
   const { major, minArea, minHeight } = filterMajor(local.map((c) => c.b), threshold);
   const keep = new Set(major), majors = local.filter((c) => keep.has(c.b));
   // An estate of towers collapses into one ruin: count the major buildings close by.
-  const cell = 48, grid = new Map(), key = (i, j) => i * 4096 + j;
+  const cell = 200, grid = new Map(), key = (i, j) => i * 4096 + j;
   for (const c of majors) { const k = key(Math.floor(c.x / cell), Math.floor(c.z / cell)); grid.has(k) ? grid.get(k).push(c) : grid.set(k, [c]); }
   const estate = ({ x, z }) => {
     let n = 0; const i = Math.floor(x / cell), j = Math.floor(z / cell);
@@ -44,7 +44,7 @@ export function selectSites(buildings, field, { threshold, seed }) {
   const sites = majors.filter((c) => inValley(field, c.x, c.z)).map((c) => {
     // Broad and tall both count; the valley around the stations gets first choice.
     const { b, x, z } = c, near = estate(c), merit = Math.hypot(Math.sqrt(b.area) / 42, b.height / 62) + Math.min(near, 14) * 0.05;
-    const hub = Math.max(...field.hubs.map((h) => h.weight * Math.exp(-(((x - h.x) ** 2 + (z - h.z) ** 2) / 420 ** 2))));
+    const hub = Math.max(...field.hubs.map((h) => h.weight * Math.exp(-(((x - h.x) ** 2 + (z - h.z) ** 2) / 900 ** 2))));
     return { merit: merit * (0.55 + 0.75 * hub), site: fromBuilding(b, x, z, near) };
   }).sort((a, b) => b.merit - a.merit).map((s) => s.site);
   return { sites, limit, stats: { source: 'footprints', footprints: local.length, major: major.length, minArea, minHeight } };
@@ -60,17 +60,17 @@ export function filterMajor(buildings, threshold) {
 /** Valley floor or the very foot of a ridge, never the open mountainside. */
 function inValley(field, x, z) {
   const [gx, gz] = field.slopeAt(x, z, 20);
-  return field.heightAt(x, z) < FACET_LINE + 6 && Math.hypot(gx, gz) < 0.34;
+  return field.heightAt(x, z) < FACET_LINE + 12 && Math.hypot(gx, gz) < 0.34;
 }
 
 function fromBuilding(b, x, z, near) {
   const box = orientedBox(b.outline), long = box.long / METERS_PER_UNIT, short = box.short / METERS_PER_UNIT;
-  // Enlarged past life size: the trees here are giants, and a ruin has to outweigh them.
-  const length = clamp(36 + long * 1.35 + Math.min(near, 14) * 3.6, 52, 138), width = clamp(18 + short * 1.2 + Math.min(near, 14) * 1.7, 28, length * 0.8);
+  // Close to life size: a lone building keeps its bulk, an estate that fell in on itself makes a larger one.
+  const length = clamp(30 + long * 0.85 + Math.min(near, 14) * 3, 66, 178), width = clamp(18 + short * 0.9 + Math.min(near, 14) * 1.7, 36, length * 0.8);
   const tall = b.height || 9 + Math.sqrt(b.area) * 0.16;
   return {
-    id: b.id, name: b.name, x, z, yaw: box.yaw, length: length * RUINS.scale, width: width * RUINS.scale,
-    height: clamp(22 + tall * 0.42 + Math.sqrt(b.area) * 0.07, 28, 72) * RUINS.scale,
+    id: b.id, name: b.name, x, z, yaw: box.yaw, length, width,
+    height: clamp(20 + tall * 0.72 + Math.sqrt(b.area) * 0.18, 34, 84),
     tower: clamp(tall / (Math.sqrt(b.area) + 25)), outline: box.outline,
   };
 }
@@ -104,9 +104,9 @@ function fallbackSites(field, { limit, seed }) {
     if (foothill) {
       x = rng.range(-REACH, REACH); z = rng.range(-REACH, REACH);
       const y = field.groundAt(x, z);
-      if (y < FACET_LINE - 8 || y > FACET_LINE + 1) continue;
+      if (y < FACET_LINE - 24 || y > FACET_LINE + 1) continue;
     } else {
-      const h = hubs[Math.floor(rng.next() ** 1.6 * hubs.length)], a = rng.next() * 6.283, r = rng.range(70, 460);
+      const h = hubs[Math.floor(rng.next() ** 1.6 * hubs.length)], a = rng.next() * 6.283, r = rng.range(90, 1300);
       x = h.x + Math.cos(a) * r; z = h.z + Math.sin(a) * r;
     }
     if (Math.max(Math.abs(x), Math.abs(z)) > REACH || !inValley(field, x, z)) continue;
@@ -117,8 +117,8 @@ function fallbackSites(field, { limit, seed }) {
       [[-0.5, -0.5], [0.5, -0.5], [0.5, b], [a, b], [a, 0.5], [-0.5, 0.5]],
       [[-0.5, -0.5], [a, -0.5], [a, -0.25], [0.5, -0.25], [0.5, 0.5], [b, 0.5], [b, 0.3], [-0.5, 0.3]],
     ]);
-    const length = rng.range(58, 128) * RUINS.scale;
-    sites.push({ id: `site-${i}`, name: '', x, z, yaw: rng.range(0, 6.283), length, width: length * rng.range(0.4, 0.7), height: rng.range(30, 66) * RUINS.scale, tower: rng.next(), outline });
+    const length = rng.range(70, 165);
+    sites.push({ id: `site-${i}`, name: '', x, z, yaw: rng.range(0, 6.283), length, width: length * rng.range(0.4, 0.7), height: rng.range(36, 86), tower: rng.next(), outline });
     i++;
   }
   return { sites, limit, stats: { source: 'procedural', footprints: 0, major: sites.length, minArea: null, minHeight: null } };

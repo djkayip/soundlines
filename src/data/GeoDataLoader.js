@@ -1,4 +1,4 @@
-import { BOUNDS, FOCUS } from '../config.js';
+import { BOUNDS, START } from '../config.js';
 import { ProceduralGeo } from './ProceduralGeo.js';
 import { projectionFor } from './projection.js';
 
@@ -199,7 +199,7 @@ function parseBuilding({ id, properties, geometry: g }, out) {
 
 const KM = 1000, dist = (a, b) => Math.hypot((a[0] - b[0]) * 88140, (a[1] - b[1]) * 110990);
 const metres = (coords) => coords.reduce((s, c, i, a) => (i ? s + dist(c, a[i - 1]) : 0), 0);
-const focusDistance = (c) => dist(c, [FOCUS.lon, FOCUS.lat]);
+const focusDistance = (c) => dist(c, [START.lon, START.lat]);
 
 /** OSM splits lines into many short ways, drawn in either direction; rejoin them. */
 function stitch(lines) {

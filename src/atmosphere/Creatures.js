@@ -3,14 +3,15 @@ import { RNG, hashSeed } from '../core/prng.js';
 import { C } from '../core/color.js';
 import { mist } from './mist.js';
 import { shared } from '../core/uniforms.js';
+import { CORE_HALF } from '../config.js';
 
 const PODS = 22, POD = 3, COUNT = PODS * POD;
 const LENGTH = 5.4;             // of the modelled body, without its tail ribbons
-const SIZE = [2.3, 3.3];        // body length in the world: 10 to 15 m, a city bus
-const SPEED = [5, 10];          // a little slower than the visitor's own craft
-const HEIGHT = [8, 38];
+const SIZE = [5.6, 8];          // body length in metres, the size of the visitor's own craft
+const SPEED = [12, 26];         // well below the visitor's cruise
+const HEIGHT = [12, 110];
 
-/** Whale-bodied gliders with ribbon wings, in small pods on closed splines over the valley. Bus-sized: they give the ruins their scale. */
+/** Whale-bodied gliders with ribbon wings, in small pods on closed splines over the valley. At 7 to 8 m they give the trees and ruins their scale. */
 export class Creatures extends THREE.InstancedMesh {
   /** @param {(x:number, z:number) => number} surface  top of whatever stands here, ruins included */
   constructor(seed, field, surface = (x, z) => field.heightAt(x, z)) {
@@ -24,14 +25,14 @@ export class Creatures extends THREE.InstancedMesh {
     this.flights = Array.from({ length: PODS }, () => {
       const { curve, length } = route(rng, roads, surface), speed = rng.range(...SPEED), offset = rng.next();
       // The others follow the leader, a little behind and to alternate sides.
-      return Array.from({ length: POD }, (_, k) => ({ curve, length, speed, offset: offset - (k * rng.range(5, 8)) / length, side: k ? (k % 2 ? 1 : -1) * rng.range(4, 7) : 0, scale: (k ? rng.range(SIZE[0], SIZE[1] * 0.9) : SIZE[1]) / LENGTH }));
+      return Array.from({ length: POD }, (_, k) => ({ curve, length, speed, offset: offset - (k * rng.range(12, 19)) / length, side: k ? (k % 2 ? 1 : -1) * rng.range(9, 16) : 0, scale: (k ? rng.range(SIZE[0], SIZE[1] * 0.9) : SIZE[1]) / LENGTH }));
     }).flat();
   }
 
   update(time) {
     this.flights.forEach((f, i) => {
       const at = (d) => (((f.offset + (time * f.speed + d) / f.length) % 1) + 1) % 1;
-      f.curve.getPointAt(at(0), p); f.curve.getPointAt(at(4), ahead); f.curve.getPointAt(at(16), far);
+      f.curve.getPointAt(at(0), p); f.curve.getPointAt(at(9), ahead); f.curve.getPointAt(at(36), far);
       // Bank into the turn.
       const h1 = Math.atan2(ahead.x - p.x, ahead.z - p.z), h2 = Math.atan2(far.x - ahead.x, far.z - ahead.z), turn = Math.atan2(Math.sin(h2 - h1), Math.cos(h2 - h1));
       beside.set(Math.cos(h1), 0, -Math.sin(h1)).multiplyScalar(f.side);
@@ -52,17 +53,17 @@ function route(rng, roads, surface) {
   let best = null;
   for (let tries = 0; tries < 16; tries++) {
     const pts = rng.pick(roads).points, c = pts[rng.int(0, pts.length - 1)];
-    const cx = THREE.MathUtils.clamp(c.x, -1150, 1150) + rng.bell() * 60, cz = THREE.MathUtils.clamp(c.z, -1150, 1150) + rng.bell() * 60;
-    const n = rng.int(5, 8), R = rng.range(45, 150), way = rng.sign(), a0 = rng.next() * 6.28;
+    const cx = THREE.MathUtils.clamp(c.x, -CORE_HALF, CORE_HALF) * 0.9 + rng.bell() * 90, cz = THREE.MathUtils.clamp(c.z, -CORE_HALF, CORE_HALF) * 0.9 + rng.bell() * 90;
+    const n = rng.int(5, 8), R = rng.range(110, 340), way = rng.sign(), a0 = rng.next() * 6.28;
     const knots = Array.from({ length: n }, (_, i) => {
       const a = a0 + (way * i / n) * Math.PI * 2, r = R * rng.range(0.6, 1.3), x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r;
       return new THREE.Vector3(x, surface(x, z) + rng.range(...HEIGHT), z);
     });
     const curve = new THREE.CatmullRomCurve3(knots, true, 'centripetal'), length = curve.getLength();
     let room = Infinity;
-    for (let i = 0; i < 90; i++) { const q = curve.getPoint(i / 90); for (const [dx, dz] of [[0, 0], [7, 0], [-7, 0], [0, 7], [0, -7]]) room = Math.min(room, q.y - surface(q.x + dx, q.z + dz)); }
+    for (let i = 0; i < 90; i++) { const q = curve.getPoint(i / 90); for (const [dx, dz] of [[0, 0], [14, 0], [-14, 0], [0, 14], [0, -14]]) room = Math.min(room, q.y - surface(q.x + dx, q.z + dz)); }
     if (!best || room > best.room) best = { curve, length, room };
-    if (room > 4) break;
+    if (room > 8) break;
   }
   return best;
 }

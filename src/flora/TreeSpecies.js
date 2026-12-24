@@ -18,7 +18,7 @@
  *   genes                         { name: { min, max, int?, instance?, weight? } }
  *   suitability(site)             0..1, where it likes to grow
  *   adapt(genes, site, rng)       terrain response
- *   build(genes, rng, detail, mb) write geometry into a MeshBuilder; detail 0..1 is fixed per device
+ *   build(genes, rng, detail, mb) write geometry into a MeshBuilder; 1 suits a full-grown tree, giants ask for more
  *   motion                        how it moves: twist, pulse, coil, sweep (see floraMaterial.js)
  *
  * Every species inherits the instance genes below, applied continuously per tree.
@@ -51,7 +51,7 @@ export class TreeSpecies {
 
   /** Common response: exposed, steep ground gives shorter, leaning, paler trees. */
   adapt(genes, site) {
-    const exposure = Math.min(1, Math.max(0, site.elevation) / 60);
+    const exposure = Math.min(1, Math.max(0, site.elevation) / 265);
     genes.stretch *= 1.06 - 0.2 * exposure;
     genes.lean += 0.05 * exposure + site.slope * 0.12;
     genes.warmth += 0.25 - exposure * 0.9;

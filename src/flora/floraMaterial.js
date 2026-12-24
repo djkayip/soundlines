@@ -16,34 +16,36 @@ attribute vec2 aFlex; attribute vec4 aHinge;
 uniform highp sampler2D uTrees; uniform float uTime, uWind; uniform vec2 uWindDir;
 vec4 aGene;    // torsion, lean offset, phase, sway
 vec4 aMotion;  // twist, pulse, coil, sweep: how this species moves
+float aTempo;  // its own pace: a giant takes its time, a sapling is quick
 mat4 treeMatrix;
 vec4 treeData(float batch, int k){ return texelFetch(uTrees, ivec2(k, int(batch)), 0); }
+float now(){ return uTime * aTempo; }
 float windy(){ return .45 + .55 * min(uWind, 1.8); }
 vec3 floraTwist(vec3 p, float a){ float c = cos(a), s = sin(a); return vec3(c*p.x + s*p.z, p.y, c*p.z - s*p.x); }
 /** Hinged parts rock on two axes at once; each tier runs a little behind the one below. */
 mat3 floraRock(){
   float tier = floor(aHinge.w), amp = fract(aHinge.w) * windy();
-  float a = amp * (sin(uTime * .83 - tier * .62 + aGene.z) + .35 * sin(uTime * 1.61 - tier * .9 + aGene.z * 2.3));
-  float b = amp * (.8 * cos(uTime * .67 - tier * .5 + aGene.z * 1.4) + .3 * sin(uTime * 1.27 + tier + aGene.z));
+  float a = amp * (sin(now() * .83 - tier * .62 + aGene.z) + .35 * sin(now() * 1.61 - tier * .9 + aGene.z * 2.3));
+  float b = amp * (.8 * cos(now() * .67 - tier * .5 + aGene.z * 1.4) + .3 * sin(now() * 1.27 + tier + aGene.z));
   float ca = cos(a), sa = sin(a), cb = cos(b), sb = sin(b);
   return mat3(cb, 0., -sb, sa * sb, ca, sa * cb, ca * sb, -sa, ca * cb);
 }
 /** Twist fixed by the genes, plus a torsion wave climbing the trunk. */
-float floraTorsion(){ return aGene.x * aFlex.x + aMotion.x * windy() * sin(uTime * .8 - aFlex.x * 3.2 + aGene.z) * (.25 + .75 * aFlex.x); }
+float floraTorsion(){ return aGene.x * aFlex.x + aMotion.x * windy() * sin(now() * .8 - aFlex.x * 3.2 + aGene.z) * (.25 + .75 * aFlex.x); }
 vec3 floraDeform(vec3 p){
   float h = aFlex.x, h2 = h * h, ph = aGene.z, air = windy();
   if (aHinge.w > .5) { // discs, stems and caps
     p = aHinge.xyz + floraRock() * (p - aHinge.xyz);
-    p.y += h * 1.5 * sin(uTime * .55 - h * 3.2 + ph * 1.7); // the stack breathes
+    p.y += h * 1.5 * sin(now() * .55 - h * 3.2 + ph * 1.7); // the stack breathes
   }
   // Pulse: swells and gathers like a jellyfish, the crown a beat behind the root.
-  float pulse = aMotion.y * sin(uTime * 1.05 - h * 2.2 + ph);
+  float pulse = aMotion.y * sin(now() * 1.05 - h * 2.2 + ph);
   p.xz *= 1. + pulse * smoothstep(0., .35, h); p.y *= 1. - pulse * .45;
   // Coil: a wave runs along the body, so every loop opens and closes in turn.
-  float loop = sin(uTime * 1.25 - p.x * .13 + ph), lag = cos(uTime * 1.25 - p.x * .13 + ph);
+  float loop = sin(now() * 1.25 - p.x * .13 + ph), lag = cos(now() * 1.25 - p.x * .13 + ph);
   p.z *= 1. + aMotion.z * loop * air; p.y *= 1. + aMotion.z * .8 * lag * air; p.x += aMotion.z * 14. * loop * h * air;
   // Sweep: limbs open and fold like a conductor's arms.
-  float arc = aMotion.w * air * (sin(uTime * .9 + ph + p.x * .05) + .4 * sin(uTime * 1.7 + ph * 2.1 - p.z * .06));
+  float arc = aMotion.w * air * (sin(now() * .9 + ph + p.x * .05) + .4 * sin(now() * 1.7 + ph * 2.1 - p.z * .06));
   p.xz *= 1. + arc * h; p.y -= abs(arc) * length(p.xz) * h * .35;
   p = floraTwist(p, floraTorsion());
   p.x += aGene.y * h2;
@@ -52,15 +54,15 @@ vec3 floraDeform(vec3 p){
   vec3 lw = vec3(dot(normalize(treeMatrix[0].xyz), w), 0., dot(normalize(treeMatrix[2].xyz), w));
   // Gust fronts roll across the valley in the wind direction.
   float front = dot(base, uWindDir) * .012, gust = .5 + .5 * sin(uTime * .7 - front);
-  float sway = sin(uTime * 1.25 + ph) * .6 + sin(uTime * 2.4 + ph * 1.7) * .25;
-  float flutter = sin(uTime * 4.2 + p.x * .33 + p.y * .47 + ph) * aFlex.y;
+  float sway = sin(now() * 1.25 + ph) * .6 + sin(now() * 2.4 + ph * 1.7) * .25;
+  float flutter = sin(now() * 4.2 + p.x * .33 + p.y * .47 + ph) * aFlex.y;
   p += lw * uWind * aGene.w * ((sway * (.4 + gust) + gust * 1.4) * h2 + flutter * .55 * (.4 + gust));
   p.y += uWind * aGene.w * flutter * .3;
   return p;
 }`;
 const LOAD = /* glsl */`#include <batching_vertex>
   float treeId = getIndirectIndex(gl_DrawID); treeMatrix = batchingMatrix;
-  aGene = treeData(treeId, 0); aMotion = treeData(treeId, 4);`;
+  aGene = treeData(treeId, 0); aMotion = treeData(treeId, 4); aTempo = treeData(treeId, 5).z;`;
 
 const animate = (sh, trees) => {
   for (const k of ['uTime', 'uWind', 'uWindDir']) sh.uniforms[k] = shared[k];
@@ -83,7 +85,7 @@ export function createFloraMaterial(trees) {
       .replace('#include <begin_vertex>', `vec3 transformed = floraDeform(position);
         vec4 tint = treeData(treeId, 1);
         vFrontC = mix(aFront * tint.rgb, vec3(1.02, .95, .98), tint.w);
-        vBackC = mix(aBack * tint.rgb, vec3(1.02, .95, .98), tint.w); vSt = aSt; vLife = aFlex;
+        vBackC = mix(aBack * tint.rgb, vec3(1.02, .95, .98), tint.w); vSt = aSt * treeData(treeId, 5).w; vLife = aFlex;
         vSignature = treeData(treeId, 2); vStyle = treeData(treeId, 3); vRhythm = treeData(treeId, 5).xy;
         vPlace = (treeMatrix * vec4(transformed, 1.)).xyz; vPlaceN = mat3(treeMatrix) * objectNormal;`);
     sh.fragmentShader = sh.fragmentShader

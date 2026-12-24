@@ -15,12 +15,20 @@ vec4 mistAlong(vec3 ray, float eye){
   return vec4(mix(uMistCool, uMistWarm, .18 + .82 * sun * sun), a);
 }`;
 
-/** Add the mist to a built-in lit material, after its fog. Call from onBeforeCompile. */
+/**
+ * Haze lies in the valley and thins with height, so whatever is tall enough stands clear
+ * of it: the crowns of giant trees, and Bukhansan, 9 km from Wonheung.
+ */
+export const GLSL_HAZE = /* glsl */`
+float hazeAt(float density, float dist, float y){ float f = density * dist; return (1. - exp(-f * f)) * mix(1., .36, smoothstep(60., 760., y)); }`;
+
+/** Add haze and mist to a built-in lit material, in place of its fog. Call from onBeforeCompile. */
 export function mist(sh) {
   for (const k of ['uMist', 'uMistCool', 'uMistWarm']) sh.uniforms[k] = shared[k];
   sh.uniforms.uMistSun = shared.uSunDir;
   sh.fragmentShader = sh.fragmentShader
-    .replace('#include <common>', `#include <common>\n${GLSL_MIST}`)
-    .replace('#include <fog_fragment>', `#include <fog_fragment>
-      if (uMist > .002) { vec4 veil = mistAlong((vec4(-vViewPosition, 0.) * viewMatrix).xyz, cameraPosition.y); gl_FragColor.rgb = mix(gl_FragColor.rgb, veil.rgb, veil.a); }`);
+    .replace('#include <common>', `#include <common>\n${GLSL_MIST}${GLSL_HAZE}`)
+    .replace('#include <fog_fragment>', `vec3 sight = (vec4(-vViewPosition, 0.) * viewMatrix).xyz;
+      gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, hazeAt(fogDensity, length(sight), cameraPosition.y + sight.y));
+      if (uMist > .002) { vec4 veil = mistAlong(sight, cameraPosition.y); gl_FragColor.rgb = mix(gl_FragColor.rgb, veil.rgb, veil.a); }`);
 }

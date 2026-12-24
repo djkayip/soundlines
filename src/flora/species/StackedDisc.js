@@ -42,7 +42,7 @@ export class StackedDisc extends TreeSpecies {
     g.tilt += site.slope * 0.5 - site.hub * 0.08;
     // Pink dominates; cyan collects near water, white on higher ground.
     const r = rng.next();
-    g.tint = site.water < 70 && r < 0.45 ? 2 : r < 0.24 + Math.max(0, site.elevation) * 0.006 ? 1 : r > 0.93 ? 2 : 0;
+    g.tint = site.water < 70 && r < 0.45 ? 2 : r < 0.24 + Math.max(0, site.elevation) * 0.0014 ? 1 : r > 0.93 ? 2 : 0;
   }
 
   build(g, rng, detail, mb) {

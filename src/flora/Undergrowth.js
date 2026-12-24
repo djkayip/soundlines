@@ -8,7 +8,7 @@ import { CORE_HALF } from '../config.js';
 import { GLSL_GLOW } from '../atmosphere/GlowField.js';
 import { mist } from '../atmosphere/mist.js';
 
-const FORMS = 5, TILE = 400, FIELD_COUNT = 34000, VIEW = 950;
+const FORMS = 5, TILE = 400, FIELD_COUNT = 42000, VIEW = 820;
 
 /**
  * Tens of thousands of coral buds and pale shards. All five shard forms travel in one
@@ -61,10 +61,14 @@ export class Undergrowth extends THREE.Group {
       tiles.get(key).push([M.clone(), colors[c][0].clone().multiplyScalar(rng.range(0.85, 1.12)), rng.int(0, FORMS - 1)]);
       this.total++;
     };
-    const skirt = (x, z, n, r0, reach) => { for (let i = 0; i < n; i++) { const a = rng.next() * 6.28, r = r0 + rng.next() ** 1.6 * reach; put(x + Math.cos(a) * r, z + Math.sin(a) * r, 1.35); } };
+    const skirt = (x, z, n, r0, reach, scale = 1.25) => { for (let i = 0; i < n; i++) { const a = rng.next() * 6.28, r = r0 + rng.next() ** 1.6 * reach; put(x + Math.cos(a) * r, z + Math.sin(a) * r, scale); } };
 
     // Skirts around every tree, and drifts gathered against the ruins.
-    for (const t of trees) skirt(t.position.x, t.position.z, rng.int(6, 18), 4 + t.sphere.radius * 0.25, 30);
+    for (const t of trees) {
+      const { x, z } = t.position;
+      if (t.stage === 'sapling') skirt(x, z, rng.int(1, 4), 0.6 + t.foot * 0.5, 5, 0.7);
+      else skirt(x, z, Math.round(rng.range(6, 18) * Math.max(1, t.foot / 14)), Math.min(4 + t.sphere.radius * 0.25, t.foot * 0.8 + 3), 26 + t.foot * 0.4);
+    }
     for (const r of ruins.list) skirt(r.x, r.z, rng.int(60, 110), r.reach * 0.35, r.reach * 1.1);
     for (const s of ruins.sockets) {
       if (s.kind === 'crevice') skirt(s.x, s.z, 14, 1, 14);
@@ -75,7 +79,7 @@ export class Undergrowth extends THREE.Group {
       const x = rng.range(-CORE_HALF, CORE_HALF), z = rng.range(-CORE_HALF, CORE_HALF);
       const d = smoothstep(0.52, 0.86, patch.ridged(x / 170, z / 170, 3)) * (field.distToTrack(x, z) < 400 ? 1 : 0.35);
       if (!rng.chance(d)) continue;
-      put(x, z, 1.15); i++;
+      put(x, z, 1.05); i++;
     }
 
     this.tiles = [...tiles].map(([key, items]) => {

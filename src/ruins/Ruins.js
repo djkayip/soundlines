@@ -131,7 +131,7 @@ export class Ruins extends THREE.Group {
       return !f.isMountain(px, pz);
     };
     if (open(x, z)) yield [x, z];
-    for (let r = 10; r <= 90; r += 10) for (let a = 0; a < 12; a++) {
+    for (let r = 8; r <= RUINS.drift; r += 8) for (let a = 0; a < 12; a++) {
       const px = x + Math.cos(a * 0.5236) * r, pz = z + Math.sin(a * 0.5236) * r;
       if (open(px, pz)) yield [px, pz];
     }
