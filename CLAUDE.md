@@ -21,10 +21,10 @@ Prefer choices that keep 2 and 3 possible. Do not build them unless asked.
 | --- | --- |
 | Entry, assembly | `src/main.js` (loop, URL options), `src/World.js` (scene, layers, reseeding), `src/config.js` (all tunable constants) |
 | Shared | `src/core/`: `uniforms.js` (time, wind, light, fog, glow; shared by reference), `color.js` (palette authored as on-screen colours, inverted through ACES), seeded `prng.js`, `noise.js` |
-| Terrain, tracks | `src/terrain/`: `HeightField` (height, slope, distance queries), `Terrain`, `Soundlines` (glowing roads, metro, streams) |
+| Terrain, tracks | `src/terrain/`: `HeightField` (height, slope, distance queries; strips buildings from the surface model; coarse real terrain out to Bukhansan), `Terrain`, `Soundlines` (glowing roads, metro, streams) |
 | Ruins | `src/ruins/`: `siteSelection` (top 20% of footprints by area or height) → `Ruins` (style per site, placement, clearance, flight cushion; one `BatchedMesh`) → `Quarry` (worker pool) → `sculpt.js` (genome → form → decay → mesh). `forms/`: `ziggurat`, `cluster`, `shell`. `decay.js` (all decay rules and presets), `solids.js` (signed distance solids, `Field`), `contour.js` (adaptive dual contouring), `ruinMaterial` (masonry drawn in the shader) |
 | Flora | `src/flora/`: `TreeGenome` → `Forest` (archetypes; one `BatchedMesh`, no distance LOD; per-tree data texture) → `floraMaterial` (motion and night glow in shaders); species in `species/`; ground shards in `Undergrowth` |
-| Day and night | `src/atmosphere/`: `DayCycle` (`KEYS` = mood per hour, mist timing), `GlowField` (map of the light trees cast after dark), `mist.js` (dawn mist shared by all shaders); also sky, ring clouds, wind, gliders. The valley floor's colour is in `src/terrain/groundShade.js`, shared with the earth drifted against ruins |
+| Day and night | `src/atmosphere/`: `DayCycle` (`KEYS` = mood per hour, mist timing), `GlowField` (map of the light trees cast after dark), `mist.js` (dawn mist and the haze that thins with height, shared by all shaders); also sky, ring clouds, wind, gliders. The valley floor's colour is in `src/terrain/groundShade.js`, shared with the earth drifted against ruins |
 | Camera | `src/camera/`: `CameraRig` (modes), `FlightController` (physics, no DOM or rendering), `FlightInput` |
 | Post, UI | `src/post/`, `src/ui/HUD.js` |
 
@@ -32,9 +32,10 @@ Prefer choices that keep 2 and 3 possible. Do not build them unless asked.
 
 **Coordinates (critical for future GPS alignment)**
 - `src/data/projection.js` is the only place that converts WGS84 lon/lat to world x/z (`lonLatToWorld`, `worldToLonLat`). Never duplicate, offset or rotate this mapping elsewhere.
-- x = east, north = −z, `ORIGIN` = 126.93, 37.648, 1 unit = 4.4 m. Heights use `VERTICAL` (1.5× exaggeration) and `DATUM_M`.
+- x = east, north = −z, `ORIGIN` = Wonheung station (126.8737, 37.6505), **1 unit = 1 m**. Heights use `VERTICAL` (1.5× exaggeration) and `DATUM_M` (20). Mountains more than 3–7 km away are lifted a further `FAR_LIFT` (1.5×); set it to 1 for true angles on site.
+- Stage 1 of the metre scale: only ±1.6 km around Wonheung (`CORE_HALF`) is planted, with sparser land to ±2.6 km (`WORLD_HALF`) and bare real terrain to ±13 km (`FAR_HALF`). Samsong, Jichuk and Gupabal follow in stage 2.
 - A visit always begins over Wonheung station (`START`) facing Bukhansan (`SUMMIT`, both in `config.js`), whatever the seeds; `CameraRig.takeOff()` picks the spot nearby with the clearest view.
-- Terrain and tracks stay at their true positions. Ruins are deliberately enlarged and may shift up to 90 units (~400 m) to find open ground, so never use them as positional landmarks.
+- Terrain and tracks stay at their true positions. Ruins are about the size of real buildings but may shift up to 64 m (`RUINS.drift`) to find open ground, so never use them as positional landmarks.
 
 ## 3. Build, test, controls
 
@@ -73,7 +74,9 @@ URL options: `seed`, `ruins`, `size`, `style`, `collapse`, `erosion`, `burial`, 
 - **Decay.** `collapse`, `erosion`, `burial`, `overgrowth` (0–1). `DECAY` in `decay.js` holds the defaults the artist chose (0.89, 1, 0.84, 1), which are also the Remnant preset. Decay never changes a design or moves a ruin: placement uses the intact form, and forms draw the same random numbers at any setting. Rubble lies in the fan of the collapse and never on a track.
 - **Distance fields.** Solids must not change faster than one unit per unit (divide steep ones down), or the mesher skips surface. No wall thinner than `g.thin`. Never blend two sets of coordinates in the shader; blend the drawings made from them.
 - **Composition.** Keep open breathing room between ruins and clear, glowing tracks that nothing blocks.
-- **Scale.** The visitor rides a whale-shaped craft the size of a city bus (12 m, 2.7 units). Speeds, cushion height and the gliders in `Creatures.js` follow from that; never speed travel up or enlarge the gliders so that the valley feels small.
+- **Scale.** One unit is one metre, and distances, speeds and buildings are true to it. The visitor rides a whale-shaped craft 7–8 m long: 220 km/h cruise, 540 turbo, 70 slow. Cushion height and the gliders in `Creatures.js` (5.6–8 m) follow from that; never speed travel up or enlarge the gliders so that the valley feels small.
+- **Tree sizes.** `STATURE` in `Forest.js`: saplings (1.5–17 m), grown, great (105–200 m), giants (250–440 m) and a few colossi (580–860 m). The extremes are wanted: they make it another world. Giants move slowly and saplings quickly (`tempo`), feet stay off the tracks, and the view from Wonheung to Bukhansan stays open (`tooTall`).
+- **GPU memory.** Never use `flat` varyings: on Metal, browsers rebuild the index buffer on every draw, gigabytes in all, and this has crashed a Mac. Never draw many frames in one synchronous loop when testing.
 - **Flight.** Airplane-style: inverted pitch, banked turns, Space turbo, and a soft cushion over terrain and ruins. Left/right and up/down answer equally fast. On release the nose swings back once, about 1°, and rests; no repeated bouncing. Must behave the same at any frame rate.
 - **Flora.** Every species, ground shards included, moves continuously; no static plants. A tree keeps one mesh at every distance: never swap it for another tree's shape. New species set `motion` as well as `shading.sway`. Each disc of a disc tree tilts on its own joint (`mb.rock`).
 - **Day and night.** 24 hours in 180 seconds, seamless across midnight. Midday keeps the signature pink-to-cyan sky. Trees glow at night in their own species colour (`swatch`). Each tree keeps its own glow phase and period (4–10 s). Night is dark; the trees light the land through `glowLight()`, never through point lights. Any new material must follow the cycle through the shared uniforms and call `mist(sh)`.

@@ -20,9 +20,9 @@ import { createSpecies } from './species/index.js';
 const STATURE = {
   sapling: { tall: [1.5, 17], detail: 0.12, age: -0.7, archetypes: 4 },
   grown: { scale: [0.34, 1.4], detail: 1, age: 0 },
-  great: { tall: [105, 200], detail: 1.35, age: 0.4, archetypes: 3 },
-  giant: { tall: [250, 440], slim: 0.8, detail: 2, age: 0.8 },
-  colossus: { tall: [580, 860], slim: 0.6, detail: 2.6, age: 1 },
+  great: { tall: [105, 200], detail: 1.15, age: 0.4, archetypes: 3 },
+  giant: { tall: [250, 440], slim: 0.8, detail: 1.45, age: 0.8 },
+  colossus: { tall: [580, 860], slim: 0.6, detail: 1.8, age: 1 },
 };
 const COUNT = { grown: 440, outer: 150, sapling: 1100 };
 const GREAT = 0.1;            // share of the trees in the valley that have grown great

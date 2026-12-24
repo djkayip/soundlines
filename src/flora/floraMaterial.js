@@ -10,6 +10,9 @@ export const TREE_TEXELS = 6;
  * The whole forest is one BatchedMesh, so what differs from tree to tree is read from
  * a small float texture by batch index. A tree keeps its row for life, which is what
  * keeps its shape, colour and rhythm its own at any distance.
+ *
+ * Per-tree values travel in ordinary varyings, never `flat` ones: on Metal, browsers
+ * rewrite the whole index buffer on every draw whose shader holds a flat varying.
  */
 const PARS = /* glsl */`
 attribute vec2 aFlex; attribute vec4 aHinge;
@@ -79,7 +82,7 @@ export function createFloraMaterial(trees) {
       .replace('#include <common>', `#include <common>
         attribute vec3 aFront, aBack; attribute vec2 aSt;
         varying vec3 vFrontC, vBackC; varying vec2 vSt; varying vec2 vLife; varying vec3 vPlace, vPlaceN;
-        flat varying vec4 vStyle, vSignature; flat varying vec2 vRhythm; ${PARS}`)
+        varying vec4 vStyle, vSignature; varying vec2 vRhythm; ${PARS}`)
       .replace('#include <batching_vertex>', LOAD)
       .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = floraTwist(aHinge.w > .5 ? floraRock() * normal : normal, floraTorsion());')
       .replace('#include <begin_vertex>', `vec3 transformed = floraDeform(position);
@@ -91,7 +94,7 @@ export function createFloraMaterial(trees) {
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
         varying vec3 vFrontC, vBackC; varying vec2 vSt; varying vec2 vLife; varying vec3 vPlace, vPlaceN;
-        flat varying vec4 vStyle, vSignature; flat varying vec2 vRhythm; // style: streak, backlight, pigment
+        varying vec4 vStyle, vSignature; varying vec2 vRhythm; // style: streak, backlight, pigment
         uniform float uLit, uTime, uFill, uGlow; ${GLSL_GLOW}
         float fHash(vec2 p){ vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
         float fNoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f);

@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import { CORE_HALF } from '../config.js';
+import { WORLD_HALF } from '../config.js';
 import { shared } from '../core/uniforms.js';
 
-const SIZE = 512; // texels across the planted region, ~5 world units each
+const SIZE = 1024; // texels across every tree, inner region and outer ring, ~5 world units each
 
 /** One breath of light: `phase` in cycles, `period` in seconds. Trees and the light they cast share it. */
 const GLSL_BEAT = /* glsl */`
@@ -17,8 +17,9 @@ export const GLSL_GLOW = /* glsl */`
 uniform sampler2D uGlowMap;
 ${GLSL_BEAT}
 vec3 glowLight(vec3 p, vec3 n){
-  vec2 uv = p.xz / ${(CORE_HALF * 2).toFixed(1)} + .5; const float e = ${(9 / (CORE_HALF * 2)).toFixed(6)}; const vec3 k = vec3(.4, .4, .2);
-  vec3 c = texture2D(uGlowMap, uv).rgb;
+  vec2 uv = p.xz / ${(WORLD_HALF * 2).toFixed(1)} + .5; const float e = ${(9 / (WORLD_HALF * 2)).toFixed(6)}; const vec3 k = vec3(.4, .4, .2);
+  vec2 rim = 1. - smoothstep(.47, .5, abs(uv - .5)); // no light beyond the map: its edge must not streak across the far mountains
+  vec3 c = texture2D(uGlowMap, uv).rgb * rim.x * rim.y;
   float here = dot(c, k);
   if (here < .0005) return vec3(0.);
   vec2 g = vec2(dot(texture2D(uGlowMap, uv + vec2(e, 0.)).rgb - texture2D(uGlowMap, uv - vec2(e, 0.)).rgb, k), dot(texture2D(uGlowMap, uv + vec2(0., e)).rgb - texture2D(uGlowMap, uv - vec2(0., e)).rgb, k));
@@ -42,7 +43,7 @@ export class GlowField {
       vertexShader: /* glsl */`
         attribute vec4 aPool, aLight; attribute float aPeriod; varying vec2 vP; varying vec3 vC; uniform float uTime; ${GLSL_BEAT}
         void main(){ vP = position.xy; vC = aLight.rgb * glowBeat(uTime, aLight.w - .07, aPeriod) * aPool.w;
-          gl_Position = vec4((aPool.xy + position.xy * aPool.z) / ${CORE_HALF.toFixed(1)}, 0., 1.); }`,
+          gl_Position = vec4((aPool.xy + position.xy * aPool.z) / ${WORLD_HALF.toFixed(1)}, 0., 1.); }`,
       fragmentShader: /* glsl */`
         varying vec2 vP; varying vec3 vC;
         void main(){ float d2 = dot(vP, vP); if (d2 > 1.) discard; float edge = 1. - d2; gl_FragColor = vec4(vC * edge * edge * (.16 + .84 / (1. + 14. * d2)), 1.); }`,

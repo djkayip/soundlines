@@ -46,7 +46,7 @@ export class StackedDisc extends TreeSpecies {
   }
 
   build(g, rng, detail, mb) {
-    const p = PALETTES[g.tint], seg = grade(16, 40, detail), gap = g.height / g.tiers;
+    const p = PALETTES[g.tint], seg = detail < 0.3 ? 12 : grade(16, 40, detail), gap = g.height / g.tiers;
     const axis = new Vector3(), q = new Quaternion(), S = new Vector3(), at = new Vector3(0, 0, 0), M = new Matrix4();
     const heading = rng.next() * TAU;
 
@@ -75,7 +75,7 @@ export class StackedDisc extends TreeSpecies {
       M.compose(at, q.setFromAxisAngle(axis, tilt), S.set(R, R * rng.range(0.85, 1.25), R));
       mb.rock(at, i + 1, 0.115 + 0.13 * t);
       const b1 = rng.range(0.74, 0.86), b2 = b1 - rng.range(0.08, 0.2), b3 = rng.range(0.3, 0.45);
-      mb.lathe([
+      mb.lathe(detail < 0.3 ? [[0.1, -0.24, p.deep], [0.69, -0.069, p.under], [1, 0, p.rim], [b1, 0.05, p.body], [b2, 0.066, p.band], [b3, 0.1, p.deep], [0.13, 0.2, p.deep], [0, 0.22, p.band]] : [
         [0.1, -0.24, p.deep], [0.3, -0.15, p.under], [0.55, -0.095, p.body], [0.56, -0.094, p.band], [0.68, -0.07, p.band], [0.69, -0.069, p.under], [0.97, -0.025, p.under],
         [1, 0.0, p.rim], [0.975, 0.022, p.rim], [b1, 0.05, p.body], [b1 - 0.01, 0.05, p.band], [b2, 0.066, p.band], [b2 - 0.01, 0.066, p.body],
         [b3, 0.1, p.deep], [b3 - 0.08, 0.112, p.body], [0.17, 0.15, p.band], [0.13, 0.2, p.deep], [0.09, 0.215, p.body], [0, 0.22, p.band],

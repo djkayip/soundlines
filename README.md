@@ -23,7 +23,7 @@ npm run dev
 | P | Play or pause the day |
 | H | Show or hide the panel |
 
-It starts in flight over Wonheung, facing Bukhansan (in orbit, if the system asks for reduced motion). You ride a craft the size of a city bus, at about 220 km/h, or 790 in turbo; the Speed slider goes up to three times that. In flight, dragging works as a stick, the wheel is the throttle, and a second finger is the turbo.
+It starts in flight over Wonheung, facing Bukhansan (in orbit, if the system asks for reduced motion). You ride a craft 7 to 8 m long, at about 220 km/h, or 540 in turbo; the Speed slider goes up to three times that. In flight, dragging works as a stick, the wheel is the throttle, and a second finger is the turbo.
 
 URL options: `?seed=77`, `?ruins=3` (ruin seed), `?size=8` (building threshold in percent),
 `?style=ziggurat|cluster|shell`, `?collapse=89&erosion=100&burial=84&overgrowth=100` (state of the ruins, 0 to 100; these are the defaults),
@@ -54,7 +54,7 @@ building can be followed from new to remnant. Ruins are recut in the background,
   A tree has the same mesh at every distance; mesh density is chosen once, lower on touch devices.
 - `src/ruins/siteSelection` keeps the top 20% of footprints by area or height (`RUINS` in `config.js`,
   or the panel), then `Ruins` stands the most prominent ones apart from each other and clear of the
-  soundlines. A site may shift by up to 400 m to find open ground, and sizes are exaggerated.
+  soundlines. A site may shift by up to 64 m to find open ground; sizes are close to the real buildings.
 - `src/ruins/sculpt` turns a building into a ruin. A seed made of the building id and the ruin seed gives
   a genome; one of three forms in `src/ruins/forms` (after the ziggurat of Ur, Brutalist cluster towers and
   the Harbin Opera House) describes it as solids and voids; `decay` breaks, wears and buries it; `contour`
@@ -85,6 +85,9 @@ add it to `species/index.js`. Planting, batching, wind, shadows, night glow (in 
 footprints. Refresh them with `npm run fetch-data`. If you publish the project, keep the credits
 shown in the Controls panel: both licences require attribution.
 
-Heights are exaggerated 1.5×. At 30 m resolution sharp granite summits are smoothed, so Baegundae
+One world unit is one metre, measured from Wonheung station. For now the living world covers about
+1.6 km around the station in each direction, with real terrain beyond it as far as Bukhansan.
+
+Heights are exaggerated 1.5×, and distant mountains by a further 1.5× (`FAR_LIFT` in `config.js`). At 30 m resolution sharp granite summits are smoothed, so Baegundae
 reads about 802 m instead of 836 m. Remove the data files to use the procedural model, whose peaks,
 roads and streams are approximate and hand-placed.
