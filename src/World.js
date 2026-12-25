@@ -91,9 +91,11 @@ export class World {
     for (const [layer, on] of this.visibility) this.setLayer(layer, on);
   }
 
-  /** Draw the light the trees cast right now. Call each frame before the scene. */
-  castGlow(renderer) {
-    if (this.poolsStale) { this.glow.setPools(this.forest.pools()); this.poolsStale = false; }
+  /** Call each frame before the scene: asks for new shadows, and draws the light the trees cast, each only as often as `quality` says. */
+  castLight(renderer) {
+    const { shadowEvery, glowEvery } = quality, beat = this.beat = (this.beat ?? -1) + 1;
+    renderer.shadowMap.needsUpdate = beat % shadowEvery === 0;
+    if (this.poolsStale) { this.glow.setPools(this.forest.pools()); this.poolsStale = false; } else if (beat % glowEvery !== glowEvery - 1) return;
     this.glow.render(renderer);
   }
 

@@ -19,8 +19,8 @@ export class Pace {
     Object.assign(this, { quality, setRatio, step: 0, steady: false, over: 0, frames: -SETTLE * 2, spent: 0, slow: 0, probe: 0, ago: 0, tick: 0 });
     this.steps = [
       () => { quality.stray = stray; quality.shadowEvery = shadowEvery; setRatio(1); },
+      () => { quality.stray = stray * 1.7; quality.shadowEvery = shadowEvery + 2; }, // first what cannot be seen: an iPhone 12 gains next to nothing from fewer pixels
       () => setRatio(0.8),
-      () => { quality.stray = stray * 1.7; quality.shadowEvery = shadowEvery + 1; },
       () => setRatio(0.64),
     ];
   }

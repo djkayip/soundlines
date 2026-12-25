@@ -70,12 +70,10 @@ async function start() {
   const setRatio = (share, least = 0.7) => { ratio = Math.max(least, finest * share); resize(); };
   const pace = new Pace(quality, setRatio);
   const readout = params.get('perf') === '1' ? new Readout() : null; // ?perf=1: frame rate and what is being drawn
-  let beat = 0;
   const frame = (dt, elapsed = dt) => {
     renderer.info.reset();
     rig.update(dt); world.update(dt, camera, elapsed); streaks.update(dt, rig.motion, camera.aspect);
-    renderer.shadowMap.needsUpdate = beat++ % quality.shadowEvery === 0;
-    world.castGlow(renderer);
+    world.castLight(renderer);
     post.render(world.time, rig.fade, rig.motion.boost); hud.update(camera);
   };
   if (params.get('perf') === 'test') { // ?perf=test: what this device spends its time on

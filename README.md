@@ -30,7 +30,7 @@ It starts in flight, 5 m above a road by Wonheung station, facing Bukhansan (in 
 URL options: `?seed=77`, `?ruins=3` (ruin seed), `?size=8` (building threshold in percent),
 `?style=ziggurat|cluster|shell`, `?collapse=89&erosion=100&burial=84&overgrowth=100` (state of the ruins, 0 to 100; these are the defaults),
 `?time=18.3` (hold the clock at that hour), `?mode=fly|cinematic|orbit`, `?route=1&d=900` (start point of the flythrough), `?hud=0` (clean frame for captures),
-`?perf=1` (frame rate, script time and triangles on screen), `?perf=test` (half a minute of measurements: which part costs this device how much), `?quality=phone|full` (a touch device gets `phone`: coarser forms far away, fewer pixels, held at an even 30 fps if it cannot reach 60).
+`?perf=1` (frame rate, script time and triangles on screen), `?perf=test` (about a minute of measurements: which part costs this device how much, with the margin of error), `?quality=phone|full` (a touch device gets `phone`: coarser forms far away, fewer pixels, held at an even 30 fps if it cannot reach 60).
 
 ## Shaping the ruins
 

@@ -13,6 +13,19 @@ class Bloom extends UnrealBloomPass {
     this.quad = new FullScreenQuad();
     // A single stray pixel must not flare up into a star.
     const bright = this.materialHighPassFilter; bright.fragmentShader = bright.fragmentShader.replace('texture2D( tDiffuse, vUv )', 'min( texture2D( tDiffuse, vUv ), vec4( 6. ) )');
+    // So few pixels are blurred on a phone that both ways are done at once: the same sum, in 7 passes instead of 12.
+    this.once = quality.bloom < 1;
+    if (this.once) for (const blur of this.separableBlurMaterials) blur.fragmentShader = blur.fragmentShader.replace(/void main\(\) \{[^]*/, `
+      vec3 row(vec2 p){
+        vec3 sum = texture2D(colorTexture, p).rgb * centerWeight;
+        for (int i = 0; i < KERNEL_PAIRS; i++) { vec2 o = vec2(invSize.x * gaussianOffsets[i], 0.); sum += (texture2D(colorTexture, p + o).rgb + texture2D(colorTexture, p - o).rgb) * gaussianWeights[i]; }
+        return sum;
+      }
+      void main(){
+        vec3 sum = row(vUv) * centerWeight;
+        for (int i = 0; i < KERNEL_PAIRS; i++) { vec2 o = vec2(0., invSize.y * gaussianOffsets[i]); sum += (row(vUv + o) + row(vUv - o)) * gaussianWeights[i]; }
+        gl_FragColor = vec4(sum, 1.);
+      }`);
   }
   get texture() { return this.renderTargetsHorizontal[0].texture; }
 
@@ -23,7 +36,8 @@ class Bloom extends UnrealBloomPass {
     draw(this.materialHighPassFilter, this.renderTargetBright);
     let from = this.renderTargetBright;
     this.separableBlurMaterials.forEach((blur, i) => {
-      for (const [target, way] of [[this.renderTargetsHorizontal[i], UnrealBloomPass.BlurDirectionX], [this.renderTargetsVertical[i], UnrealBloomPass.BlurDirectionY]]) {
+      const both = [this.renderTargetsVertical[i], UnrealBloomPass.BlurDirectionY];
+      for (const [target, way] of this.once ? [both] : [[this.renderTargetsHorizontal[i], UnrealBloomPass.BlurDirectionX], both]) {
         blur.uniforms.colorTexture.value = from.texture; blur.uniforms.direction.value = way;
         draw(blur, target); from = target;
       }
