@@ -257,7 +257,7 @@ export class Forest extends THREE.Group {
     // Only the trees inside the light's own box cast shadows; without this every tree in view would be drawn twice.
     const skip = (t, away) => t.sphere.radius * 2 < away * LEAST || (t.height < 100 && away * this.fog > LOST);
     sealed(this.mesh);
-    this.mesh.onBeforeRender = (renderer, scene, camera) => { this.drawn = drawList(this.mesh, trees, renderer, camera, { skip }).drawn; };
+    this.mesh.onBeforeRender = (renderer, scene, camera) => { const { drawn, commands } = drawList(this.mesh, trees, renderer, camera, { skip }); this.drawn = drawn; this.commands = commands; };
     this.mesh.onBeforeShadow = (renderer, object, camera, light) => drawList(this.mesh, trees, renderer, camera, { skip, through: light, texel: (light.right - light.left) / quality.shadowMap });
     this.add(this.mesh);
   }

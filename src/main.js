@@ -67,7 +67,8 @@ async function start() {
   hud.setMode(mode);
   document.body.classList.toggle('bare', params.get('hud') === '0');
 
-  const pace = new Pace(quality, (share) => { ratio = Math.max(0.7, finest * share); resize(); });
+  const setRatio = (share, least = 0.7) => { ratio = Math.max(least, finest * share); resize(); };
+  const pace = new Pace(quality, setRatio);
   const readout = params.get('perf') === '1' ? new Readout() : null; // ?perf=1: frame rate and what is being drawn
   let beat = 0;
   const frame = (dt, elapsed = dt) => {
@@ -77,6 +78,12 @@ async function start() {
     world.castGlow(renderer);
     post.render(world.time, rig.fade, rig.motion.boost); hud.update(camera);
   };
+  if (params.get('perf') === 'test') { // ?perf=test: what this device spends its time on
+    veil.classList.add('gone');
+    const { selfTest } = await import('./ui/SelfTest.js');
+    frame(0); await selfTest({ renderer, world, post, camera, quality, setRatio: (share) => setRatio(share, 0) });
+    return;
+  }
   let last = performance.now();
   renderer.setAnimationLoop((now) => {
     const ms = now - last;

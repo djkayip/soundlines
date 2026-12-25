@@ -1,24 +1,42 @@
 import * as THREE from 'three';
 import { quality } from './quality.js';
 
-const frustum = new THREE.Frustum(), vp = new THREE.Matrix4(), seen = { drawn: 0, triangles: 0 };
+const frustum = new THREE.Frustum(), vp = new THREE.Matrix4(), seen = { drawn: 0, commands: 0 };
+const groups = [], picked = [], ids = []; // levels in use this time, and each visible item's level and id
+
+// Everything drawn from the same stretch of the index shares one command. A command's number leads
+// to where its items begin in the list of ids; the copy being drawn counts on from there.
+THREE.ShaderChunk.batching_pars_vertex = THREE.ShaderChunk.batching_pars_vertex.replace(/float getIndirectIndex\([^]*?\n\t\}/, /* glsl */`uint batchingEntry( const in int i ) { int size = textureSize( batchingIdTexture, 0 ).x; return texelFetch( batchingIdTexture, ivec2( i % size, i / size ), 0 ).r; }
+	float getIndirectIndex( const in int i ) { return float( batchingEntry( int( batchingEntry( i ) ) + gl_InstanceID ) ); }`);
+
+/** three.js issues multi-draws without copies. Lists that carry `copies` go to the instanced form of the same call. */
+function instanced(renderer) {
+  const ext = renderer.extensions.get('WEBGL_multi_draw');
+  if (!ext || ext.plain) return !!ext;
+  ext.plain = ext.multiDrawElementsWEBGL;
+  ext.multiDrawElementsWEBGL = function (mode, counts, c, type, starts, s, n) {
+    if (counts.copies) this.multiDrawElementsInstancedWEBGL(mode, counts, c, type, starts, s, counts.copies, 0, n); else this.plain(mode, counts, c, type, starts, s, n);
+  };
+  return true;
+}
 
 /**
  * Writes the draw list of a BatchedMesh by hand: which items are in view, and how finely
  * each is drawn. An item's `levels` are stretches of the index that draw the same vertices,
  * all of them or only some, each with the metres by which it strays from the full mesh.
  * The coarsest that stays within `quality.stray` pixels is used, so nothing is seen to change.
+ * Items with the same shape share their `levels`, and those at the same level go out as one
+ * command: on a phone a thousand commands cost more than all the triangles in them.
  *
- * @param {THREE.BatchedMesh} mesh  with frustum culling switched off
+ * @param {THREE.BatchedMesh} mesh  prepared by sealed()
  * @param {{id:number, sphere:THREE.Sphere, levels:{start:number, count:number, stray:number}[], scale?:number, shown?:boolean}[]} items  `start` in bytes
  * @param {THREE.Camera} camera   the visitor's eye, by which fineness is judged
  * @param {{through?:THREE.Camera, texel?:number, skip?:(item:object, away:number)=>boolean}} [o]  `through`: what sees them, the eye or a light whose shadow map has texels of `texel` metres
  */
 export function drawList(mesh, items, renderer, camera, { through = camera, texel = 0, skip } = {}) {
-  const starts = mesh._multiDrawStarts, counts = mesh._multiDrawCounts, ids = mesh._indirectTexture.image.data;
-  const { x, y, z } = camera.position, perMetre = renderer.domElement.height / 2 / Math.tan((camera.fov * Math.PI) / 360);
+  const { x, y, z } = camera.position, perMetre = renderer.domElement.height / 2 / Math.tan((camera.fov * Math.PI) / 360), share = instanced(renderer);
   frustum.setFromProjectionMatrix(vp.multiplyMatrices(through.projectionMatrix, through.matrixWorldInverse));
-  let n = 0, triangles = 0;
+  let n = 0, g = 0;
   for (const item of items) {
     if (item.shown === false) continue;
     const { center: c, radius } = item.sphere, away = Math.hypot(c.x - x, c.y - y, c.z - z);
@@ -26,11 +44,23 @@ export function drawList(mesh, items, renderer, camera, { through = camera, texe
     const { levels } = item, loose = Math.max((quality.stray * Math.max(1, away - radius)) / perMetre, texel * 0.7) / (item.scale ?? 1);
     let k = levels.length - 1;
     while (k && levels[k].stray > loose) k--;
-    starts[n] = levels[k].start; counts[n] = levels[k].count; ids[n++] = item.id; triangles += levels[k].count / 3;
+    const level = share ? levels[k] : { ...levels[k], copies: 0 };
+    if (!level.copies) groups[g++] = level;
+    level.copies = (level.copies || 0) + 1;
+    picked[n] = level; ids[n++] = item.id;
   }
+  const { _multiDrawStarts: starts, _multiDrawCounts: counts, _indirectTexture: { image: { data } } } = mesh, { copies } = counts;
+  let next = g, spare = 0;
+  for (let i = 0; i < g; i++) {
+    const l = groups[i];
+    starts[i] = l.start; counts[i] = l.count; copies[i] = l.copies; data[i] = l.next = next;
+    next += l.copies; spare += (l.copies - 1) * l.count; l.copies = 0;
+  }
+  for (let i = 0; i < n; i++) data[picked[i].next++] = ids[i];
   mesh._indirectTexture.needsUpdate = true;
-  mesh._multiDrawCount = n;
-  seen.drawn = n; seen.triangles = triangles;
+  mesh._multiDrawCount = g;
+  renderer.info.render.triangles += spare / 3; // three.js counts each command's triangles once
+  seen.drawn = n; seen.commands = g;
   return seen;
 }
 
@@ -43,9 +73,12 @@ export function addLevels(mesh, geometry) {
 
 /** Prepare a filled batch for drawList(): no culling of its own, and no copy kept of what the graphics card holds. */
 export function sealed(mesh) {
-  const drop = function () { this.array = null; };
+  const drop = function () { this.array = null; }, size = Math.ceil(Math.sqrt(mesh.instanceCount * 2)); // room for as many commands as items
   mesh.frustumCulled = mesh.perObjectFrustumCulled = mesh.sortObjects = false;
   mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e4); // or three would work it out from the copies dropped here
+  mesh._indirectTexture.dispose();
+  mesh._indirectTexture = new THREE.DataTexture(new Uint32Array(size * size), size, size, THREE.RedIntegerFormat, THREE.UnsignedIntType);
+  mesh._multiDrawCounts.copies = new Int32Array(mesh._multiDrawCounts.length);
   for (const a of [...Object.values(mesh.geometry.attributes), mesh.geometry.index]) a.onUpload(drop);
   return mesh;
 }
