@@ -3,6 +3,10 @@ import * as THREE from 'three';
 const T = new THREE.Vector3(), N = new THREE.Vector3(), W = new THREE.Vector3(), P = new THREE.Vector3();
 const RIGID = [0, 0, 0, 0];
 
+/** How far the lighter drawings of a tree may stray from its full mesh, as shares of its size. */
+const STRAY = [1 / 420, 1 / 150, 1 / 60, 1 / 26];
+const SOLID = 0.88; // no sheet may lose more of its area than this leaves, or distant crowns would thin out
+
 /**
  * Accumulates coloured sheets, lathes and strings into one BufferGeometry with the
  * attributes the flora shader needs: aFront/aBack colours for the two sides of a
@@ -12,6 +16,7 @@ const RIGID = [0, 0, 0, 0];
 export class MeshBuilder {
   constructor() {
     this.pos = []; this.nor = []; this.front = []; this.back = []; this.st = []; this.tip = []; this.idx = []; this.hinges = [];
+    this.grids = []; this.barbs = []; // what the mesh is made of: sheets of rows x columns, and single pointed barbs
     this.hinge = RIGID;
   }
   /** Everything added next rocks about `pivot`; tier 1 and up also breathes. Call with no arguments to stop. */
@@ -63,6 +68,7 @@ export class MeshBuilder {
       }
     }
     const row = across + 1;
+    this.grids.push({ start, rows: n, row });
     for (let i = 0; i < n - 1; i++) for (let k = 0; k < across; k++) {
       const a = start + i * row + k, b = a + 1, c = a + row, d = c + 1;
       this.idx.push(a, c, b, b, c, d);
@@ -83,7 +89,7 @@ export class MeshBuilder {
       const ia = this.vertex(a, normal, f, bk, 0, v0 * 4, 0.7), ib = this.vertex(b, normal, f, bk, 0, v1 * 4, 0.7);
       q.copy(a).lerp(b, 0.5).addScaledVector(dir, o.toothLength * (o.toothJitter ? o.toothJitter() : 1));
       const it = this.vertex(q, normal, f, bk, o.toothLength, (v0 + v1) * 2, 1);
-      this.idx.push(ia, it, ib);
+      this.idx.push(ia, it, ib); this.barbs.push({ tri: [ia, it, ib], size: Math.min(o.toothLength, a.distanceTo(b)) });
     }
   }
 
@@ -106,6 +112,7 @@ export class MeshBuilder {
         this.vertex(P, N, col, back ?? col, th * 6, r * 14, tip);
       }
     }
+    this.grids.push({ start, rows: rings.length, row, round: true });
     for (let i = 0; i < rings.length - 1; i++) for (let s = 0; s < segments; s++) {
       const a = start + i * row + s, b = a + 1, c = a + row, d = c + 1;
       this.idx.push(a, c, b, b, c, d);
@@ -113,6 +120,73 @@ export class MeshBuilder {
     return this;
   }
 
+  /** The farthest any point between lines `a` and `b` of a sheet lies from the straight run between them, in shape or in paint. */
+  #bulge(at, a, b, across) {
+    const { pos: P, front: F } = this;
+    let worst = 0, where = -1;
+    for (let i = a + 1; i < b; i++) for (const k of across) {
+      const p = at(i, k) * 3, u = at(a, k) * 3, v = at(b, k) * 3;
+      const dx = P[v] - P[u], dy = P[v + 1] - P[u + 1], dz = P[v + 2] - P[u + 2], ex = P[p] - P[u], ey = P[p + 1] - P[u + 1], ez = P[p + 2] - P[u + 2];
+      const t = Math.min(1, Math.max(0, (ex * dx + ey * dy + ez * dz) / (dx * dx + dy * dy + dz * dz + 1e-12)));
+      const off = Math.hypot(ex - dx * t, ey - dy * t, ez - dz * t);
+      // Paint goes wrong as far as the next line on either side: a stripe is lost with either of its edges.
+      const o = at(i - 1, k) * 3, q = at(i + 1, k) * 3, reach = Math.max(Math.hypot(P[p] - P[o], P[p + 1] - P[o + 1], P[p + 2] - P[o + 2]), Math.hypot(P[p] - P[q], P[p + 1] - P[q + 1], P[p + 2] - P[q + 2]));
+      let tone = 0;
+      for (let c = 0; c < 3; c++) tone = Math.max(tone, Math.abs(F[p + c] - F[u + c] - (F[v + c] - F[u + c]) * t));
+      const e = Math.max(off, tone * reach * 0.9);
+      if (e > worst) { worst = e; where = i; }
+    }
+    return [worst, where];
+  }
+
+  /** The lines of a sheet that must stay so that it strays no more than `stray`. */
+  #lines(at, count, across, stray, least = 1) {
+    const keep = [0, count - 1], spans = [[0, count - 1]].map(([a, b]) => [a, b, ...this.#bulge(at, a, b, across)]);
+    while (spans.length) {
+      let k = 0;
+      for (let i = 1; i < spans.length; i++) if (spans[i][2] > spans[k][2]) k = i;
+      const [a, b, worst, i] = spans[k];
+      if (i < 0 || (worst <= stray && keep.length > least)) break;
+      keep.push(i); spans.splice(k, 1, [a, i, ...this.#bulge(at, a, i, across)], [i, b, ...this.#bulge(at, i, b, across)]);
+    }
+    return keep.sort((a, b) => a - b);
+  }
+
+  #area(at, rows, cols) {
+    const P = this.pos, A = T, B = N;
+    let sum = 0;
+    for (let i = 1; i < rows.length; i++) for (let k = 1; k < cols.length; k++) {
+      const a = at(rows[i - 1], cols[k - 1]) * 3, b = at(rows[i - 1], cols[k]) * 3, c = at(rows[i], cols[k - 1]) * 3, d = at(rows[i], cols[k]) * 3;
+      A.set(P[d] - P[a], P[d + 1] - P[a + 1], P[d + 2] - P[a + 2]); B.set(P[c] - P[b], P[c + 1] - P[b + 1], P[c + 2] - P[b + 2]);
+      sum += A.cross(B).length() / 2;
+    }
+    return sum;
+  }
+
+  /**
+   * The same mesh drawn with fewer of its own vertices: whole rows and columns are left out
+   * wherever they lie within `stray` of what remains, so outline, paint and motion stay those of this very tree.
+   */
+  #lighter(stray) {
+    const idx = [];
+    for (const { start, rows, row, round } of this.grids) {
+      const at = (i, k) => start + i * row + k, all = (n) => Array.from({ length: n }, (_, i) => i), R = all(rows), K = all(row);
+      const whole = this.#area(at, R, K);
+      for (let e = stray, tries = 0; ; e *= 0.5, tries++) {
+        const last = tries > 5, r = last ? R : this.#lines(at, rows, K, e), k = last ? K : this.#lines((i, j) => at(j, i), row, R, e, round ? 3 : 1);
+        if (!last && this.#area(at, r, k) < whole * SOLID) continue;
+        for (let i = 1; i < r.length; i++) for (let j = 1; j < k.length; j++) {
+          const a = at(r[i - 1], k[j - 1]), b = at(r[i - 1], k[j]), c = at(r[i], k[j - 1]), d = at(r[i], k[j]);
+          idx.push(a, c, b, b, c, d);
+        }
+        break;
+      }
+    }
+    for (const { tri, size } of this.barbs) if (size > stray) idx.push(...tri);
+    return idx;
+  }
+
+  /** The index holds the full mesh first, then lighter drawings of it; `levels` tells where each begins and how far it strays. */
   build() {
     let top = 1e-3;
     for (let i = 1; i < this.pos.length; i += 3) top = Math.max(top, this.pos[i]);
@@ -126,8 +200,14 @@ export class MeshBuilder {
     const set = (name, arr, size) => g.setAttribute(name, new THREE.Float32BufferAttribute(arr, size));
     set('position', this.pos, 3); set('normal', this.nor, 3); set('aFront', this.front, 3); set('aBack', this.back, 3);
     set('aSt', this.st, 2); set('aFlex', flex, 2); set('aHinge', this.hinges, 4);
-    g.setIndex(this.idx);
-    g.userData = { height: top, radius };
+    const levels = [{ start: 0, count: this.idx.length, stray: 0 }], index = [this.idx], size = Math.max(top, radius);
+    for (const share of STRAY) {
+      const idx = this.#lighter(size * share), last = levels.at(-1);
+      if (idx.length > last.count * 0.8) continue; // hardly lighter: not worth its place
+      levels.push({ start: last.start + last.count, count: idx.length, stray: size * share }); index.push(idx);
+    }
+    g.setIndex(index.flat());
+    g.userData = { height: top, radius, levels };
     return g;
   }
 }

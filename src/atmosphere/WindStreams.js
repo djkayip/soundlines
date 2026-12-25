@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RNG, hashSeed } from '../core/prng.js';
 import { beyond, clamp } from '../core/math.js';
+import { quality } from '../core/quality.js';
 import { shared } from '../core/uniforms.js';
 import { CORE, START, WIND_DIR } from '../config.js';
 import { lonLatToWorld } from '../data/projection.js';
@@ -10,27 +11,28 @@ const RUNNERS = 330, RUN = 300, HOME = 18;     // low flocks, streaks in each, a
 const ON_TRACKS = 164;                          // so many follow the tracks, the rest wander over open ground
 const KNOTS = 64, STRIDE = 3;                  // their way: this many knots, 15 m apart, every third point of a track
 const TRAVEL = 1100; // how far a flock flies before it dissolves and starts again
+const SIGHT = 1600;  // where flocks have faded away
 
 /**
  * Luminous streaks animated entirely on the GPU. Streams are flow tubes that pinch
  * and swirl through canopies; flocks are the same tubes, let loose to cross the valley low over
  * the tracks; runners keep to a track or the open ground, at the height of a low flight, their way read from
- * a small texture; pollen is a box of motes that wraps around the camera.
+ * a small texture; pollen is a box of motes that wraps around the camera. Each frame lists the
+ * flocks that can be seen, and only their streaks are drawn.
  */
-export class WindStreams extends THREE.Mesh {
+export class WindStreams extends THREE.Group {
   /** @param {(x:number, z:number) => number} surface  top of whatever stands here */
   constructor(seed, trees, field, surface) {
-    const rng = new RNG(hashSeed(seed, 'wind')), n = (STREAMS + FLOCKS) * PER + RUNNERS * RUN + POLLEN;
-    const origin = new Float32Array(n * 4), rand = new Float32Array(n * 4);
+    super();
+    this.name = 'windStreams';
+    const rng = new RNG(hashSeed(seed, 'wind'));
+    const drift = { heads: [], rand: [], per: PER }, run = { heads: [], rand: [], per: RUN }; // `heads`: one line per flock; `rand`: four numbers per streak
+    const streaks = ({ rand, per }) => { for (let i = 0; i < per; i++) rand.push(rng.next(), rng.next(), Math.sqrt(rng.next()), rng.next()); };
     const hosts = trees.filter((t) => t.site.track < 130 && t.height > 25 && t.height < 130);
-    let k = 0;
     for (let s = 0; s < STREAMS; s++) {
       const t = hosts.length ? rng.pick(hosts) : null, phase = rng.next() * 6.28;
       const y = t ? t.position.y + t.sphere.radius * rng.range(0.6, 1.5) : 40;
-      for (let i = 0; i < PER; i++, k++) {
-        origin.set([t ? t.position.x : 0, y, t ? t.position.z : 0, phase + 1], k * 4);
-        rand.set([rng.next(), rng.next(), Math.sqrt(rng.next()), rng.next()], k * 4);
-      }
+      drift.heads.push([t ? t.position.x : 0, y, t ? t.position.z : 0, phase + 1]); streaks(drift);
     }
     const tracks = field.paths.filter((p) => p.kind !== 'water');
     for (let s = 0; s < FLOCKS && tracks.length; s++) {
@@ -38,13 +40,13 @@ export class WindStreams extends THREE.Mesh {
       // Clear of most of what stands along the way, yet low enough to pass at eye level.
       const tops = Array.from({ length: 23 }, (_, i) => surface(x + WIND_DIR[0] * (i / 22 - 0.5) * TRAVEL, z + WIND_DIR[1] * (i / 22 - 0.5) * TRAVEL)).sort((a, b) => a - b);
       const y = tops[17] + rng.range(14, 46);
-      for (let i = 0; i < PER; i++, k++) { origin.set([x, y, z, phase + 11], k * 4); rand.set([rng.next(), rng.next(), Math.sqrt(rng.next()), rng.next()], k * 4); }
+      drift.heads.push([x, y, z, phase + 11]); streaks(drift);
     }
     const ways = new Float32Array(RUNNERS * KNOTS * 4), inside = (q) => beyond(q.x, q.z, CORE) < 160, [ox, oz] = lonLatToWorld(START.lon, START.lat);
     const launch = (s, way) => {
       way.forEach((q, i) => ways.set([q.x, field.heightAt(q.x, q.z), q.z, 0], (s * KNOTS + i) * 4));
       const phase = rng.next(), height = 3 + 11 * rng.next() ** 1.6, aside = rng.sign() * rng.range(2, 13);
-      for (let i = 0; i < RUN; i++, k++) { origin.set([aside, height, phase, 100 + s], k * 4); rand.set([rng.next(), rng.next(), Math.sqrt(rng.next()), rng.next()], k * 4); }
+      run.heads.push([aside, height, phase, 100 + s]); streaks(run);
     };
     for (let s = 0, tries = 0; s < RUNNERS && tries < 26000; tries++) {
       if (s >= ON_TRACKS || !tracks.length || tries > 13000) {
@@ -63,25 +65,83 @@ export class WindStreams extends THREE.Mesh {
       if (way.some((q, i) => i && q.distanceTo(way[i - 1]) > STRIDE * 5 * 1.6)) continue; // the track left the map and came back
       launch(s++, way);
     }
-    const wayMap = new THREE.DataTexture(ways, KNOTS, RUNNERS, THREE.RGBAFormat, THREE.FloatType);
-    wayMap.needsUpdate = true;
-    for (let i = 0; i < POLLEN; i++, k++) { // w = 0 marks pollen
-      origin.set([rng.range(0, 240), rng.range(0, 70), rng.range(0, 240), 0], k * 4);
-      rand.set([rng.next(), rng.next(), rng.next(), rng.next()], k * 4);
+    const origin = new Float32Array(POLLEN * 4), rand = new Float32Array(POLLEN * 4);
+    for (let i = 0; i < POLLEN; i++) {
+      origin.set([rng.range(0, 240), rng.range(0, 70), rng.range(0, 240), 0], i * 4);
+      rand.set([rng.next(), rng.next(), rng.next(), rng.next()], i * 4);
     }
-    const g = new THREE.InstancedBufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute([0, -1, 0, 1, -1, 0, 1, 1, 0, 0, 1, 0], 3));
-    g.setIndex([0, 1, 2, 0, 2, 3]);
-    g.setAttribute('aOrigin', new THREE.InstancedBufferAttribute(origin, 4));
-    g.setAttribute('aRand', new THREE.InstancedBufferAttribute(rand, 4));
-    g.instanceCount = k;
-    super(g, new THREE.ShaderMaterial({
-      transparent: true, depthWrite: false, blending: THREE.NormalBlending, side: THREE.DoubleSide,
-      uniforms: { uWays: { value: wayMap }, uTime: shared.uTime, uWind: shared.uWind, uWindDir: shared.uWindDir, uPhase: { value: 0 }, uFill: shared.uFill, uGlow: shared.uGlow },
+    this.ways = ways; this.phase = { value: 0 };
+    const wayMap = floats(ways, KNOTS, RUNNERS);
+    this.flocks = [drift, run].filter((f) => f.heads.length).map(({ heads, rand, per }) => {
+      const roster = floats(new Float32Array(heads.length * 8), 2, heads.length); // the flocks in view: where, and which row of `rand`
+      const mesh = new THREE.Mesh(card(), streakMaterial('FLOCK', { uPhase: this.phase, uWays: { value: wayMap }, uRoster: { value: roster }, uRand: { value: floats(Float32Array.from(rand), per, heads.length) }, uPer: { value: Math.round(per * quality.streaks) } }));
+      return { mesh, heads, roster };
+    });
+    const g = card();
+    g.setAttribute('aOrigin', new THREE.InstancedBufferAttribute(origin, 4)); g.setAttribute('aRand', new THREE.InstancedBufferAttribute(rand, 4));
+    g.instanceCount = Math.round(POLLEN * quality.streaks);
+    this.motes = new THREE.Mesh(g, streakMaterial('POLLEN_MOTES', { uPhase: this.phase }));
+    for (const mesh of [...this.flocks.map((f) => f.mesh), this.motes]) { mesh.frustumCulled = false; mesh.renderOrder = 4; this.add(mesh); }
+  }
+
+  /** Where a flock is just now, as its shader has it. */
+  #middle([x, y, z, w], out) {
+    const t = this.phase.value, fract = (v) => v - Math.floor(v);
+    if (w > 99) {
+      const k = (Math.round(w - 100) * KNOTS + Math.floor(4 + fract(t * 0.026 + z) * (KNOTS - 9))) * 4;
+      return out.fromArray(this.ways, k);
+    }
+    const roam = w > 10 ? (fract(t * 0.021 + w * 0.7) - 0.5) * TRAVEL : 0;
+    return out.set(x + WIND_DIR[0] * roam, y, z + WIND_DIR[1] * roam);
+  }
+
+  // Integrate phase so changing wind speed never makes particles jump.
+  update(dt, camera) {
+    this.phase.value += dt * (0.25 + shared.uWind.value * 1.1);
+    frustum.setFromProjectionMatrix(view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    for (const { mesh, heads, roster } of this.flocks) {
+      const list = roster.image.data;
+      let n = 0;
+      heads.forEach((head, row) => {
+        this.#middle(head, ball.center);
+        if (ball.center.distanceTo(camera.position) - ball.radius > SIGHT || !frustum.intersectsSphere(ball)) return;
+        list.set(head, n * 8); list[n * 8 + 4] = row; n++;
+      });
+      roster.needsUpdate = true;
+      mesh.geometry.instanceCount = n * mesh.material.uniforms.uPer.value; mesh.visible = n > 0;
+    }
+  }
+
+  dispose() {
+    for (const { geometry, material } of [...this.flocks.map((f) => f.mesh), this.motes]) { for (const k of ['uWays', 'uRoster', 'uRand']) material.uniforms[k]?.value.dispose(); geometry.dispose(); material.dispose(); }
+  }
+}
+const frustum = new THREE.Frustum(), view = new THREE.Matrix4(), ball = new THREE.Sphere(new THREE.Vector3(), 125);
+
+const floats = (data, w, h) => { const t = new THREE.DataTexture(data, w, h, THREE.RGBAFormat, THREE.FloatType); t.needsUpdate = true; return t; };
+
+/** One streak: a flat card, stretched between two points by the shader. */
+function card() {
+  const g = new THREE.InstancedBufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute([0, -1, 0, 1, -1, 0, 1, 1, 0, 0, 1, 0], 3));
+  g.setIndex([0, 1, 2, 0, 2, 3]);
+  return g;
+}
+
+function streakMaterial(kind, uniforms) {
+  return new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, blending: THREE.NormalBlending, side: THREE.DoubleSide, defines: { [kind]: '' },
+    uniforms: { ...uniforms, uTime: shared.uTime, uWind: shared.uWind, uWindDir: shared.uWindDir, uFill: shared.uFill, uGlow: shared.uGlow },
       vertexShader: /* glsl */`
-        attribute vec4 aOrigin, aRand; uniform highp sampler2D uWays; uniform float uTime, uWind, uPhase; uniform vec2 uWindDir;
+        #ifdef FLOCK
+        uniform highp sampler2D uWays, uRoster, uRand; uniform int uPer; vec4 aOrigin, aRand;
+        #else
+        attribute vec4 aOrigin, aRand;
+        #endif
+        uniform float uTime, uWind, uPhase; uniform vec2 uWindDir;
         varying vec2 vQ; varying float vA;
         float roam = 0.; // how far along its way a flock is
+        #ifdef FLOCK
         vec3 stream(float t){
           float ph = aOrigin.w; vec3 dir = vec3(uWindDir.x, 0., uWindDir.y), side = vec3(-uWindDir.y, 0., uWindDir.x);
           float a = aRand.y * 6.2832 + t * 5. + ph, r = aRand.z * (3.5 + 34. * pow(abs(t - .42), 1.25));
@@ -99,19 +159,25 @@ export class WindStreams extends THREE.Mesh {
           p.y += max(.7, aOrigin.y + sin(u * .7 + ph * 1.7) * 2. + sin(a) * r * .6);
           return p;
         }
+        #endif
         void main(){
           vec3 a, b; float width, fade;
+          #ifdef FLOCK
+          int flock = gl_InstanceID / uPer;
+          aOrigin = texelFetch(uRoster, ivec2(0, flock), 0); aRand = texelFetch(uRand, ivec2(gl_InstanceID - flock * uPer, int(texelFetch(uRoster, ivec2(1, flock), 0).x + .5)), 0);
           if (aOrigin.w > 99.) {
             float go = fract(uPhase * .026 + aOrigin.z), head = 4. + go * ${KNOTS - 9}., t = fract(aRand.x + uPhase * (.05 + .05 * aRand.w));
             a = runner(t, head); b = runner(t + .012 + .014 * aRand.w, head);
             width = mix(.035, .1, aRand.w * aRand.w); fade = smoothstep(0., .14, t) * smoothstep(1., .72, t) * (.55 + .45 * aRand.w) * smoothstep(0., .08, go) * smoothstep(1., .92, go);
-          } else if (aOrigin.w > .5) {
+          } else {
             float whole = 1.;
             if (aOrigin.w > 10.) { float way = fract(uPhase * .021 + aOrigin.w * .7); roam = (way - .5) * ${TRAVEL}.; whole = smoothstep(0., .12, way) * smoothstep(1., .88, way); }
             float t = fract(aRand.x + uPhase * (.03 + .03 * aRand.w));
             a = stream(t); b = stream(t + .006 + .008 * aRand.w);
             width = mix(.09, .24, aRand.w * aRand.w); fade = smoothstep(0., .14, t) * smoothstep(1., .72, t) * (.55 + .45 * aRand.w) * whole;
-          } else {
+          }
+          #else
+          {
             vec3 drift = vec3(uWindDir.x, 0., uWindDir.y) * uPhase * (4. + 5. * aRand.x);
             vec3 p = aOrigin.xyz + drift + vec3(sin(uTime * .7 + aRand.y * 6.) * 2., sin(uTime * .5 + aRand.z * 6.) * 2.5, 0.);
             vec3 c = cameraPosition - vec3(120., 26., 120.);
@@ -119,23 +185,16 @@ export class WindStreams extends THREE.Mesh {
             float d = distance(a, cameraPosition);
             width = .05; fade = smoothstep(8., 26., d) * smoothstep(120., 60., d) * .75;
           }
+          #endif
           vec4 va = viewMatrix * vec4(a, 1.), vb = viewMatrix * vec4(b, 1.);
           vec2 dir2 = vb.xy / max(-vb.z, .1) - va.xy / max(-va.z, .1); dir2 = length(dir2) > 1e-6 ? normalize(dir2) : vec2(1., 0.);
           float w = max(width, -va.z * .0011); fade *= width / w * .6 + .4;
           vec4 p = mix(va, vb, position.x); p.xy += vec2(-dir2.y, dir2.x) * position.y * w + dir2 * (position.x * 2. - 1.) * w;
-          vQ = vec2(position.x * 2. - 1., position.y); vA = fade * smoothstep(1600., 500., -va.z) * smoothstep(1.5, 9., -va.z);
+          vQ = vec2(position.x * 2. - 1., position.y); vA = fade * smoothstep(${SIGHT}., 500., -va.z) * smoothstep(1.5, 9., -va.z);
           gl_Position = projectionMatrix * p;
         }`,
       fragmentShader: /* glsl */`
         varying vec2 vQ; varying float vA; uniform float uFill, uGlow;
         void main(){ float a = (1. - smoothstep(.4, 1., abs(vQ.y))) * (1. - smoothstep(.55, 1., abs(vQ.x))); gl_FragColor = vec4(mix(vec3(1.7, 1.75, 1.8) * (.25 + .75 * uFill), vec3(.13, .5, .56), uGlow), a * vA); }`,
-    }));
-    this.name = 'windStreams';
-    this.frustumCulled = false;
-    this.renderOrder = 4;
-  }
-
-  // Integrate phase so changing wind speed never makes particles jump.
-  update(dt) { this.material.uniforms.uPhase.value += dt * (0.25 + shared.uWind.value * 1.1); }
-  dispose() { this.material.uniforms.uWays.value.dispose(); this.geometry.dispose(); this.material.dispose(); }
+  });
 }

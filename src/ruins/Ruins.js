@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { addLevels, drawList, sealed } from '../core/drawList.js';
+import { quality } from '../core/quality.js';
 import { RNG, hashSeed } from '../core/prng.js';
 import { C } from '../core/color.js';
 import { beyond } from '../core/math.js';
@@ -49,7 +51,7 @@ export class Ruins extends THREE.Group {
   async raise(onProgress) {
     const meshes = await new Quarry().cut(this.list.map((r) => this.#job(r)), onProgress);
     if (!meshes) return false;
-    this.list.forEach((r, i) => { r.triangles = meshes[i].index.length / 3; this.#occupy(meshes[i].points, r.matrix); });
+    this.list.forEach((r, i) => { r.triangles = meshes[i].levels[0].count / 3; this.#occupy(meshes[i].points, r.matrix); });
     this.list.forEach((r) => this.#findSockets(r));
     this.#batch(meshes);
     return true;
@@ -64,12 +66,16 @@ export class Ruins extends THREE.Group {
       const m = meshes[i], g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.BufferAttribute(m.position, 3)); g.setAttribute('normal', new THREE.BufferAttribute(m.normal, 4, true)); g.setAttribute('stone', new THREE.BufferAttribute(m.stone, 4, true));
       g.setIndex(new THREE.BufferAttribute(m.index, 1));
-      const id = this.mesh.addInstance(this.mesh.addGeometry(g)), tones = STONE[r.genome.style];
+      g.userData.levels = m.levels; g.computeBoundingSphere();
+      const { geometryId, levels } = addLevels(this.mesh, g), id = this.mesh.addInstance(geometryId), tones = STONE[r.genome.style];
       this.mesh.setMatrixAt(id, r.matrix);
+      Object.assign(r, { id, levels, sphere: g.boundingSphere.clone().applyMatrix4(r.matrix) });
       this.mesh.setColorAt(id, C(tones[r.genome.seed % tones.length], 0.86).multiplyScalar(1 + 0.05 * r.genome.shade));
     });
     this.mesh.castShadow = this.mesh.receiveShadow = true;
-    this.mesh.frustumCulled = false; // culled per ruin instead
+    sealed(this.mesh); // chosen ruin by ruin instead
+    this.mesh.onBeforeRender = (renderer, scene, camera) => drawList(this.mesh, list, renderer, camera);
+    this.mesh.onBeforeShadow = (renderer, object, camera, light) => drawList(this.mesh, list, renderer, camera, { through: light, texel: (light.right - light.left) / quality.shadowMap });
     this.add(this.mesh);
   }
 

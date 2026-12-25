@@ -71,7 +71,7 @@ export function sculpt(job) {
     max: [Math.min(G.x0 + (G.nx - 1) * G.step, Math.max(f.box.max[0], g.L / 2 + spread)) + 1, f.box.max[1] + 2, Math.min(G.z0 + (G.nz - 1) * G.step, Math.max(f.box.max[2], g.W / 2 + spread)) + 1],
   };
   const { cells, tris } = contour(f, box, job);
-  return finish(f, cells, standing(cells, tris, lie), lie);
+  return withLevels(finish(f, cells, standing(cells, tris, lie), lie), job.voxel);
 }
 
 /** Drop what hangs in the air after a collapse, and what the ground hides anyway. */
@@ -142,4 +142,55 @@ function bricks(f) {
   };
   const coarse = layer(36, 34, () => f.root), fine = layer(9, 16, coarse);
   return (p) => fine(p[0], p[1], p[2]);
+}
+
+/** The index holds the full mesh first, then two or three coarser drawings of it for ruins far away. */
+function withLevels(mesh, voxel) {
+  const levels = [{ start: 0, count: mesh.index.length, stray: 0 }], parts = [mesh.index];
+  for (const cell of [2.2 * voxel, 4.5 * voxel, 9 * voxel]) {
+    const idx = coarser(mesh, cell), last = levels.at(-1);
+    if (idx.length > last.count * 0.75) continue;
+    levels.push({ start: last.start + last.count, count: idx.length, stray: cell * 0.75 }); parts.push(idx);
+  }
+  const index = new Uint32Array(parts.reduce((n, p) => n + p.length, 0));
+  parts.forEach((p, i) => index.set(p, levels[i].start));
+  return { ...mesh, index, levels };
+}
+
+/**
+ * The same mesh from fewer of its own vertices: those within one cube of side `cell` gather at one
+ * spot, preferably on an edge, where a vertex exists for each side of it. Faces that vanish are dropped.
+ */
+function coarser({ position: P, normal: N, index }, cell) {
+  const count = P.length / 3, spot = new Uint32Array(count), first = []; // the copies of a vertex follow one another: a run of them is one spot
+  for (let v = 0; v < count; v++) {
+    const k = v * 3;
+    if (!v || P[k] !== P[k - 3] || P[k + 1] !== P[k - 2] || P[k + 2] !== P[k - 1]) first.push(v);
+    spot[v] = first.length - 1;
+  }
+  const spots = first.length, cube = new Uint32Array(spots), ids = new Map(), sums = [];
+  first.push(count);
+  for (let s = 0; s < spots; s++) {
+    const k = first[s] * 3, x = P[k], y = P[k + 1], z = P[k + 2], key = ((Math.floor(x / cell) + 1024) * 2048 + Math.floor(y / cell) + 1024) * 2048 + Math.floor(z / cell) + 1024;
+    let id = ids.get(key);
+    if (id === undefined) { ids.set(key, (id = ids.size)); sums.push(0, 0, 0, 0); }
+    cube[s] = id; sums[id * 4] += x; sums[id * 4 + 1] += y; sums[id * 4 + 2] += z; sums[id * 4 + 3]++;
+  }
+  const chosen = new Uint32Array(ids.size), least = new Float64Array(ids.size).fill(Infinity);
+  for (let s = 0; s < spots; s++) {
+    const k = first[s] * 3, c = cube[s], n = sums[c * 4 + 3], off = Math.hypot(P[k] - sums[c * 4] / n, P[k + 1] - sums[c * 4 + 1] / n, P[k + 2] - sums[c * 4 + 2] / n) - (first[s + 1] - first[s]) * cell;
+    if (off < least[c]) { least[c] = off; chosen[c] = s; }
+  }
+  // Of the copies at the chosen spot, each vertex goes to the one that faces its way.
+  const heir = (v) => {
+    const s = chosen[cube[spot[v]]]; let best = first[s], most = -Infinity;
+    for (let h = first[s]; h < first[s + 1]; h++) { const d = N[h * 4] * N[v * 4] + N[h * 4 + 1] * N[v * 4 + 1] + N[h * 4 + 2] * N[v * 4 + 2]; if (d > most) { most = d; best = h; } }
+    return best;
+  };
+  const out = [];
+  for (let t = 0; t < index.length; t += 3) {
+    const a = index[t], b = index[t + 1], c = index[t + 2], i = cube[spot[a]], j = cube[spot[b]], k = cube[spot[c]];
+    if (i !== j && j !== k && i !== k) out.push(heir(a), heir(b), heir(c));
+  }
+  return out;
 }

@@ -64,7 +64,7 @@ export class Rocks extends THREE.Group {
       mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(items.color), 3);
       mesh.computeBoundingSphere();
       mesh.receiveShadow = true; mesh.customDepthMaterial = this.depthMaterial;
-      mesh.userData.center = new THREE.Vector3((tx + 0.5) * TILE, 0, (tz + 0.5) * TILE);
+      mesh.userData.center = new THREE.Vector3((tx + 0.5) * TILE, mesh.boundingSphere.center.y, (tz + 0.5) * TILE);
       this.total += items.form.length; this.add(mesh);
       return mesh;
     });
@@ -73,7 +73,7 @@ export class Rocks extends THREE.Group {
   update(camera) {
     for (const m of this.tiles) {
       const d = Math.hypot(m.userData.center.x - camera.position.x, m.userData.center.z - camera.position.z);
-      m.visible = d < VIEW + TILE * 0.71 + Math.max(0, camera.position.y); m.castShadow = d < TILE;
+      m.visible = Math.hypot(d, camera.position.y - m.userData.center.y) < VIEW + TILE * 0.71; m.castShadow = d < TILE;
     }
   }
 

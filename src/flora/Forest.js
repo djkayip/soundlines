@@ -3,6 +3,8 @@ import { RNG, hashSeed } from '../core/prng.js';
 import { Noise2D } from '../core/noise.js';
 import { C } from '../core/color.js';
 import { beyond, clamp, smoothstep } from '../core/math.js';
+import { quality } from '../core/quality.js';
+import { addLevels, drawList, sealed } from '../core/drawList.js';
 import { CORE, START, SUMMIT, WIND_DIR, WORLD } from '../config.js';
 import { lonLatToWorld } from '../data/projection.js';
 import { TreeGenome } from './TreeGenome.js';
@@ -35,17 +37,17 @@ const DISC_COURTS = 74;       // stacked-disc trees placed around the stations b
 const HEADROOM = 24;          // a crown may reach over a track only above this height
 const LEAST = 0.006;          // a tree smaller than this share of its distance, a few hazy pixels, is not drawn
 const LOST = 1.7;             // nor is one below 100 m that lies so deep in the haze that 5 % of it would show (distance x fog density)
-const SHADOW_KEEP = 330;      // nearby trees are always drawn: they may cast shadows into view
 const WIND_YAW = Math.atan2(-WIND_DIR[1], WIND_DIR[0]);
 
 /**
  * Plants the valley. Each tree owns a unique genome; the most dissimilar genomes of
  * each species become geometry archetypes and every tree is drawn from its nearest
- * archetype, then deformed by its own instance genes on the GPU. There are no distance
- * levels: a tree has one shape, seen from anywhere.
+ * archetype, then deformed by its own instance genes on the GPU. A tree has one shape,
+ * seen from anywhere: far off it is only drawn with fewer of its own vertices, chosen so
+ * that nothing moves by as much as a pixel (see MeshBuilder).
  */
 export class Forest extends THREE.Group {
-  /** @param {number} detail  mesh density 0..1, chosen once per device and the same at every distance */
+  /** @param {number} detail  mesh density 0..1, chosen once per device */
   constructor(field, seed, ruins, detail = 1) {
     super();
     this.name = 'forest';
@@ -56,7 +58,7 @@ export class Forest extends THREE.Group {
     this.data = { value: null };
     this.material = createFloraMaterial(this.data);
     this.depthMaterial = createFloraDepthMaterial(this.data);
-    this.lastKey = null;
+    this.fog = 0;
     this.#plant(seed);
     const forms = [];
     for (const sp of this.species) this.#realise(sp, this.trees.filter((t) => t.species === sp), forms);
@@ -233,9 +235,9 @@ export class Forest extends THREE.Group {
   #assemble(forms) {
     const { trees } = this, sum = (f) => forms.reduce((n, g) => n + f(g), 0), data = new Float32Array(trees.length * TREE_TEXELS * 4);
     this.mesh = new THREE.BatchedMesh(trees.length, sum((g) => g.attributes.position.count), sum((g) => g.index.count), this.material);
-    const ids = forms.map((g) => { const id = this.mesh.addGeometry(g); g.dispose(); return id; });
-    trees.forEach((t, i) => {
-      t.id = this.mesh.addInstance(ids[t.form]);
+    const cuts = forms.map((g) => addLevels(this.mesh, g));
+    trees.forEach((t) => {
+      t.id = this.mesh.addInstance(cuts[t.form].geometryId); t.levels = cuts[t.form].levels; t.shown = this.#shown(t);
       this.mesh.setMatrixAt(t.id, t.matrix);
       const { shading: s, motion: m } = t.species, tone = C(t.species.swatch), peak = Math.max(tone.r, tone.g, tone.b), rng = t.genome.rng(3);
       t.phase = rng.next(); t.period = rng.range(4, 10); // its own slow breath of light
@@ -252,15 +254,11 @@ export class Forest extends THREE.Group {
     this.data.value = texture;
     this.mesh.castShadow = this.mesh.receiveShadow = true;
     this.mesh.customDepthMaterial = this.depthMaterial;
-    this.mesh.sortObjects = false;
-    // Culled in update() instead, with room for sway and for shadows thrown into view.
-    this.mesh.frustumCulled = this.mesh.perObjectFrustumCulled = false;
-    // Only the trees inside the light's own box cast shadows; without this every tree in view is drawn twice.
-    const { onBeforeShadow } = this.mesh, mesh = this.mesh;
-    mesh.onBeforeShadow = (...args) => {
-      mesh.perObjectFrustumCulled = true; onBeforeShadow.apply(mesh, args); mesh.perObjectFrustumCulled = false;
-      for (let k = 0; k < 2; k++) mesh.setVisibleAt(0, !mesh.getVisibleAt(0)); // marks the draw list stale, so that the view gets its own again
-    };
+    // Only the trees inside the light's own box cast shadows; without this every tree in view would be drawn twice.
+    const skip = (t, away) => t.sphere.radius * 2 < away * LEAST || (t.height < 100 && away * this.fog > LOST);
+    sealed(this.mesh);
+    this.mesh.onBeforeRender = (renderer, scene, camera) => { this.drawn = drawList(this.mesh, trees, renderer, camera, { skip }).drawn; };
+    this.mesh.onBeforeShadow = (renderer, object, camera, light) => drawList(this.mesh, trees, renderer, camera, { skip, through: light, texel: (light.right - light.left) / quality.shadowMap });
     this.add(this.mesh);
   }
 
@@ -292,7 +290,7 @@ export class Forest extends THREE.Group {
     let ground = site.y;
     if (tree.size > 2) { const c = Math.cos(tree.yaw), s = Math.sin(tree.yaw); for (const [lx, lz] of feet) ground = Math.min(ground, Math.max(site.y - height * sy * 0.05, f.heightAt(site.x + lx * c + lz * s, site.z - lx * s + lz * c))); }
     tree.foot = feet.reduce((r, [lx, lz]) => Math.max(r, Math.hypot(lx, lz)), 1);
-    tree.height = height * sy;
+    tree.height = height * sy; tree.scale = Math.max(size, sy);
     tree.tempo = clamp((60 / tree.height) ** 0.45, 0.3, 2.2);
     tree.position = new THREE.Vector3(site.x, ground - (0.4 + site.slope * 3) * Math.min(1.5, size), site.z);
     tree.matrix = new THREE.Matrix4().compose(tree.position, q, new THREE.Vector3(size, sy, size));
@@ -305,27 +303,14 @@ export class Forest extends THREE.Group {
 
   #shown(t) { return !this.hidden.has(t.layer) && !(t.inRuin && this.hidden.has('ruins')); }
 
-  setVisible(layer, on) { on ? this.hidden.delete(layer) : this.hidden.add(layer); this.lastKey = null; this.onChange?.(); }
+  setVisible(layer, on) { on ? this.hidden.delete(layer) : this.hidden.add(layer); for (const t of this.trees) t.shown = this.#shown(t); this.onChange?.(); }
 
   /** What each visible tree casts on its surroundings after dark. */
   pools() {
-    return this.trees.filter((t) => this.#shown(t)).map((t) => ({
+    return this.trees.filter((t) => t.shown).map((t) => ({
       x: t.sphere.center.x, z: t.sphere.center.z, reach: clamp(t.sphere.radius * 2, 14, 420),
       color: poolColor(t), phase: t.phase, period: t.period, strength: t.stage === 'sapling' ? 0.3 : 0.62,
     }));
-  }
-
-  /** Per-tree culling; only runs when the camera has moved. `keep` is how far off-screen trees still matter for shadows. */
-  update(camera, keep = SHADOW_KEEP, fog = 0) {
-    const p = camera.position, r = camera.quaternion;
-    const key = `${p.x.toFixed(1)},${p.y.toFixed(1)},${p.z.toFixed(1)},${r.x.toFixed(3)},${r.y.toFixed(3)},${r.z.toFixed(3)},${r.w.toFixed(3)},${camera.aspect.toFixed(3)},${camera.fov.toFixed(1)}`;
-    if (key === this.lastKey) return;
-    this.lastKey = key;
-    frustum.setFromProjectionMatrix(vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
-    for (const t of this.trees) {
-      const away = t.sphere.center.distanceTo(p);
-      this.mesh.setVisibleAt(t.id, this.#shown(t) && (away - t.sphere.radius < keep || (t.sphere.radius * 2 > away * LEAST && (away * fog < LOST || t.height > 100) && frustum.intersectsSphere(t.sphere))));
-    }
   }
 
   countOf(layer) { return this.trees.filter((t) => t.layer === layer).length; }
@@ -335,7 +320,6 @@ export class Forest extends THREE.Group {
 /** Discs come in three glazes; everything else spills its species colour. */
 const DISC_TINTS = ['#ff9bb4', '#e9dcff', '#7fe6f2'];
 const poolColor = ({ species: sp, genome }) => { const c = C(sp.id === 'disc' ? DISC_TINTS[genome.genes.tint] : sp.swatch, 0.7); for (const k of ['r', 'g', 'b']) c[k] = Math.max(0, c[k]); return c; };
-const frustum = new THREE.Frustum(), vp = new THREE.Matrix4();
 
 /** Where a tree of this scale meets the first metres of air: points in its own plan, `step` metres apart at most. */
 function lowPoints(geometry, size, below, step) {

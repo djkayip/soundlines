@@ -8,7 +8,7 @@ export class SkyDome extends THREE.Mesh {
   constructor(seed) {
     const offset = new THREE.Vector2((seed % 97) * 1.7, (seed % 61) * 2.3);
     super(new THREE.SphereGeometry(8000, 48, 24), new THREE.ShaderMaterial({
-      side: THREE.BackSide, depthWrite: false, depthTest: false, fog: false,
+      side: THREE.BackSide, depthWrite: false, fog: false,
       uniforms: { uTime: shared.uTime, uWindDir: shared.uWindDir, uSky: shared.uSky, uCloud: shared.uCloud, uSunDir: shared.uSunDir, uMoonDir: shared.uMoonDir, uStars: shared.uStars, uMist: shared.uMist, uMistCool: shared.uMistCool, uMistWarm: shared.uMistWarm, uMistSun: shared.uSunDir, uOffset: { value: offset } },
       vertexShader: `varying vec3 vDir; void main(){ vDir = position; vec4 p = projectionMatrix * vec4(mat3(viewMatrix) * position, 1.); gl_Position = p.xyww; }`,
       fragmentShader: /* glsl */`
@@ -67,6 +67,6 @@ export class SkyDome extends THREE.Mesh {
     }));
     this.name = 'sky';
     this.frustumCulled = false;
-    this.renderOrder = -10;
+    this.renderOrder = 10; // after everything solid, so that hidden sky costs nothing; it lies exactly on the far plane
   }
 }

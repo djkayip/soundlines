@@ -11,6 +11,7 @@ const LENGTH = 5.4;             // of the modelled body, without its tail ribbon
 const SIZE = [5.6, 8];          // body length in metres, the size of the visitor's own craft
 const SPEED = [12, 26];         // well below the visitor's cruise
 const HEIGHT = [12, 110];       // most keep low
+const FAR = 2600;                // beyond this a glider is a pixel or two in the haze
 const LOW = [9, 42];            // HOME pods keep to the first view of a visit, from Wonheung towards Bukhansan
 
 /** Whale-bodied gliders with ribbon wings, in small pods on closed splines over the valley. At 7 to 8 m they give the trees and ruins their scale. */
@@ -19,11 +20,12 @@ export class Creatures extends THREE.InstancedMesh {
   constructor(seed, field, surface = (x, z) => field.heightAt(x, z)) {
     const rng = new RNG(hashSeed(seed, 'creatures')), geometry = gliderGeometry(), phase = new Float32Array(COUNT);
     for (let i = 0; i < COUNT; i++) phase[i] = rng.next() * 6.28;
-    geometry.setAttribute('aPhase', new THREE.InstancedBufferAttribute(phase, 1));
+    geometry.setAttribute('aPhase', new THREE.InstancedBufferAttribute(phase.slice(), 1));
     super(geometry, gliderMaterial(), COUNT);
     this.name = 'creatures';
     this.frustumCulled = false;
     const [ox, oz] = lonLatToWorld(START.lon, START.lat), roads = field.paths.filter((p) => p.kind === 'road'), close = roads.map((p) => ({ points: p.points.filter((q) => Math.hypot(q.x - ox - 560, q.z - oz + 20) < 330) })).filter((p) => p.points.length), near = close.length ? close : roads;
+    this.phases = phase; this.aPhase = geometry.attributes.aPhase;
     this.flights = Array.from({ length: PODS }, (_, n) => {
       const { curve, length } = route(rng, n < HOME ? near : roads, surface, n < HOME ? LOW : HEIGHT), speed = rng.range(...SPEED), offset = rng.next();
       // The others follow the leader, a little behind and to alternate sides.
@@ -31,10 +33,11 @@ export class Creatures extends THREE.InstancedMesh {
     }).flat();
   }
 
-  /** Pods far from the camera move only every sixth frame; at that distance it cannot be seen. */
+  /** Only gliders that can be seen are drawn; far ones move every sixth frame, which nobody can tell. */
   update(time, camera) {
     this.beat = (this.beat ?? -1) + 1;
     this.flights.forEach((f, i) => {
+      f.matrix ??= new THREE.Matrix4();
       if (f.last && (this.beat + i) % 6 && f.last.distanceTo(camera.position) > 1100) return;
       const at = (d) => (((f.offset + (time * f.speed + d) / f.length) % 1) + 1) % 1;
       f.curve.getPointAt(at(0), p); f.curve.getPointAt(at(9), ahead); f.curve.getPointAt(at(36), far);
@@ -44,13 +47,22 @@ export class Creatures extends THREE.InstancedMesh {
       dummy.position.copy(p).add(beside); (f.last ??= new THREE.Vector3()).copy(p); dummy.up.set(0, 1, 0); dummy.lookAt(ahead.add(beside));
       dummy.rotateZ(THREE.MathUtils.clamp(-turn * 1.6, -0.9, 0.9));
       dummy.scale.setScalar(f.scale); dummy.updateMatrix();
-      this.setMatrixAt(i, dummy.matrix);
+      f.matrix.copy(dummy.matrix);
     });
+    frustum.setFromProjectionMatrix(view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    let n = 0;
+    this.flights.forEach((f, i) => {
+      ball.center.setFromMatrixPosition(f.matrix);
+      if (ball.center.distanceTo(camera.position) > FAR || !frustum.intersectsSphere(ball)) return;
+      this.setMatrixAt(n, f.matrix); this.aPhase.array[n++] = this.phases[i];
+    });
+    this.count = n; this.aPhase.needsUpdate = true;
     this.instanceMatrix.needsUpdate = true;
   }
 
   dispose() { this.geometry.dispose(); this.material.dispose(); super.dispose(); }
 }
+const frustum = new THREE.Frustum(), view = new THREE.Matrix4(), ball = new THREE.Sphere(new THREE.Vector3(), 9);
 const dummy = new THREE.Object3D(), p = new THREE.Vector3(), ahead = new THREE.Vector3(), far = new THREE.Vector3(), beside = new THREE.Vector3();
 
 /** A closed path near a road that stays clear of ridges and ruins. */

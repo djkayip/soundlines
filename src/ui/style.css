@@ -69,3 +69,6 @@ dt { color: var(--dim); } dd { margin: 0; text-align: right; overflow-wrap: anyw
 body.bare #keys, body.bare #hud, body.bare #place, body.bare #map { display: none; }
 @media (max-width: 1180px) { #keys { left: 22px; bottom: 256px; translate: 0 0; } body:has(#map.wide) #keys { bottom: 328px; } }
 @media (max-width: 700px) { #hud { top: 10px; right: 10px; } #keys { left: 14px; bottom: 208px; } #place { left: 14px; bottom: 14px; right: 14px; } #map { left: 14px; bottom: 72px; width: 164px; height: 122px; } #map.wide { width: 264px; height: 196px; } body:has(#map.wide) #keys { bottom: 280px; } }
+/* Phones blur what lies behind a panel anew on every frame, so there the panels are simply deeper. */
+@media (pointer: coarse) { :root { --deep: rgb(8 44 104 / .74); } #hud .toggle, #panel, #map { backdrop-filter: none; } }
+#perf { position: fixed; left: 50%; top: calc(8px + env(safe-area-inset-top)); translate: -50% 0; z-index: 4; padding: 4px 10px; border-radius: 6px; background: rgb(0 20 50 / .72); font-size: 12px; font-variant-numeric: tabular-nums; white-space: pre; text-align: center; pointer-events: none; }

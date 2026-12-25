@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { FOG_DENSITY } from './config.js';
 import { smoothstep } from './core/math.js';
+import { quality } from './core/quality.js';
 import { shared } from './core/uniforms.js';
 import { HeightField } from './terrain/HeightField.js';
 import { Terrain } from './terrain/Terrain.js';
@@ -16,13 +17,11 @@ import { RingClouds } from './atmosphere/RingClouds.js';
 import { WindStreams } from './atmosphere/WindStreams.js';
 import { Creatures } from './atmosphere/Creatures.js';
 
-const SHADOW_HALF = 200, SHADOW_MAP = 3072;
+const SHADOW_HALF = 200;
 
 /** Scene assembly. Geography is built once, ruins per threshold and ruin seed, everything alive per seed. */
 export class World {
-  /** @param {{detail?: number}} [o]  mesh density of the trees, 0..1 */
-  constructor(dataset, { detail = 1 } = {}) {
-    this.detail = detail;
+  constructor(dataset) {
     this.buildings = dataset.buildings;
     this.scene = new THREE.Scene();
     this.scene.fog = new THREE.FogExp2(0xffffff, FOG_DENSITY);
@@ -35,7 +34,7 @@ export class World {
 
     this.sun = new THREE.DirectionalLight(0xffffff, 1); // the moon too, after dark
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.setScalar(SHADOW_MAP);
+    this.sun.shadow.mapSize.setScalar(quality.shadowMap);
     Object.assign(this.sun.shadow.camera, { left: -SHADOW_HALF, right: SHADOW_HALF, top: SHADOW_HALF, bottom: -SHADOW_HALF, near: 10, far: 4200 });
     this.sun.shadow.bias = -0.00028; this.sun.shadow.normalBias = 0.35; this.sun.shadow.intensity = 0.92; this.sun.shadow.radius = 2;
     const hemisphere = new THREE.HemisphereLight(0xffffff, 0xffffff, 1);
@@ -52,7 +51,7 @@ export class World {
   async raiseRuins(options = {}, onProgress) {
     const turn = (this.turn = (this.turn ?? 0) + 1), { threshold, seed, style, decay } = this.plan ?? {};
     this.plan = { threshold, seed, style, ...options, decay: { ...decay, ...options.decay } };
-    const ruins = new Ruins(this.buildings, this.field, { ...this.plan, detail: this.detail });
+    const ruins = new Ruins(this.buildings, this.field, { ...this.plan, detail: quality.detail });
     const stands = await ruins.raise((n, of) => { if (turn === this.turn) onProgress?.(n, of); return turn === this.turn; });
     if (!stands || turn !== this.turn) { ruins.dispose(); return false; }
     if (this.ruins) { this.scene.remove(this.ruins); this.ruins.dispose(); }
@@ -79,7 +78,7 @@ export class World {
       o.dispose ? o.dispose() : (o.geometry.dispose(), o.material.dispose());
     }
     this.seed = seed;
-    this.forest = new Forest(this.field, seed, this.ruins, this.detail);
+    this.forest = new Forest(this.field, seed, this.ruins, quality.detail);
     this.forest.onChange = () => { this.poolsStale = true; };
     this.poolsStale = true;
     this.undergrowth = new Undergrowth(this.field, this.forest.trees, seed, this.ruins);
@@ -100,19 +99,20 @@ export class World {
 
   setLayer(layer, on) {
     this.visibility.set(layer, on);
-    const target = { ...this.lines.bundles, mountains: this.terrain.mountains, undergrowth: this.undergrowth, rings: this.rings, wind: this.wind, creatures: this.creatures }[layer];
+    const target = { ...this.lines.kinds, mountains: this.terrain.mountains, undergrowth: this.undergrowth, rings: this.rings, wind: this.wind, creatures: this.creatures }[layer];
     if (layer === 'ruins') { this.ruins.visible = this.undergrowth.terraces.visible = on; this.forest.setVisible('ruins', on); } else if (target) target.visible = on; else this.forest.setVisible(layer, on);
   }
 
   /** @param {number} elapsed  real seconds since the last frame; `dt` is capped for animation */
   update(dt, camera, elapsed = dt) {
+    camera.updateMatrixWorld(); // the layers below choose what to draw from it
     this.time += dt;
     this.cycle.update(elapsed);
     this.rings.material.emissive.copy(this.cycle.ring);
     shared.uTime.value = this.time;
     this.undergrowth.update(camera); this.rocks.update(camera);
-    this.rings.update(this.time);
-    this.wind.update(dt);
+    this.rings.update(this.time, camera);
+    this.wind.update(dt, camera);
     this.creatures.update(this.time, camera);
 
     // Thin the haze with altitude so the valley stays saturated from the air.
@@ -122,13 +122,14 @@ export class World {
     // The shadow box grows as the view opens up from the air.
     const half = SHADOW_HALF * (1 + 2.2 * smoothstep(30, 220, height)), box = this.sun.shadow.camera;
     if (Math.abs(half - box.right) > 4) { box.left = box.bottom = -half; box.right = box.top = half; box.updateProjectionMatrix(); }
-    this.forest.update(camera, half * 1.65, shared.uFogDensity.value);
+    this.forest.fog = this.lines.fog = shared.uFogDensity.value;
+    this.terrain.update(camera);
 
     // It rides ahead of the camera, snapped to texels to stop shimmer.
     camera.getWorldDirection(fwd).setY(0).normalize();
     focus.copy(camera.position).addScaledVector(fwd, box.right * 0.62);
     focus.y = this.field.heightAt(focus.x, focus.z);
-    const texel = (box.right * 2) / SHADOW_MAP;
+    const texel = (box.right * 2) / quality.shadowMap;
     basis.lookAt(this.cycle.lightDir, ORIGIN, UP);
     local.copy(focus).applyMatrix4(inverse.copy(basis).invert());
     local.x = Math.round(local.x / texel) * texel; local.y = Math.round(local.y / texel) * texel;

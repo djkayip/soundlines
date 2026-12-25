@@ -9,6 +9,9 @@ import { RUINS } from './config.js';
 import { DECAY } from './ruins/decay.js';
 import { STYLES } from './ruins/sculpt.js';
 import { shared } from './core/uniforms.js';
+import { quality } from './core/quality.js';
+import { Pace } from './core/Pace.js';
+import { Readout } from './ui/Readout.js';
 
 const params = new URLSearchParams(location.search);
 const veil = document.getElementById('veil'), stage = document.getElementById('stage');
@@ -21,13 +24,14 @@ async function start() {
   renderer.toneMappingExposure = 1;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
-  renderer.info.autoReset = false; // composer renders several times per frame
+  renderer.shadowMap.autoUpdate = false; // drawn when frame() says so
+  renderer.info.autoReset = false; // a frame is several renders
   document.body.prepend(renderer.domElement);
   const camera = new THREE.PerspectiveCamera(52, 1, 1, 17000);
 
   const dataset = await new GeoDataLoader().load();
   await step('Raising ridges');
-  const world = new World(dataset, { detail: matchMedia('(pointer: coarse)').matches ? 0.45 : 1 }); // lighter meshes on phones
+  const world = new World(dataset);
   await step('Uncovering ruins');
   const num = (key, fallback) => (Number.isFinite(parseFloat(params.get(key))) ? parseFloat(params.get(key)) : fallback);
   const decay = Object.fromEntries(Object.entries(DECAY).map(([k, v]) => [k, Math.min(1, Math.max(0, num(k, v * 100) / 100))])); // ?collapse=0..100 and so on
@@ -46,7 +50,8 @@ async function start() {
   const post = new PostFX(renderer, world.scene, camera);
   if (params.has('route') || params.has('d')) rig.seek(Math.max(0, num('route', 0)), num('d', 60));
 
-  let ratio = Math.min(devicePixelRatio, 1.75);
+  const finest = Math.min(devicePixelRatio, quality.ratio);
+  let ratio = finest;
   const resize = () => {
     camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
     renderer.setPixelRatio(ratio); renderer.setSize(innerWidth, innerHeight, false);
@@ -62,31 +67,24 @@ async function start() {
   hud.setMode(mode);
   document.body.classList.toggle('bare', params.get('hud') === '0');
 
-  // Trade resolution for frame rate when the GPU cannot keep up.
-  let slow = 0, frames = 0, spent = 0, last = performance.now(), trial = null, settled = false;
-  const adapt = (ms) => {
-    if (settled || ms > 250) return; // long gaps: hidden tab or a seed rebuild
-    frames++; spent += ms; if (ms > 21) slow++;
-    if (frames < 90) return;
-    const mean = spent / frames;
-    if (trial && mean > trial.mean * 0.92) {
-      // Fewer pixels did not help, so the limit is elsewhere (30 Hz display, CPU).
-      ratio = trial.ratio; settled = true; resize();
-    } else if (slow > 50 && ratio > 0.7) {
-      trial = { ratio, mean }; ratio = Math.max(0.7, ratio * 0.8); resize();
-    } else trial = null;
-    frames = slow = spent = 0;
-  };
-
+  const pace = new Pace(quality, (share) => { ratio = Math.max(0.7, finest * share); resize(); });
+  const readout = params.get('perf') === '1' ? new Readout() : null; // ?perf=1: frame rate and what is being drawn
+  let beat = 0;
   const frame = (dt, elapsed = dt) => {
     renderer.info.reset();
     rig.update(dt); world.update(dt, camera, elapsed); streaks.update(dt, rig.motion, camera.aspect);
+    renderer.shadowMap.needsUpdate = beat++ % quality.shadowEvery === 0;
     world.castGlow(renderer);
     post.render(world.time, rig.fade, rig.motion.boost); hud.update(camera);
   };
+  let last = performance.now();
   renderer.setAnimationLoop((now) => {
-    const ms = now - last; last = now;
-    adapt(ms); frame(Math.min(Math.max(ms, 0) / 1000, 0.05), Math.min(Math.max(ms, 0) / 1000, 1));
+    const ms = now - last;
+    if (pace.waits(ms)) return;
+    last = now; pace.note(ms);
+    const from = performance.now();
+    frame(Math.min(Math.max(ms, 0) / 1000, 0.05), Math.min(Math.max(ms, 0) / 1000, 1));
+    readout?.note(ms, performance.now() - from, { pace, canvas: renderer.domElement, render: renderer.info.render, forest: world.forest });
   });
   veil.classList.add('gone');
   if (import.meta.env.DEV) window.soundlines = { renderer, world, rig, post, camera, dataset, frame, THREE };

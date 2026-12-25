@@ -34,22 +34,28 @@ export class RingClouds extends THREE.Group {
     this.update(0);
   }
 
-  update(time) {
+  /** Turns the slabs and lists the ones in view. */
+  update(time, camera) {
+    if (camera) frustum.setFromProjectionMatrix(vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     for (const { mesh, items } of this.items) {
-      items.forEach((o, i) => {
+      let n = 0;
+      items.forEach((o) => {
+        ball.center.set(o.x, o.y, o.z); ball.radius = o.r + 10;
+        if (camera && !frustum.intersectsSphere(ball)) return;
         dummy.position.set(o.x, o.y + Math.sin(time * 0.18 + o.phase) * 8, o.z);
         dummy.rotation.set(o.tx, o.yaw + time * o.spin, o.tz);
         dummy.scale.setScalar(o.r);
         dummy.updateMatrix();
-        mesh.setMatrixAt(i, dummy.matrix);
+        mesh.setMatrixAt(n++, dummy.matrix);
       });
+      mesh.count = n;
       mesh.instanceMatrix.needsUpdate = true;
     }
   }
 
   dispose() { this.material.dispose(); for (const { mesh } of this.items) { mesh.geometry.dispose(); mesh.dispose(); } }
 }
-const dummy = new THREE.Object3D();
+const dummy = new THREE.Object3D(), frustum = new THREE.Frustum(), vp = new THREE.Matrix4(), ball = new THREE.Sphere();
 
 function arcSlab(rng, v) {
   const sweep = v === 0 ? Math.PI * 2 : rng.range(1.6, 5.2), seg = Math.ceil(sweep * 9), inner = rng.range(0.35, 0.72);

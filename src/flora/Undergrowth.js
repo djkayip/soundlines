@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RNG, hashSeed } from '../core/prng.js';
 import { Noise2D } from '../core/noise.js';
 import { C } from '../core/color.js';
+import { quality } from '../core/quality.js';
 import { shared } from '../core/uniforms.js';
 import { beyond, smoothstep } from '../core/math.js';
 import { CORE } from '../config.js';
@@ -9,6 +10,7 @@ import { GLSL_GLOW } from '../atmosphere/GlowField.js';
 import { mist } from '../atmosphere/mist.js';
 
 const FORMS = 5, TILE = 400, FIELD_COUNT = 78000, VIEW = 820;
+const PLAIN = 560; // from here on a tile of shards wears the forms with half the facets
 const SPROUTS = 370000, NURSERY = 200, NEAR = 230; // plants of 10 cm to 1 m: how many, size of their tiles, and the distance by which they have shrunk away
 
 /**
@@ -89,7 +91,8 @@ export class Undergrowth extends THREE.Group {
     }
     // Sprouts come up in beds: at the feet of trees, along the tracks and in the open.
     const tracks = field.paths.filter((p) => p.kind !== 'water'), feet = trees.filter((t) => beyond(t.position.x, t.position.z, CORE) < 0);
-    for (let i = 0, tries = 0; i < SPROUTS && tries < SPROUTS; tries++) {
+    const sprouts = SPROUTS * quality.sprouts;
+    for (let i = 0, tries = 0; i < sprouts && tries < sprouts; tries++) {
       const where = rng.next(), a = rng.next() * 6.28;
       let x = rng.range(-CORE.x, CORE.x), z = rng.range(-CORE.z, CORE.z);
       if (where < 0.62 && tracks.length) { const q = rng.pick(rng.pick(tracks).points), d = q.half + 2 + 62 * rng.next() ** 1.5; x = q.x + Math.cos(a) * d; z = q.z + Math.sin(a) * d; }
@@ -109,6 +112,7 @@ export class Undergrowth extends THREE.Group {
       mesh.receiveShadow = true;
       mesh.customDepthMaterial = this.depthMaterial;
       mesh.userData.center = new THREE.Vector3((tx + 0.5) * size, 0, (tz + 0.5) * size);
+      if (!sprout) { const far = this.#stack([], this.small); far.setAttribute('aForm', geometry.attributes.aForm); mesh.userData.forms = [geometry, far]; }
       mesh.userData.sprout = sprout;
       (kind === 1 ? this.terraces : this).add(mesh);
       return mesh;
@@ -128,12 +132,12 @@ export class Undergrowth extends THREE.Group {
     for (const m of this.tiles) {
       const d = Math.hypot(m.userData.center.x - camera.position.x, m.userData.center.z - camera.position.z);
       if (m.userData.sprout) { m.visible = Math.hypot(d, above) < NEAR + NURSERY * 0.71; continue; }
-      m.visible = d < VIEW + Math.max(0, camera.position.y) * 1.5;
-      m.castShadow = d < 360;
+      m.visible = Math.hypot(d, above) < Math.min(quality.dust, VIEW + Math.max(0, camera.position.y) * 1.5);
+      m.castShadow = d < 360; m.geometry = m.userData.forms[Math.hypot(d, above) > PLAIN ? 1 : 0];
     }
   }
 
-  dispose() { this.material.dispose(); this.depthMaterial.dispose(); this.tiles.forEach((m) => { m.geometry.dispose(); m.dispose(); }); }
+  dispose() { this.material.dispose(); this.depthMaterial.dispose(); this.tiles.forEach((m) => { for (const g of m.userData.forms ?? [m.geometry]) g.dispose(); m.dispose(); }); }
 }
 
 /** Choose the shard's form, then let it live: it leans with the gusts, nods and curls about its root. */

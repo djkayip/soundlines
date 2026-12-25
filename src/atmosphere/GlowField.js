@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { WORLD } from '../config.js';
+import { quality } from '../core/quality.js';
 import { shared } from '../core/uniforms.js';
 
-const SIZE = [1456, 1040]; // texels across every tree, inner region and outer ring, 6.25 m each
+const SIZE = [1456, 1040]; // texels across every tree, inner region and outer ring, 6.25 m each, or coarser on small devices
 
 /** One breath of light: `phase` in cycles, `period` in seconds. Trees and the light they cast share it. */
 const GLSL_BEAT = /* glsl */`
@@ -34,7 +35,7 @@ vec3 glowLight(vec3 p, vec3 n){
  */
 export class GlowField {
   constructor() {
-    this.target = new THREE.WebGLRenderTarget(...SIZE, { type: THREE.HalfFloatType, depthBuffer: false });
+    this.target = new THREE.WebGLRenderTarget(...SIZE.map((n) => n * quality.glow), { type: THREE.HalfFloatType, depthBuffer: false });
     shared.uGlowMap.value = this.target.texture;
     this.scene = new THREE.Scene(); this.camera = new THREE.Camera();
     this.material = new THREE.ShaderMaterial({

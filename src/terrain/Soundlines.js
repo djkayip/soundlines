@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { RNG, hashSeed } from '../core/prng.js';
 import { GLSL_MIST } from '../atmosphere/mist.js';
-import { FAR_HALF } from '../config.js';
+import { addLevels, drawList, sealed } from '../core/drawList.js';
 import { shared } from '../core/uniforms.js';
 
 const STYLE = {
@@ -12,18 +12,21 @@ const STYLE = {
 
 const HALO = 7, COLUMNS = 6; // metres of light beyond each edge, and the strips it is drawn in
 
-/** Roads, rail and streams drawn as bundles of luminous parallel strands; a road's bundle is as wide as the road. */
+const TILE = 650, LOST = 2.8; // metres to a stretch of track that is drawn or left out as one; share of haze (distance x density) that hides a line
+
+/** Roads, rail and streams drawn as bundles of luminous parallel strands; a road's bundle is as wide as the road. One draw call for each kind. */
 export class Soundlines extends THREE.Group {
   constructor(field) {
     super();
     this.name = 'soundlines';
-    this.bundles = {};
+    this.kinds = {}; this.fog = 0;
     for (const kind of ['road', 'rail', 'water']) {
-      const geometry = buildBundle(field, field.paths.filter((p) => p.kind === kind), STYLE[kind]);
-      const mesh = new THREE.Mesh(geometry, createLineMaterial(STYLE[kind].tint));
-      mesh.renderOrder = 3;
-      mesh.frustumCulled = false;
-      this.bundles[kind] = mesh;
+      const parts = buildBundles(field, field.paths.filter((p) => p.kind === kind), STYLE[kind]), sum = (f) => parts.reduce((n, g) => n + f(g), 0);
+      if (!parts.length) continue;
+      const mesh = (this.kinds[kind] = new THREE.BatchedMesh(parts.length, sum((g) => g.attributes.position.count), sum((g) => g.index.count), createLineMaterial(STYLE[kind].tint)));
+      const items = parts.map((g) => { const { geometryId, levels } = addLevels(mesh, g); return { id: mesh.addInstance(geometryId), levels, sphere: g.boundingSphere }; });
+      sealed(mesh).renderOrder = 3;
+      mesh.onBeforeRender = (renderer, scene, camera) => drawList(mesh, items, renderer, camera, { skip: ({ sphere }, away) => (away - sphere.radius) * this.fog > LOST });
       this.add(mesh);
     }
   }
@@ -36,53 +39,81 @@ function strandsOf({ kind, rank, points }, style) {
   return kind === 'road' ? Math.min(18, Math.max(4, Math.round(points.reduce((s, p) => s + p.half, 0) / points.length) + 2)) : style.strands[rank - 1];
 }
 
-function buildBundle(field, paths, style) {
+/** One geometry per tile of land that a line of this kind crosses. */
+function buildBundles(field, paths, style) {
+  const tiles = new Map();
+  for (const path of paths) {
+    const { points: P } = path, tileOf = (i) => `${Math.floor(P[i].x / TILE)},${Math.floor(P[i].z / TILE)}`;
+    for (let from = 0; from < P.length - 1;) {
+      const key = tileOf(from); let to = from + 1;
+      while (to < P.length - 1 && tileOf(to) === key) to++;
+      if (!tiles.has(key)) tiles.set(key, []);
+      tiles.get(key).push({ path, from, to }); from = to; // neighbours share the point where they meet
+    }
+  }
+  return [...tiles.values()].map((runs) => buildBundle(field, runs, style));
+}
+
+/** The index holds every point first, then two coarser drawings of the same strips. */
+function buildBundle(field, runs, style) {
   const T = new THREE.Vector3(), strands = (path) => strandsOf(path, style);
-  let verts = 0, faces = 0;
-  for (const p of paths) { const n = p.points.length, c = strands(p); verts += n * (c * 2 + COLUMNS + 1); faces += (n - 1) * (c + COLUMNS) * 2; }
+  const EVERY = [3, 6];
+  let verts = 0, faces = 0; const far = EVERY.map(() => 0);
+  for (const { path, from, to } of runs) { const n = to - from + 1, c = strands(path); verts += n * (c * 2 + COLUMNS + 1); faces += (n - 1) * (c + COLUMNS) * 2; EVERY.forEach((e, k) => { far[k] += Math.ceil((n - 1) / e) * (c + COLUMNS) * 2; }); }
   // Packed small: these are the longest things in the world.
-  const pos = new Float32Array(verts * 3), side = new Int16Array(verts * 4), run = new Float32Array(verts), data = new Int16Array(verts * 2), idx = new Uint32Array(faces * 3);
-  let v = 0, t = 0;
+  const pos = new Float32Array(verts * 3), side = new Int16Array(verts * 4), run = new Float32Array(verts), data = new Int16Array(verts * 2), idx = new Uint32Array((faces + far[0] + far[1]) * 3);
+  let v = 0, t = 0; const ends = [faces * 3, (faces + far[0]) * 3], levels = [{ start: 0, count: faces * 3, stray: 0 }, { start: ends[0], count: far[0] * 3, stray: 0.55 }, { start: ends[1], count: far[1] * 3, stray: 1.7 }];
   const put = (x, y, z, sx, sz, width, across, along, seed, fade) => { pos.set([x, y, z], v * 3); side.set([sx * ONE, sz * ONE, width * ONE, across * ONE], v * 4); run[v] = along; data.set([seed * ONE, fade * ONE], v * 2); return v++; };
   const quad = (a, b, c, d) => { idx.set([a, b, c, c, b, d], t); t += 6; };
-  for (const path of paths) {
+  /** The same strip between columns `a` and `b` from fewer of its `n` rows, `row` vertices apart. */
+  const sparse = (first, n, row, a, b) => EVERY.forEach((e, k) => { for (let i = 0; i < n - 1; i += e) { const p = first + i * row, q = first + Math.min(i + e, n - 1) * row; idx.set([p + a, q + a, p + b, p + b, q + a, q + b], ends[k]); ends[k] += 6; } });
+  for (const { path, from, to } of runs) {
     const rng = new RNG(hashSeed('line', path.name, path.points.length)), r = path.rank - 1, pts = path.points;
     const along = pts.map((_, i) => T.subVectors(pts[Math.min(i + 2, pts.length - 1)], pts[Math.max(i - 2, 0)]).setY(0).normalize().clone());
     const road = path.kind === 'road', edge = pts.map((p) => (road ? p.half : style.spread[r]));
     const count = strands(path);
     // The light the bundle lies in, drawn first. Its negative seed marks it for the shader and holds the lit share.
-    for (let i = 0; i < pts.length; i++) {
+    const halo = v, n = to - from + 1;
+    for (let i = from; i <= to; i++) {
       const base = v, wide = edge[i] + HALO;
       for (let k = 0; k <= COLUMNS; k++) {
         const u = (k / COLUMNS) * 2 - 1, x = pts[i].x - along[i].z * u * wide, z = pts[i].z + along[i].x * u * wide;
         put(x, field.heightAt(x, z) + style.lift - 0.1, z, 0, 0, 0, u, i * 5, -edge[i] / wide, Math.min(1, Math.min(i, pts.length - 1 - i) / 24));
-        if (k && i < pts.length - 1) { const a = base + k - 1, b = a + COLUMNS + 1; quad(a, b, a + 1, b + 1); }
+        if (k && i < to) { const a = base + k - 1, b = a + COLUMNS + 1; quad(a, b, a + 1, b + 1); }
       }
     }
+    for (let k = 0; k < COLUMNS; k++) sparse(halo, n, COLUMNS + 1, k, k + 1);
     for (let s = 0; s < count; s++) {
       // Wide strands gather in the middle, hairlines stray to the outside.
       const u = count === 1 ? 0 : (s / (count - 1)) * 2 - 1;
       // The two edges of a road run true, so that its width can be read.
       const kerb = road && Math.abs(u) === 1, share = road ? u : Math.sign(u) * Math.pow(Math.abs(u), 1.25), stray = rng.range(-0.25, 0.25) * (kerb ? 0 : 1);
       const width = style.width[r] * (kerb ? 0.7 : Math.abs(u) > 0.72 ? rng.range(0.16, 0.3) : rng.range(0.55, 1.75));
-      const phase = rng.range(0, 6.28), freq = rng.range(0.006, 0.014), seed = rng.next();
-      for (let i = 0; i < pts.length; i++) {
+      const phase = rng.range(0, 6.28), freq = rng.range(0.006, 0.014), seed = rng.next(), first = v;
+      for (let i = from; i <= to; i++) {
         T.copy(along[i]);
         const d = i * 5, o = share * edge[i] + stray + Math.sin(d * freq + phase) * style.weave * (road ? 1 - Math.abs(u) : 0.4 + Math.abs(u));
         const x = pts[i].x - T.z * o, z = pts[i].z + T.x * o, y = field.heightAt(x, z) + style.lift;
         const base = v;
         for (const e of [-1, 1]) put(x, y, z, -T.z * e, T.x * e, width / 2, e, d, seed, Math.min(1, Math.min(i, pts.length - 1 - i) / 24));
-        if (i < pts.length - 1) quad(base, base + 2, base + 1, base + 3);
+        if (i < to) quad(base, base + 2, base + 1, base + 3);
       }
+      sparse(first, n, 2, 0, 1);
     }
   }
-  const g = new THREE.BufferGeometry(), drop = function () { this.array = null; }; // the graphics card has it; no second copy is kept
-  g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), FAR_HALF);
-  g.setAttribute('position', new THREE.BufferAttribute(pos, 3).onUpload(drop));
-  g.setAttribute('aSide', new THREE.BufferAttribute(side, 4, true).onUpload(drop));
-  g.setAttribute('aRun', new THREE.BufferAttribute(run, 1).onUpload(drop));
-  g.setAttribute('aData', new THREE.BufferAttribute(data, 2, true).onUpload(drop));
-  g.setIndex(new THREE.BufferAttribute(idx, 1).onUpload(drop));
+  const g = new THREE.BufferGeometry();
+  g.boundingSphere = new THREE.Box3().setFromArray(pos).expandByScalar(4).getBoundingSphere(new THREE.Sphere());
+  // Where the land rolls, leaving out points sinks a line into it: such stretches stay fine for longer.
+  for (const { path, from, to } of runs) {
+    const y = path.points.slice(from, to + 1).map((q) => field.heightAt(q.x, q.z));
+    EVERY.forEach((e, k) => { for (let i = 0; i < y.length; i++) { const a = i - (i % e), b = Math.min(a + e, y.length - 1), miss = y[i] - (y[a] + ((y[b] - y[a]) * (i - a)) / Math.max(1, b - a)); levels[k + 1].stray = Math.max(levels[k + 1].stray, miss * 1.5); } });
+  }
+  g.userData = { levels };
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('aSide', new THREE.BufferAttribute(side, 4, true));
+  g.setAttribute('aRun', new THREE.BufferAttribute(run, 1));
+  g.setAttribute('aData', new THREE.BufferAttribute(data, 2, true));
+  g.setIndex(new THREE.BufferAttribute(idx, 1));
   return g;
 }
 
@@ -102,7 +133,7 @@ function createLineMaterial(tint) {
         // Light spreads about a metre from each strand, and a few pixels at any distance.
         float reach = w + .9 + min(-mv.z, 900.) * .003; vCore = w / reach;
         vec3 p = position + vec3(aSide.x, 0., aSide.y) * reach;
-        p.y += clamp(-mv.z * .0035, 0., 1.6); // keeps distant strands clear of the ground
+        p.y += clamp(-mv.z * .0035, 0., 5.); // keeps distant strands clear of the ground, both being drawn from fewer points there
         mv = viewMatrix * vec4(p, 1.);
         float f = uFogDensity * .75 * length(mv.xyz); vFog = 1. - exp(-f * f);
         vRay = p - cameraPosition;
