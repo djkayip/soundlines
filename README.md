@@ -16,6 +16,7 @@ npm run dev
 | --- | --- |
 | 1 / 2 / 3 | Flight, cinematic, orbit |
 | W / S or Up / Down | Nose down / up (inverted, like a stick; switch it in the panel) |
+| Drag, second finger | On phones and tablets: fly the way the finger moves; turbo |
 | A / D or Left / Right | Bank and turn |
 | Space (hold) | Turbo |
 | Q / E, Shift | Sink / rise, slow down |

@@ -1,5 +1,6 @@
 import { worldToLonLat } from '../data/projection.js';
 import { DATUM_M, METERS_PER_UNIT, RUINS, VERTICAL } from '../config.js';
+import { touch } from '../core/quality.js';
 import { DECAY, DECAY_PRESETS } from '../ruins/decay.js';
 import { MiniMap } from './MiniMap.js';
 import { DAY_SECONDS, PRESETS } from '../atmosphere/DayCycle.js';
@@ -34,7 +35,7 @@ export class HUD {
         </fieldset>
         <label class="row">Wind<input type="range" name="wind" min="0" max="2.5" step="0.05" value="1"></label>
         <label class="row">Speed<input type="range" name="speed" min="0" max="3" step="0.05" value="1"></label>
-        <label class="check"><input type="checkbox" name="invert">Inverted pitch (W noses down)</label>
+        <label class="check"><input type="checkbox" name="invert">Inverted pitch (${touch ? 'drag up' : 'W'} noses down)</label>
         <form class="row seed"><label for="seed">Seed</label><input id="seed" inputmode="numeric" autocomplete="off"><button type="button" data-new title="Key R">New</button></form>
         <fieldset><legend>Ruins</legend>
           <label class="row">Building size<input type="range" name="size" min="${RUINS.thresholdRange[0] * 100}" max="${RUINS.thresholdRange[1] * 100}" step="1"><output class="size"></output></label>
@@ -54,7 +55,7 @@ export class HUD {
     this.place.innerHTML = '<strong></strong><span></span>';
     this.keys = document.createElement('div');
     this.keys.id = 'keys';
-    this.keys.innerHTML = matchMedia('(pointer: coarse)').matches ? '<span>Drag to steer, second finger for <kbd class="space">Turbo<i></i></kbd></span>' : '<span><kbd>WASD</kbd> or <kbd>Arrows</kbd> to fly</span><span><kbd class="space">Space<i></i></kbd> Turbo</span>';
+    this.keys.innerHTML = touch ? '<span>Drag to steer, second finger for <kbd class="space">Turbo<i></i></kbd></span>' : '<span><kbd>WASD</kbd> or <kbd>Arrows</kbd> to fly</span><span><kbd class="space">Space<i></i></kbd> Turbo</span>';
     this.map = new MiniMap(dataset);
     document.body.append(this.el, this.place, this.keys, this.map.el);
 
@@ -74,8 +75,10 @@ export class HUD {
     $('[name=speed]').oninput = (e) => { rig.speed = +e.target.value; };
     rig.onSpeed = (v) => { $('[name=speed]').value = v; };
     const invert = $('[name=invert]');
-    invert.checked = rig.flight.invert = recall('invert') !== '0';
-    invert.onchange = () => { rig.flight.invert = invert.checked; recall('invert', invert.checked ? '1' : '0'); };
+    // Keys and mouse work like a stick; a finger leads the way it moves. Each remembers its own choice.
+    const wish = touch ? 'invert-touch' : 'invert';
+    invert.checked = rig.flight.invert = (recall(wish) ?? (touch ? '0' : '1')) !== '0';
+    invert.onchange = () => { rig.flight.invert = invert.checked; recall(wish, invert.checked ? '1' : '0'); };
 
     // Time of day. Scrubbing holds the clock; letting go hands it back to the cycle if that was running.
     const { cycle } = world;

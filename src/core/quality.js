@@ -15,6 +15,7 @@ const FULL = { name: 'full', detail: 1, ratio: 1.75, samples: 4, stray: 0.6, sha
 const PHONE = { name: 'phone', detail: 0.45, ratio: 1.3, samples: 2, stray: 0.9, shadowMap: 1536, shadowEvery: 2, bloom: 0.5, glow: 0.5, dust: 1050, sprouts: 0.4, streaks: 0.6 };
 
 const asked = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('quality'); // ?quality=phone | full
-const touch = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
+/** Steered with a finger: a phone or a tablet. */
+export const touch = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
 
 export const quality = { ...(asked === 'phone' || (asked !== 'full' && touch) ? PHONE : FULL) };
