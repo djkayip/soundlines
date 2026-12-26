@@ -20,6 +20,29 @@ function instanced(renderer) {
   return true;
 }
 
+/** How many copies take turns. More are written than frames can be waiting; 1 is only for the self-test. */
+export const turns = { of: 8 };
+
+/**
+ * Small lists written anew every frame must never go into a texture the graphics chip may still be
+ * reading: Safari then waits until all the work queued before it is done, several times in every
+ * frame. So copies take turns, all filled from the same array.
+ */
+export class Turns {
+  constructor(data, width, height, format, type) {
+    this.copies = Array.from({ length: turns.of }, () => new THREE.DataTexture(data, width, height, format, type));
+    this.at = 0;
+  }
+  /** The copy to use now, to be filled from the array as it stands when drawn. */
+  next() {
+    this.at = (this.at + 1) % Math.min(turns.of, this.copies.length);
+    const copy = this.copies[this.at];
+    copy.needsUpdate = true;
+    return copy;
+  }
+  dispose() { for (const copy of this.copies) copy.dispose(); }
+}
+
 /**
  * Writes the draw list of a BatchedMesh by hand: which items are in view, and how finely
  * each is drawn. An item's `levels` are stretches of the index that draw the same vertices,
@@ -57,7 +80,7 @@ export function drawList(mesh, items, renderer, camera, { through = camera, texe
     next += l.copies; spare += (l.copies - 1) * l.count; l.copies = 0;
   }
   for (let i = 0; i < n; i++) data[picked[i].next++] = ids[i];
-  mesh._indirectTexture.needsUpdate = true;
+  mesh._indirectTexture = mesh.lists.next();
   mesh._multiDrawCount = g;
   renderer.info.render.triangles += spare / 3; // three.js counts each command's triangles once
   seen.drawn = n; seen.commands = g;
@@ -77,7 +100,10 @@ export function sealed(mesh) {
   mesh.frustumCulled = mesh.perObjectFrustumCulled = mesh.sortObjects = false;
   mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e4); // or three would work it out from the copies dropped here
   mesh._indirectTexture.dispose();
-  mesh._indirectTexture = new THREE.DataTexture(new Uint32Array(size * size), size, size, THREE.RedIntegerFormat, THREE.UnsignedIntType);
+  mesh.lists = new Turns(new Uint32Array(size * size), size, size, THREE.RedIntegerFormat, THREE.UnsignedIntType);
+  mesh._indirectTexture = mesh.lists.next();
+  const dispose = mesh.dispose;
+  mesh.dispose = function () { this.lists.dispose(); return dispose.call(this); };
   mesh._multiDrawCounts.copies = new Int32Array(mesh._multiDrawCounts.length);
   for (const a of [...Object.values(mesh.geometry.attributes), mesh.geometry.index]) a.onUpload(drop);
   return mesh;

@@ -1,3 +1,5 @@
+import { turns } from '../core/drawList.js';
+
 const ROUNDS = 4, TOGETHER = 4, FRAMES = 2; // rounds over all cases; frames drawn for one reading (one of them with new shadows), readings in one measurement
 
 /**
@@ -28,6 +30,7 @@ export async function selfTest({ renderer, world, post, camera, quality, setRati
     'trees of one triangle': [() => { speck = true; }, () => { speck = false; }],
     'no antialiasing': [() => remake(0, type), () => remake(samples, type)],
     'plain 8-bit colour': [() => remake(samples, 1009), () => remake(samples, type)], // THREE.UnsignedByteType
+    'lists written in place': [() => { turns.of = 1; }, () => { turns.of = 8; }],
     'no new shadows': [() => { quality.shadowEvery = Infinity; world.beat = 0; }, every(shadowEvery)],
     'new shadows every frame': [every(1), every(shadowEvery)],
     'no bloom': [() => { bloom.from = () => {}; }, () => { bloom.from = blur; }],

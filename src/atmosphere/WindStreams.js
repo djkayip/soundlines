@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RNG, hashSeed } from '../core/prng.js';
 import { beyond, clamp } from '../core/math.js';
+import { Turns } from '../core/drawList.js';
 import { quality } from '../core/quality.js';
 import { shared } from '../core/uniforms.js';
 import { CORE, START, WIND_DIR } from '../config.js';
@@ -73,9 +74,9 @@ export class WindStreams extends THREE.Group {
     this.ways = ways; this.phase = { value: 0 };
     const wayMap = floats(ways, KNOTS, RUNNERS);
     this.flocks = [drift, run].filter((f) => f.heads.length).map(({ heads, rand, per }) => {
-      const roster = floats(new Float32Array(heads.length * 8), 2, heads.length); // the flocks in view: where, and which row of `rand`
-      const mesh = new THREE.Mesh(card(), streakMaterial('FLOCK', { uPhase: this.phase, uWays: { value: wayMap }, uRoster: { value: roster }, uRand: { value: floats(Float32Array.from(rand), per, heads.length) }, uPer: { value: Math.round(per * quality.streaks) } }));
-      return { mesh, heads, roster };
+      const list = new Float32Array(heads.length * 8), roster = new Turns(list, 2, heads.length, THREE.RGBAFormat, THREE.FloatType); // the flocks in view: where, and which row of `rand`
+      const mesh = new THREE.Mesh(card(), streakMaterial('FLOCK', { uPhase: this.phase, uWays: { value: wayMap }, uRoster: { value: roster.next() }, uRand: { value: floats(Float32Array.from(rand), per, heads.length) }, uPer: { value: Math.round(per * quality.streaks) } }));
+      return { mesh, heads, list, roster };
     });
     const g = card();
     g.setAttribute('aOrigin', new THREE.InstancedBufferAttribute(origin, 4)); g.setAttribute('aRand', new THREE.InstancedBufferAttribute(rand, 4));
@@ -99,21 +100,21 @@ export class WindStreams extends THREE.Group {
   update(dt, camera) {
     this.phase.value += dt * (0.25 + shared.uWind.value * 1.1);
     frustum.setFromProjectionMatrix(view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
-    for (const { mesh, heads, roster } of this.flocks) {
-      const list = roster.image.data;
+    for (const { mesh, heads, list, roster } of this.flocks) {
       let n = 0;
       heads.forEach((head, row) => {
         this.#middle(head, ball.center);
         if (ball.center.distanceTo(camera.position) - ball.radius > SIGHT || !frustum.intersectsSphere(ball)) return;
         list.set(head, n * 8); list[n * 8 + 4] = row; n++;
       });
-      roster.needsUpdate = true;
+      mesh.material.uniforms.uRoster.value = roster.next();
       mesh.geometry.instanceCount = n * mesh.material.uniforms.uPer.value; mesh.visible = n > 0;
     }
   }
 
   dispose() {
-    for (const { geometry, material } of [...this.flocks.map((f) => f.mesh), this.motes]) { for (const k of ['uWays', 'uRoster', 'uRand']) material.uniforms[k]?.value.dispose(); geometry.dispose(); material.dispose(); }
+    for (const { roster } of this.flocks) roster.dispose();
+    for (const { geometry, material } of [...this.flocks.map((f) => f.mesh), this.motes]) { for (const k of ['uWays', 'uRand']) material.uniforms[k]?.value.dispose(); geometry.dispose(); material.dispose(); }
   }
 }
 const frustum = new THREE.Frustum(), view = new THREE.Matrix4(), ball = new THREE.Sphere(new THREE.Vector3(), 125);
