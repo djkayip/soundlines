@@ -6,11 +6,12 @@ import { beyond, clamp } from '../core/math.js';
 import { quality } from '../core/quality.js';
 import { shared } from '../core/uniforms.js';
 import { GLSL_GLOW } from '../atmosphere/GlowField.js';
+import { addLevels, drawList, sealed } from '../core/drawList.js';
 import { mist } from '../atmosphere/mist.js';
 import { WORLD, CORE, FAR_HALF, CELL, FACET_LINE, SUN_DIR } from '../config.js';
 
 const CHUNK = 65; // raster cells per chunk side
-const MASSIF = 3250; // metres to a tile of hills; the far mountains make four
+const MASSIF = 1300; // metres to a tile of hills, three times that for the far mountains: small enough to leave out what a narrow screen does not show
 const HUG = 0.35;    // metres by which ground drawn coarsely from afar may miss the true ground, plus what the tracks rise with distance
 
 export class Terrain extends THREE.Group {
@@ -56,24 +57,26 @@ export class Terrain extends THREE.Group {
     this.ground.add(land);
   }
 
-  /** Near and far mountains, in tiles so that those behind the visitor are not drawn. */
+  /** Near and far mountains, in tiles so that those out of view are not drawn; one draw call for all. */
   #buildMountains(field) {
     const tiles = new Map(), tile = (key) => tiles.get(key) ?? tiles.set(key, { pos: [], col: [] }).get(key);
     this.#facets(field.facets, (x, z) => tile(`${Math.floor(x / MASSIF)},${Math.floor(z / MASSIF)}`), (x, z) => field.groundAt(x, z));
-    this.#facets(field.far, (x, z) => tile(`far ${x > 0},${z > 0}`));
-    const group = new THREE.Group(), material = createMountainMaterial();
-    for (const { pos, col } of tiles.values()) {
-      const g = new THREE.BufferGeometry();
+    this.#facets(field.far, (x, z) => tile(`far ${Math.floor(x / MASSIF / 3)},${Math.floor(z / MASSIF / 3)}`));
+    const count = [...tiles.values()].reduce((n, { pos }) => n + pos.length / 3, 0), mesh = new THREE.BatchedMesh(tiles.size, count, count, createMountainMaterial());
+    const items = [...tiles.values()].map(({ pos, col }) => {
+      const g = new THREE.BufferGeometry(), n = pos.length / 3;
       g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
       g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
       g.computeVertexNormals(); g.computeBoundingSphere();
-      for (const a of Object.values(g.attributes)) a.onUpload(function () { this.array = null; });
-      const mesh = new THREE.Mesh(g, material);
-      mesh.receiveShadow = true;
-      group.add(mesh);
-    }
-    group.name = 'mountains';
-    return group;
+      g.setIndex(new THREE.BufferAttribute(Uint32Array.from({ length: n }, (_, i) => i), 1)); // every facet has its own corners
+      g.userData.levels = [{ start: 0, count: n, stray: 0 }];
+      const { geometryId, levels } = addLevels(mesh, g);
+      return { id: mesh.addInstance(geometryId), levels, sphere: g.boundingSphere };
+    });
+    sealed(mesh).receiveShadow = true;
+    mesh.onBeforeRender = (renderer, scene, camera) => drawList(mesh, items, renderer, camera);
+    mesh.name = 'mountains';
+    return mesh;
   }
 
   #facets({ positions: P, peak, tris }, tileAt, floorAt = () => Infinity) {

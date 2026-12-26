@@ -24,6 +24,7 @@ vec4 aGene;    // torsion, lean offset, phase, sway
 vec4 aMotion;  // twist, pulse, coil, sweep: how this species moves
 float aTempo;  // its own pace: a giant takes its time, a sapling is quick
 mat4 treeMatrix;
+mat3 rocked; float torsion; // worked out once for a vertex and its normal
 vec4 treeData(float batch, int k){ return texelFetch(uTrees, ivec2(k, int(batch)), 0); }
 float now(){ return uTime * aTempo; }
 float windy(){ return .45 + .55 * min(uWind, 1.8); }
@@ -41,7 +42,7 @@ float floraTorsion(){ return aGene.x * aFlex.x + aMotion.x * windy() * sin(now()
 vec3 floraDeform(vec3 p){
   float h = aFlex.x, h2 = h * h, ph = aGene.z, air = windy();
   if (aHinge.w > .5) { // discs, stems and caps
-    p = aHinge.xyz + floraRock() * (p - aHinge.xyz);
+    p = aHinge.xyz + rocked * (p - aHinge.xyz);
     p.y += h * 1.5 * sin(now() * .55 - h * 3.2 + ph * 1.7); // the stack breathes
   }
   // Pulse: swells and gathers like a jellyfish, the crown a beat behind the root.
@@ -53,7 +54,7 @@ vec3 floraDeform(vec3 p){
   // Sweep: limbs open and fold like a conductor's arms.
   float arc = aMotion.w * air * (sin(now() * .9 + ph + p.x * .05) + .4 * sin(now() * 1.7 + ph * 2.1 - p.z * .06));
   p.xz *= 1. + arc * h; p.y -= abs(arc) * length(p.xz) * h * .35;
-  p = floraTwist(p, floraTorsion());
+  p = floraTwist(p, torsion);
   p.x += aGene.y * h2;
   vec2 base = treeMatrix[3].xz;
   vec3 w = vec3(uWindDir.x, 0., uWindDir.y);
@@ -68,7 +69,8 @@ vec3 floraDeform(vec3 p){
 }`;
 const LOAD = /* glsl */`#include <batching_vertex>
   float treeId = getIndirectIndex(gl_DrawID); treeMatrix = batchingMatrix;
-  aGene = treeData(treeId, 0); aMotion = treeData(treeId, 4); aTempo = treeData(treeId, 5).z;`;
+  aGene = treeData(treeId, 0); aMotion = treeData(treeId, 4); aTempo = treeData(treeId, 5).z;
+  torsion = floraTorsion(); if (aHinge.w > .5) rocked = floraRock();`;
 
 const animate = (sh, trees) => {
   for (const k of ['uTime', 'uWind', 'uWindDir']) sh.uniforms[k] = shared[k];
@@ -87,7 +89,7 @@ export function createFloraMaterial(trees) {
         centroid varying vec3 vFrontC, vBackC; varying vec2 vSt; varying vec2 vLife; varying vec3 vPlace, vPlaceN;
         varying vec4 vStyle, vSignature; varying vec2 vRhythm; varying vec3 vBody; ${PARS}`)
       .replace('#include <batching_vertex>', LOAD)
-      .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = floraTwist(aHinge.w > .5 ? floraRock() * normal : normal, floraTorsion());')
+      .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = floraTwist(aHinge.w > .5 ? rocked * normal : normal, torsion);')
       .replace('#include <begin_vertex>', `vec3 transformed = floraDeform(position);
         vec4 tint = treeData(treeId, 1);
         vFrontC = mix(aFront * tint.rgb, vec3(1.02, .95, .98), tint.w);
@@ -109,8 +111,10 @@ export function createFloraMaterial(trees) {
         diffuseColor.rgb = gl_FrontFacing ? vFrontC : vBackC;
         // Long bristle marks running with the stroke; faded out before they can alias.
         float bristleFade = 1. - smoothstep(.25, 1.2, fwidth(vSt.y) * 5.);
-        float bristle = fNoise(vec2(vSt.x * .16, vSt.y * 5.)) * .65 + fNoise(vec2(vSt.x * .4, vSt.y * 13.)) * .35 - .5;
-        diffuseColor.rgb *= 1. + bristle * vStyle.x * 2.4 * bristleFade;
+        if (bristleFade > .005) {
+          float bristle = fNoise(vec2(vSt.x * .16, vSt.y * 5.)) * .65 + fNoise(vec2(vSt.x * .4, vSt.y * 13.)) * .35 - .5;
+          diffuseColor.rgb *= 1. + bristle * vStyle.x * 2.4 * bristleFade;
+        }
         float bodyPx = max(length(dFdx(vBody)), length(dFdy(vBody))), inlay = 0.;
         if (vStyle.w > .5) {
           vec2 mark = floraMarks(vStyle.w, vBody, bodyPx) * clamp((fract(vStyle.w) - .05) * 2.5, 0., 1.); inlay = mark.y;

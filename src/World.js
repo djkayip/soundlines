@@ -28,7 +28,7 @@ export class World {
     this.field = new HeightField(dataset);
     this.terrain = new Terrain(this.field);
     this.lines = new Soundlines(this.field);
-    this.scene.add(this.terrain, this.lines);
+    this.scene.add(still(this.terrain), still(this.lines));
     this.visibility = new Map();
     this.time = 0;
 
@@ -56,7 +56,7 @@ export class World {
     if (!stands || turn !== this.turn) { ruins.dispose(); return false; }
     if (this.ruins) { this.scene.remove(this.ruins); this.ruins.dispose(); }
     this.ruins = ruins;
-    this.scene.add(ruins);
+    this.scene.add(still(ruins));
     return true;
   }
 
@@ -88,14 +88,15 @@ export class World {
     this.wind = new WindStreams(seed, this.forest.trees, this.field, (x, z) => this.surfaceAt(x, z, 1e4));
     this.creatures = new Creatures(seed, this.field, (x, z) => this.surfaceAt(x, z, 1e4));
     this.scene.add(this.sky, this.forest, this.undergrowth, this.rocks, this.rings, this.wind, this.creatures);
+    for (const layer of [this.sky, this.forest, this.undergrowth, this.rocks, this.rings, this.wind, this.creatures]) still(layer);
     for (const [layer, on] of this.visibility) this.setLayer(layer, on);
   }
 
-  /** Call each frame before the scene: asks for new shadows, and draws the light the trees cast, each only as often as `quality` says. */
+  /** Call each frame before the scene: asks for new shadows, and draws the light the trees cast. */
   castLight(renderer) {
-    const { shadowEvery, glowEvery } = quality, beat = this.beat = (this.beat ?? -1) + 1;
-    renderer.shadowMap.needsUpdate = beat % shadowEvery === 0;
-    if (this.poolsStale) { this.glow.setPools(this.forest.pools()); this.poolsStale = false; } else if (beat % glowEvery !== glowEvery - 1) return;
+    const beat = this.beat = (this.beat ?? -1) + 1;
+    renderer.shadowMap.needsUpdate = true;
+    if (this.poolsStale) { this.glow.setPools(this.forest.pools()); this.poolsStale = false; } else if (beat % quality.glowEvery) return;
     this.glow.render(renderer);
   }
 
@@ -140,6 +141,8 @@ export class World {
     this.sun.position.copy(focus).addScaledVector(this.cycle.lightDir, 2200);
   }
 }
+/** What moves here moves in shaders: a thousand meshes need no new matrix every frame. */
+const still = (layer) => { layer.updateMatrixWorld(true); layer.traverse((o) => { o.matrixAutoUpdate = false; }); return layer; };
 const solid = { over: 0, under: 0 };
 const fwd = new THREE.Vector3(), focus = new THREE.Vector3(), local = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), ORIGIN = new THREE.Vector3();
 const basis = new THREE.Matrix4(), inverse = new THREE.Matrix4();

@@ -61,7 +61,7 @@ const sampler = ({ x0, z0, step, nx, nz, data }) => (x, z) => {
   return (data[k] * (1 - a) + data[k + 1] * a) * (1 - b) + (data[k + nx] * (1 - a) + data[k + nx + 1] * a) * b;
 };
 
-/** @param {{genome, decay, ground, room, voxel:number, tolerance:number}} job  `ground` and `room` are height grids in the ruin's frame */
+/** @param {{genome, decay, ground, room, voxel:number, tolerance:number, steps?:number[]}} job  `steps`: cells of the coarser drawings, in voxels; `ground` and `room` are height grids in the ruin's frame */
 export function sculpt(job) {
   const { genome: g, decay } = job, lie = sampler(job.ground), room = sampler(job.room), f = assemble(g, decay, { lie, room }, job.voxel);
   const spread = 12 + 0.55 * decay.collapse * g.H + decay.burial * 40, G = job.ground;
@@ -71,7 +71,7 @@ export function sculpt(job) {
     max: [Math.min(G.x0 + (G.nx - 1) * G.step, Math.max(f.box.max[0], g.L / 2 + spread)) + 1, f.box.max[1] + 2, Math.min(G.z0 + (G.nz - 1) * G.step, Math.max(f.box.max[2], g.W / 2 + spread)) + 1],
   };
   const { cells, tris } = contour(f, box, job);
-  return withLevels(finish(f, cells, standing(cells, tris, lie), lie), job.voxel);
+  return withLevels(finish(f, cells, standing(cells, tris, lie), lie), job.voxel, job.steps);
 }
 
 /** Drop what hangs in the air after a collapse, and what the ground hides anyway. */
@@ -144,10 +144,11 @@ function bricks(f) {
   return (p) => fine(p[0], p[1], p[2]);
 }
 
-/** The index holds the full mesh first, then two or three coarser drawings of it for ruins far away. */
-function withLevels(mesh, voxel) {
+/** The index holds the full mesh first, then a few coarser drawings of it for ruins far away. */
+function withLevels(mesh, voxel, steps = [2.2, 4.5, 9]) {
   const levels = [{ start: 0, count: mesh.index.length, stray: 0 }], parts = [mesh.index];
-  for (const cell of [2.2 * voxel, 4.5 * voxel, 9 * voxel]) {
+  for (const step of steps) {
+    const cell = step * voxel;
     const idx = coarser(mesh, cell), last = levels.at(-1);
     if (idx.length > last.count * 0.75) continue;
     levels.push({ start: last.start + last.count, count: idx.length, stray: cell * 0.75 }); parts.push(idx);

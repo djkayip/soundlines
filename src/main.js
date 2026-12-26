@@ -82,6 +82,8 @@ async function start() {
     frame(0); await selfTest({ renderer, world, post, camera, quality, setRatio: (share) => setRatio(share, 0) });
     return;
   }
+  const gl = renderer.getContext(), pixel = new Uint8Array(4);
+  await pace.measure(() => { frame(0); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel); });
   let last = performance.now();
   renderer.setAnimationLoop((now) => {
     const ms = now - last;
@@ -92,7 +94,7 @@ async function start() {
     readout?.note(ms, performance.now() - from, { pace, canvas: renderer.domElement, render: renderer.info.render, forest: world.forest });
   });
   veil.classList.add('gone');
-  if (import.meta.env.DEV) window.soundlines = { renderer, world, rig, post, camera, dataset, frame, THREE };
+  if (import.meta.env.DEV) window.soundlines = { renderer, world, rig, post, camera, dataset, frame, quality, THREE };
 }
 
 start().catch((err) => {

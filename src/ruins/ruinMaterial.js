@@ -43,9 +43,10 @@ export function createRuinMaterial({ erosion, overgrowth }) {
         }
         // Packed rubble on one plane: x = how dark the gaps are, y = how much each piece varies.
         vec2 rubble(vec2 q, float px) {
-          vec2 big = stones(q / 2.2), small = stones(q / .55 + 7.);
-          return vec2(.2 * (1. - smoothstep(.0, .22, big.x)) * seen(1.1, px) + .26 * (1. - smoothstep(.0, .3, small.x)) * seen(.32, px),
-            (big.y - .5) * .42 * seen(2.2, px) + (small.y - .5) * .34 * seen(.55, px));
+          vec2 heap = vec2(0.); // sizes too small to be seen from here are not worked out at all
+          if (px < 1.32) { vec2 big = stones(q / 2.2); heap += vec2(.2 * (1. - smoothstep(.0, .22, big.x)) * seen(1.1, px), (big.y - .5) * .42 * seen(2.2, px)); }
+          if (px < .33) { vec2 small = stones(q / .55 + 7.); heap += vec2(.26 * (1. - smoothstep(.0, .3, small.x)) * seen(.32, px), (small.y - .5) * .34 * seen(.55, px)); }
+          return heap;
         }`)
       .replace('#include <color_fragment>', /* glsl */`#include <color_fragment>
         vec3 n = normalize(vFace), p = vRuin; vec3 dp = fwidth(p); float px = max(dp.x, max(dp.y, dp.z)), wall = 1. - smoothstep(.6, .86, abs(n.y));
@@ -73,22 +74,22 @@ export function createRuinMaterial({ erosion, overgrowth }) {
           vary = mix(.0, .32 * (smoothstep(.0, w, s) * (1. - smoothstep(.55 - w * .5, .55 + w * .5, s)) - .5), 1. - smoothstep(.35, .9, w)); mark = .06 + .22 * seam(v, 2.4, .09, px);
         } else if (vKind > 5.5) mark = .1;
         float raw = max(core, step(4.5, vKind) * step(vKind, 5.5));
-        if (raw > .01) { // the inside of a wall: packed rubble, bedded in rough layers
+        if (raw > .01 && px < 1.32) { // the inside of a wall: packed rubble, bedded in rough layers
           // Blend the drawings of the two planes, never their coordinates: those would fold into a maze.
           vec2 heap = wall < .99 ? rubble(p.xz, px) : vec2(0.), face = wall > .01 ? rubble(vec2(u, v * 1.35), px) : vec2(0.), r = mix(heap, face, wall);
           float bed = slNoise(vec2(u * .16 + v * .05, v * .9)) - .5;
           mark = mix(mark, r.x, raw); vary = mix(vary, r.y + bed * .26 * wall * seen(1.1, px), raw);
-        }
+        } else { mark *= 1. - raw; vary *= 1. - raw; }
 
         // Here and there a doorway a person could walk through, 1.1 m wide and 2.3 m high, under a pale lintel.
-        if (vKind < 1.5 && wall > .9 && raw < .5) {
+        if (vKind < 1.5 && wall > .9 && raw < .5 && px < .66) {
           vec2 cell = vec2(floor(u / 9.6), floor(v / 7.7)), at = vec2(u, v) - (cell + vec2(.3 + .4 * slHash(cell + 4.), 0.)) * vec2(9.6, 7.7);
           float there = step(.74, slHash(cell * 1.7 + 2.)) * seen(1.1, px), arch = 1.75 + sqrt(max(0., .3 - at.x * at.x));
           float open = (1. - smoothstep(.55, .55 + px, abs(at.x))) * smoothstep(.1 - px, .1, at.y) * (1. - smoothstep(arch, arch + px, at.y));
           float jamb = (1. - smoothstep(.85, .85 + px, abs(at.x))) * smoothstep(.0 - px, .0, at.y) * (1. - smoothstep(2.65, 2.65 + px, at.y));
           vary += .16 * there * jamb * (1. - open); mark = mix(mark, .82, there * open);
         }
-        vary += (slNoise(vec2(u, v) * 7.) - .5) * .12 * seen(.15, px); // grit, for whoever comes close
+        if (px < .09) vary += (slNoise(vec2(u, v) * 7.) - .5) * .12 * seen(.15, px); // grit, for whoever comes close
 
         vec3 deep = diffuseColor.rgb * vec3(.56, .55, .64), bare = diffuseColor.rgb * vec3(.86, .66, .58) * .9;
         vec3 body = mix(diffuseColor.rgb, deep, tone);

@@ -62,9 +62,9 @@ export function drawList(mesh, items, renderer, camera, { through = camera, texe
   let n = 0, g = 0;
   for (const item of items) {
     if (item.shown === false) continue;
-    const { center: c, radius } = item.sphere, away = Math.hypot(c.x - x, c.y - y, c.z - z);
+    const { center: c, radius } = item.sphere, dx = c.x - x, dy = c.y - y, dz = c.z - z, away = Math.sqrt(dx * dx + dy * dy + dz * dz); // Math.hypot is many times slower
     if (skip?.(item, away) || !frustum.intersectsSphere(item.sphere)) continue;
-    const { levels } = item, loose = Math.max((quality.stray * Math.max(1, away - radius)) / perMetre, texel * 0.7) / (item.scale ?? 1);
+    const { levels } = item, loose = Math.max((quality.stray * Math.max(1, away - radius)) / perMetre, texel * quality.shade) / (item.scale ?? 1);
     let k = levels.length - 1;
     while (k && levels[k].stray > loose) k--;
     const level = share ? levels[k] : { ...levels[k], copies: 0 };

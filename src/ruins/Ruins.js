@@ -69,7 +69,7 @@ export class Ruins extends THREE.Group {
       g.userData.levels = m.levels; g.computeBoundingSphere();
       const { geometryId, levels } = addLevels(this.mesh, g), id = this.mesh.addInstance(geometryId), tones = STONE[r.genome.style];
       this.mesh.setMatrixAt(id, r.matrix);
-      Object.assign(r, { id, levels, sphere: g.boundingSphere.clone().applyMatrix4(r.matrix) });
+      Object.assign(r, { id, levels, scale: 1 / quality.hewn, sphere: g.boundingSphere.clone().applyMatrix4(r.matrix) });
       this.mesh.setColorAt(id, C(tones[r.genome.seed % tones.length], 0.86).multiplyScalar(1 + 0.05 * r.genome.shade));
     });
     this.mesh.castShadow = this.mesh.receiveShadow = true;
@@ -117,7 +117,7 @@ export class Ruins extends THREE.Group {
       room[j * nx + i] = Math.max(0, Math.min(f.distToTrack(p.x, p.z), f.distToWater(p.x, p.z)) - LINE_MARGIN + 2);
     }
     const grid = (data) => ({ x0, z0, step: GRID, nx, nz, data }), fine = this.detail >= 1;
-    return { genome, decay: this.decay, ground: grid(ground), room: grid(room), voxel: (fine ? 1.5 : 2.2) * (genome.style === 'shell' ? 0.86 : 1), tolerance: fine ? 0.09 : 0.2 };
+    return { genome, decay: this.decay, ground: grid(ground), room: grid(room), voxel: (fine ? 1.5 : 2.2) * (genome.style === 'shell' ? 0.86 : 1), tolerance: fine ? 0.09 : 0.2, ...(fine ? {} : { steps: [1.5, 2.2, 4.5, 9] }) };
   }
 
   /** Level to build at: the mean of the ground below. */

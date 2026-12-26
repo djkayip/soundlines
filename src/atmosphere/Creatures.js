@@ -27,9 +27,9 @@ export class Creatures extends THREE.InstancedMesh {
     const [ox, oz] = lonLatToWorld(START.lon, START.lat), roads = field.paths.filter((p) => p.kind === 'road'), close = roads.map((p) => ({ points: p.points.filter((q) => Math.hypot(q.x - ox - 560, q.z - oz + 20) < 330) })).filter((p) => p.points.length), near = close.length ? close : roads;
     this.phases = phase; this.aPhase = geometry.attributes.aPhase;
     this.flights = Array.from({ length: PODS }, (_, n) => {
-      const { curve, length } = route(rng, n < HOME ? near : roads, surface, n < HOME ? LOW : HEIGHT), speed = rng.range(...SPEED), offset = rng.next();
+      const { curve, length } = route(rng, n < HOME ? near : roads, surface, n < HOME ? LOW : HEIGHT), speed = rng.range(...SPEED), offset = rng.next(), way = new Float32Array(curve.getSpacedPoints(Math.ceil(length / 6)).flatMap((q) => [q.x, q.y, q.z])); // a point every 6 m: far quicker to look up than the curve
       // The others follow the leader, a little behind and to alternate sides.
-      return Array.from({ length: POD }, (_, k) => ({ curve, length, speed, offset: offset - (k * rng.range(12, 19)) / length, side: k ? (k % 2 ? 1 : -1) * rng.range(9, 16) : 0, scale: (k ? rng.range(SIZE[0], SIZE[1] * 0.9) : SIZE[1]) / LENGTH }));
+      return Array.from({ length: POD }, (_, k) => ({ way, length, speed, offset: offset - (k * rng.range(12, 19)) / length, side: k ? (k % 2 ? 1 : -1) * rng.range(9, 16) : 0, scale: (k ? rng.range(SIZE[0], SIZE[1] * 0.9) : SIZE[1]) / LENGTH }));
     }).flat();
   }
 
@@ -40,7 +40,7 @@ export class Creatures extends THREE.InstancedMesh {
       f.matrix ??= new THREE.Matrix4();
       if (f.last && (this.beat + i) % 6 && f.last.distanceTo(camera.position) > 1100) return;
       const at = (d) => (((f.offset + (time * f.speed + d) / f.length) % 1) + 1) % 1;
-      f.curve.getPointAt(at(0), p); f.curve.getPointAt(at(9), ahead); f.curve.getPointAt(at(36), far);
+      along(f.way, at(0), p); along(f.way, at(9), ahead); along(f.way, at(36), far);
       // Bank into the turn.
       const h1 = Math.atan2(ahead.x - p.x, ahead.z - p.z), h2 = Math.atan2(far.x - ahead.x, far.z - ahead.z), turn = Math.atan2(Math.sin(h2 - h1), Math.cos(h2 - h1));
       beside.set(Math.cos(h1), 0, -Math.sin(h1)).multiplyScalar(f.side);
@@ -134,4 +134,10 @@ function gliderMaterial() {
         transformed.y += cos(uTime * 2. + aPhase + position.z * .6) * aFlex.y * aFlex.y * .8;`);
   };
   return mat;
+}
+
+/** The place a share `u` of the way round. */
+function along(way, u, out) {
+  const at = u * (way.length / 3 - 1), i = Math.min(Math.floor(at), way.length / 3 - 2) * 3, k = at - i / 3;
+  return out.set(way[i] + (way[i + 3] - way[i]) * k, way[i + 1] + (way[i + 4] - way[i + 1]) * k, way[i + 2] + (way[i + 5] - way[i + 2]) * k);
 }

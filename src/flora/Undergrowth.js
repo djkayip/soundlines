@@ -10,7 +10,6 @@ import { GLSL_GLOW } from '../atmosphere/GlowField.js';
 import { mist } from '../atmosphere/mist.js';
 
 const FORMS = 5, TILE = 400, FIELD_COUNT = 78000, VIEW = 820;
-const PLAIN = 560; // from here on a tile of shards wears the forms with half the facets
 const SPROUTS = 370000, NURSERY = 200, NEAR = 230; // plants of 10 cm to 1 m: how many, size of their tiles, and the distance by which they have shrunk away
 
 /**
@@ -133,7 +132,7 @@ export class Undergrowth extends THREE.Group {
       const d = Math.hypot(m.userData.center.x - camera.position.x, m.userData.center.z - camera.position.z);
       if (m.userData.sprout) { m.visible = Math.hypot(d, above) < NEAR + NURSERY * 0.71; continue; }
       m.visible = Math.hypot(d, above) < Math.min(quality.dust, VIEW + Math.max(0, camera.position.y) * 1.5);
-      m.castShadow = d < 360; m.geometry = m.userData.forms[Math.hypot(d, above) > PLAIN ? 1 : 0];
+      m.castShadow = Math.hypot(d, above) < quality.cast; m.geometry = m.userData.forms[Math.hypot(d, above) > quality.plain ? 1 : 0];
     }
   }
 
