@@ -36,12 +36,12 @@ export const SEEDS = { count: 36, home: 7 };
 
 /** What moves the seeds (`seedPhysics.js`), for a mass of 1: metres and seconds. */
 export const SEED_FORCES = {
-  pull: 38, field: 22,                       // the visitor's magnet: m/s² at its pole, and metres at which half of that is left
+  pull: 28, field: 24,                       // the visitor's magnet: m/s² at its pole, and metres at which half of that is left
   swirl: 2.5,                                // rad/s by which its field bends a way, near the pole
-  eddy: 1.1, squeeze: 2.8,                   // 1/s by which it slows what moves against it, and what slips out sideways close by
+  squeeze: 2.8,                              // 1/s by which it slows what slips out sideways, close by
   along: 0.16, across: 0.8,                  // 1/s by which air slows a seed, moving along its length and across it
   breeze: 2, gust: 6,                        // m/s
-  tether: { spring: 0.9, holds: 6.5, most: 14 }, // what keeps a seed at its place: m/s² per metre, metres at which it gives way, most m/s²
+  tether: { spring: 0.9, holds: 5, most: 14 }, // what keeps a seed at its place: m/s² per metre, metres at which it gives way, most m/s²
 };
 
 /** Ruins: which buildings survive as monuments, and how far apart they stand. */

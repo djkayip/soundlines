@@ -47,6 +47,7 @@ export class SeedSystem extends THREE.Group {
     g.setAttribute('aTone', each(3)); g.setAttribute('aLife', each(3));
     this.pods = new THREE.InstancedMesh(g, podMaterial(), n);
     this.pods.instanceMatrix.setUsage(THREE.DynamicDrawUsage); this.pods.frustumCulled = false; this.pods.count = 0;
+    this.pods.castShadow = this.pods.receiveShadow = true; this.pods.customDepthMaterial = podShadow();
     this.motes = new Motes(n * 2 + 420);
     this.sparks = []; // those in the air: { age, life, space, at, way, size, tone }
     this.eye = { position: new THREE.Vector3(), from: new THREE.Vector3(), right: new THREE.Vector3(), up: new THREE.Vector3(), ahead: new THREE.Vector3(), span: 1 };
@@ -73,7 +74,7 @@ export class SeedSystem extends THREE.Group {
       const id = `${seed}-${i}`, color = signature(t), tone = C(color, 0.8), peak = Math.max(tone.r, tone.g, tone.b);
       for (const k of ['r', 'g', 'b']) tone[k] = Math.max(tone[k], peak * 0.04);
       tone.multiplyScalar(Math.min(1, 0.34 / (tone.r * 0.25 + tone.g * 0.6 + tone.b * 0.15))); // pale ones must not dazzle
-      const phase = rng.next() * 6.283, size = rng.range(5, 6.4), spin = rng.range(0.25, 0.5) * rng.sign(), body = seedBody(at, phase > 3.1 ? 1 : -1, spin);
+      const phase = rng.next() * 6.283, size = rng.range(5, 6.4), spin = rng.range(0.25, 0.5) * rng.sign(), body = seedBody(at, phase > 3.1 ? 1 : -1, spin, size * 0.56, this.field.heightAt(at.x, at.z));
       return {
         id, speciesId: t.species.id, color, parent: { seed: t.genome.seed, genes: t.genome.genes, x: t.site.x, z: t.site.z }, originPos: at, position: body.at, body,
         state: this.gathered.has(id) ? 'collected' : 'idle',
@@ -121,18 +122,18 @@ export class SeedSystem extends THREE.Group {
       const { body } = s, away = s.position.distanceTo(eye.position), close = s.position.distanceTo(pole);
       if (body.loose !== (s.state === 'attracting')) { // it has torn loose, or was left behind and drifts home
         s.state = body.loose ? 'attracting' : 'idle'; body.look = 0;
-        (body.loose ? this.onLeave : this.onReturn)?.(i);
       }
-      if (body.loose && close < 2.3) { this.#gather(s); return; }
-      const size = s.size * clamp((close - 1.6) / 9) ** 0.75, calm = 1 - body.wake; // it keeps its size, so it looms as it comes, and is taken in only at the last
-      const light = lerp(0.8 + 0.25 * Math.sin((time / s.breath) * 6.283 + s.phase), 1.7, body.wake * smoothstep(0.1, 1, body.near));
+      if (body.caught) { this.onMove?.(i, s.position, 0); this.#gather(s); return; }
+      const size = s.size * clamp((close - 0.5) / 7) ** 0.6, calm = 1 - body.free; // it keeps its size, so it looms as it comes, and is taken in only at the last
+      const light = lerp(0.8 + 0.25 * Math.sin((time / s.breath) * 6.283 + s.phase), 1.7, body.free * smoothstep(0.1, 1, body.near));
       const thread = calm * smoothstep(BEAM.from, BEAM.from + 90, away) * smoothstep(BEAM.to, BEAM.to * 0.7, away);
       if (thread > 0.01) motes.put(point.copy(s.position).setY(s.position.y + s.size * 0.8), 0.12, s.tone, thread * lerp(1, 0.6, night), BEAM.tall * (0.2 + 0.8 * calm));
-      ball.center.copy(s.position); ball.radius = 6;
+      ball.center.copy(s.position); ball.radius = away < 160 ? 40 : 6; // one out of view may still cast its shadow into it
+      if (body.loose || body.free > 0.01) this.onMove?.(i, s.position, Math.max(0, 0.5 + 0.5 * body.free)); // its light on the ground goes with it
       if (away > FAR || !frustum.intersectsSphere(ball)) return;
       pods.setMatrixAt(n, matrix.compose(s.position, body.facing, scale.setScalar(size)));
-      s.tone.toArray(aTone.array, n * 3); aLife.array.set([s.phase, body.wake * (0.5 + 0.5 * body.near), light], n * 3); n++;
-      motes.put(s.position, size * lerp(0.95, 1.25, night), s.tone, Math.min(light, 1.15) * lerp(0.6, 0.5, night) * lerp(0.2, 1, calm)); // faint enough for its form to be read
+      s.tone.toArray(aTone.array, n * 3); aLife.array.set([s.phase, body.free * (0.5 + 0.5 * body.near), light], n * 3); n++;
+      motes.put(s.position, size * 1.25, s.tone, Math.min(light, 1.15) * 0.5 * Math.max(night, 0.6 * smoothstep(150, 500, away)) * lerp(0.35, 1, calm)); // a glow in the dark, or far off; by day and near there is only the thing itself
     });
     pods.count = n; pods.visible = n > 0;
     pods.instanceMatrix.needsUpdate = aTone.needsUpdate = aLife.needsUpdate = n > 0;
@@ -144,10 +145,7 @@ export class SeedSystem extends THREE.Group {
       if (o.age < 0) continue;
       const t = o.age / o.life, out = 1 - Math.exp(-3.4 * o.age); // bursts forth, then hangs
       point.copy(o.at).addScaledVector(o.way, out);
-      if (o.mine) { // travels with the visitor: x and y across the view, z ahead
-        const swirl = o.mine * out * 0.9, c = Math.cos(swirl), k = Math.sin(swirl), { x, y, z } = point;
-        point.copy(eye.position).addScaledVector(eye.right, x * c - y * k).addScaledVector(eye.up, x * k + y * c + 0.16 * o.age * o.age).addScaledVector(eye.ahead, z);
-      } else point.y += 0.5 * o.age;
+      point.y += 0.4 * o.age * o.age;
       motes.put(point, -o.size * (1 - 0.6 * t), o.tone, smoothstep(0, 0.06, t) * (1 - t) ** 1.4 * (0.75 + 0.25 * Math.sin(o.age * 17 + o.size * 900)));
     }
     this.sparks.length = kept;
@@ -158,11 +156,13 @@ export class SeedSystem extends THREE.Group {
   #around({ x, z }) { return this.trees.filter((t) => Math.hypot(t.position.x - x, t.position.z - z) < t.foot + 90).map((t) => ({ x: t.position.x, z: t.position.z, r: t.foot, top: t.position.y + t.height })); }
 
   #gather(s) {
+    const { eye } = this;
     s.state = 'collected'; this.gathered.add(s.id);
     // Sparks set out in the order of a sunflower's florets.
     for (let k = 0; k < SPARKS; k++) {
       const a = k * GOLDEN, r = Math.sqrt((k + 0.5) / SPARKS), f = (k * 0.618) % 1;
-      this.sparks.push({ age: -0.12 * r, life: 0.9 + 0.8 * f, mine: s.phase > 3.1 ? 1 : -1, at: new THREE.Vector3(Math.cos(a) * 0.08, -0.18 + Math.sin(a) * 0.08, 3), way: new THREE.Vector3(Math.cos(a) * r * 2.5, Math.sin(a) * r * 1.55, 0.9 * f), size: 0.016 + 0.034 * ((k * 0.382) % 1), tone: k % 4 ? s.tone : PEARL });
+      const way = new THREE.Vector3().addScaledVector(eye.right, Math.cos(a) * r * 7).addScaledVector(eye.up, Math.sin(a) * r * 5).addScaledVector(eye.ahead, 4 + 9 * f).addScaledVector(going, 0.55 + 0.25 * f); // thrown ahead, into the world, where one flies through them
+      this.sparks.push({ age: -0.1 * r, life: 0.9 + 0.8 * f, at: s.position.clone(), way, size: 0.03 + 0.07 * ((k * 0.382) % 1), tone: k % 4 ? s.tone : PEARL });
     }
     const c = tint.set(s.color).convertLinearToSRGB(); shared.uRipple.value.set(c.r, c.g, c.b, 0);
     this.onCollect?.(s);
@@ -173,39 +173,51 @@ export class SeedSystem extends THREE.Group {
 const frustum = new THREE.Frustum(), view = new THREE.Matrix4(), ball = new THREE.Sphere(), matrix = new THREE.Matrix4(), scale = new THREE.Vector3();
 const going = new THREE.Vector3(), pole = new THREE.Vector3(), point = new THREE.Vector3(), PEARL = C('#fff4e6'), tint = new THREE.Color();
 
+/** The seed's own movement within its body, for the drawing and for its shadow. */
+const stir = (shader) => shader
+  .replace('#include <common>', `#include <common>
+    attribute vec3 aPart, aTone, aLife; attribute float aHoop; uniform float uTime; varying vec3 vTone, vPart, vLocal; // life: phase, how far folded for the journey, light
+    // The hoops turn about axes of their own, always crossing each other; on the journey they draw in close round the body.
+    vec3 gimbal(vec3 p){
+      float a = uTime * .42 + aLife.x + aHoop * 2.1 + aLife.y * (aHoop * 2. - 3.) * 5., b = (1.15 + .35 * sin(uTime * .3 + aLife.x * 2.)) * (aHoop * 2. - 3.) + aLife.y * 2.4;
+      p.xy = mat2(cos(b), sin(b), -sin(b), cos(b)) * p.xy; p.yz = mat2(cos(a), sin(a), -sin(a), cos(a)) * p.yz; return p; }`)
+  .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\n if (aHoop > .5) objectNormal = gimbal(objectNormal);')
+  .replace('#include <begin_vertex>', `#include <begin_vertex>
+    vLocal = position * length(instanceMatrix[0].xyz);
+    if (aHoop > .5) transformed = gimbal(transformed * (1. - mix(.42, .3, aHoop - 1.) * smoothstep(0., .5, aLife.y)));
+    else {
+      float shell = step(aPart.z, .5) * step(aPart.x, .9);
+      transformed.xz *= 1. + shell * (.13 * sin(uTime * 1.1 + aLife.x) - .16 * aLife.y); // the facets breathe, and close for the journey
+      transformed.xz *= 1. - aPart.z * .1 * sin(uTime * .9 + aLife.x + position.x * 9.);
+      transformed = mix(transformed, vec3(0., .1, 0.), aPart.z * smoothstep(0., .6, aLife.y)); // the threads are drawn in
+    }
+    vTone = aTone; vPart = vec3(aPart.xy, aLife.z);`);
+
 function podMaterial() {
   const mat = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide });
   mat.onBeforeCompile = (sh) => {
     for (const k of ['uTime', 'uGlow', 'uFill']) sh.uniforms[k] = shared[k];
-    sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', `#include <common>
-        attribute vec3 aPart, aTone, aLife; attribute float aHoop; uniform float uTime; varying vec3 vTone; varying vec3 vPart; // life: phase, how far folded for the journey, light
-        // The hoops turn about axes of their own, always crossing each other, and whirl on the journey: seen from any side they have depth.
-        vec3 gimbal(vec3 p){
-          float a = uTime * .42 + aLife.x + aHoop * 2.1 + aLife.y * (aHoop * 2. - 3.) * 5., b = (1.15 + .35 * sin(uTime * .3 + aLife.x * 2.)) * (aHoop * 2. - 3.) + aLife.y * 2.4;
-          p.xy = mat2(cos(b), sin(b), -sin(b), cos(b)) * p.xy; p.yz = mat2(cos(a), sin(a), -sin(a), cos(a)) * p.yz; return p; }`)
-      .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\n if (aHoop > .5) objectNormal = gimbal(objectNormal);')
-      .replace('#include <begin_vertex>', `#include <begin_vertex>
-        if (aHoop > .5) {
-          float size = max(length(instanceMatrix[0].xyz), .01), away = distance(instanceMatrix[3].xyz, cameraPosition);
-          transformed *= 1. - .22 * aLife.y;
-          transformed = gimbal(transformed + normal * max(0., away * .0014 / size - .02)); // never thinner than can be seen
-        } else {
-          float shell = step(aPart.z, .5) * step(aPart.x, .9);
-          transformed.xz *= 1. + shell * (.13 * sin(uTime * 1.1 + aLife.x) - .22 * aLife.y); // the facets breathe, and close for the journey
-          transformed.xz *= 1. - aPart.z * .1 * sin(uTime * .9 + aLife.x + position.x * 9.);
-          transformed = mix(transformed, vec3(0., .1, 0.), aPart.z * smoothstep(0., .6, aLife.y)); // the threads are drawn in
-        }
-        vTone = aTone; vPart = vec3(aPart.xy, aLife.z);`);
+    sh.vertexShader = stir(sh.vertexShader);
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float uGlow, uFill; varying vec3 vTone, vPart;')
-      .replace('#include <color_fragment>', 'diffuseColor.rgb = vPart.y < 0. ? vTone * mix(.3, 1., uGlow) : mix(vTone, vec3(.95, .88, .84), vPart.y);')
+      .replace('#include <common>', '#include <common>\nuniform float uGlow, uFill; varying vec3 vTone, vPart, vLocal;')
+      .replace('#include <color_fragment>', `
+        float px = fwidth(vLocal.y) + 1e-4, rib = 1. - smoothstep(.012, .012 + px, abs(fract(vLocal.y / .24) - .5) * .24), seen = smoothstep(.12, .03, px); // fine grooves every 24 cm, a scale for the eye
+        diffuseColor.rgb = vPart.y < 0. ? vTone * .55 : mix(vTone, vec3(.62, .57, .54), vPart.y > .99 ? 1. : vPart.y * .45);
+        diffuseColor.rgb *= 1. - .24 * rib * seen;`)
       .replace('#include <opaque_fragment>', `
-        vec3 own = vPart.y < 0. ? vTone * uGlow : mix(vTone, vec3(1.1, 1., .92), max(vPart.x * vPart.x * .3, .6 * step(.99, vPart.y)));
-        outgoingLight += diffuseColor.rgb * .22 * uFill + own * vPart.z * (vPart.x * mix(1.1, 1.9 - .75 * step(.99, vPart.y), uGlow) + .22 * uGlow);
+        // By day it is seen by the light of the sun and sky, as everything is, and only its core shines; after dark by its own.
+        vec3 own = vPart.y < 0. ? vTone * uGlow : mix(vTone, vec3(1.1, 1., .92), vPart.x * vPart.x * .3);
+        outgoingLight += diffuseColor.rgb * .1 * uFill + own * vPart.z * (vPart.x > .9 ? mix(.8, 1.9, uGlow) : vPart.x * mix(.12, 1.5 - .6 * step(.99, vPart.y), uGlow) + .2 * uGlow);
         #include <opaque_fragment>`);
     mist(sh);
   };
   mat.customProgramCacheKey = () => 'seed';
+  return mat;
+}
+
+function podShadow() {
+  const mat = new THREE.MeshDepthMaterial({ side: THREE.DoubleSide });
+  mat.onBeforeCompile = (sh) => { sh.uniforms.uTime = shared.uTime; sh.vertexShader = stir(sh.vertexShader); };
+  mat.customProgramCacheKey = () => 'seedShadow';
   return mat;
 }

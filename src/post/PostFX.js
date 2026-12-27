@@ -72,7 +72,7 @@ export class PostFX {
           if (uRipple.w < 1.) { // a seed has been taken in: rings of its light run out to the edge, bending the view a little
             vec2 e = abs(c) * 2.; e *= e; float d = sqrt(sqrt(dot(e, e))), t = uRipple.w, front = .42 + .9 * (1. - (1. - t) * (1. - t)), ebb = smoothstep(0., .07, t) * (1. - t) * (1. - t * .5);
             float a = (d - front) / .085, b = (d - front + .2) / .05, ring = exp(-a * a), wake = exp(-b * b);
-            p -= c * (ring * .022 - wake * .01) * ebb; light = uRipple.rgb * (ring * .5 + wake * .22 + .34 * smoothstep(.62, 1.2, d) * (1. - t)) * ebb;
+            p -= c * (ring * .022 - wake * .01) * ebb; light = uRipple.rgb * (ring * .22 + wake * .1 + .3 * smoothstep(.62, 1.2, d) * (1. - t)) * ebb;
           }
           vec2 o = c * (r2 * .004 + rim * .0055); // lens fringe, zero at centre, wider in turbo
           vec3 col = vec3(seen(p - o).r, seen(p).g, seen(p + o).b);

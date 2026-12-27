@@ -90,8 +90,7 @@ export class World {
     this.wind = new WindStreams(seed, this.forest.trees, this.field, (x, z) => this.surfaceAt(x, z, 1e4));
     this.creatures = new Creatures(seed, this.field, (x, z) => this.surfaceAt(x, z, 1e4));
     this.seeds = new SeedSystem({ seed, trees: this.forest.trees, field: this.field, ruins: this.ruins, gathered: this.gathered, surface: (x, z, y) => this.surfaceAt(x, z, y) });
-    this.seeds.onLeave = (i) => { if (!this.poolsStale) this.glow.quench(this.treePools + i); }; // it takes its light along
-    this.seeds.onReturn = () => { this.poolsStale = true; };
+    this.seeds.onMove = (i, at, strength) => { if (!this.poolsStale) this.glow.move(this.treePools + i, at.x, at.z, strength); }; // its light goes with it
     this.seeds.onCollect = (s) => this.onCollect?.(s);
     this.scene.add(this.sky, this.forest, this.undergrowth, this.rocks, this.rings, this.wind, this.creatures, this.seeds);
     for (const layer of [this.sky, this.forest, this.undergrowth, this.rocks, this.rings, this.wind, this.creatures, this.seeds]) still(layer);
@@ -102,7 +101,7 @@ export class World {
   castLight(renderer) {
     const beat = this.beat = (this.beat ?? -1) + 1;
     renderer.shadowMap.needsUpdate = true;
-    if (this.poolsStale) { const trees = this.forest.pools(); this.treePools = trees.length; this.glow.setPools([...trees, ...this.seeds.pools()]); this.poolsStale = false; } else if (beat % quality.glowEvery) return;
+    if (this.poolsStale) { const trees = this.forest.pools(); this.treePools = trees.length; const seeds = this.seeds.pools(); this.glow.setPools([...trees, ...seeds]); this.glow.loosen(trees.length, seeds.length); this.poolsStale = false; } else if (beat % quality.glowEvery) return;
     this.glow.render(renderer);
   }
 

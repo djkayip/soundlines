@@ -51,8 +51,10 @@ export class GlowField {
     });
   }
 
-  /** Puts out one pool, by its number in the list last given to setPools(). */
-  quench(i) { const a = this.mesh.geometry.attributes.aPool; a.array[i * 4 + 3] = 0; a.needsUpdate = true; }
+  /** Moves one pool, by its number in the list last given to setPools(); strength 0 puts it out. */
+  move(i, x, z, strength) { const a = this.mesh.geometry.attributes.aPool, k = i * 4; a.array[k] = x; a.array[k + 1] = z; a.array[k + 3] = strength; a.clearUpdateRanges(); a.addUpdateRange(this.first, this.moving); a.needsUpdate = true; }
+  /** Says which pools may move, so that only their part is written anew. */
+  loosen(first, count) { this.first = first * 4; this.moving = count * 4; }
 
   /** @param {{x:number, z:number, reach:number, color:THREE.Color, phase:number, period:number, strength:number}[]} pools */
   setPools(pools) {
