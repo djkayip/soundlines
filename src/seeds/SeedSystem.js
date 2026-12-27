@@ -16,6 +16,7 @@ const FAR = 2400;               // metres beyond which a seed is lost in the haz
 const BEAM = { tall: 95, from: 60, to: 1700 };          // the thread of light above a waiting seed: its height, and from how far to how far it shows
 const SPARKS = Math.round(120 * quality.streaks), RIPPLE = 1.7; // sparks when a seed is taken in, and seconds the light takes to run out to the edge of the view
 const GOLDEN = 2.39996;
+const NEEDLE = { pull: 70, drag: 8 }, SWAY = 2.6; // how a seed turns into its way, and how much more the sideways part of it counts
 
 /**
  * Seeds hovering beside the trees that bore them. Come near one and it swings
@@ -118,12 +119,10 @@ export class SeedSystem extends THREE.Group {
       let calm = 1;
       if (s.trip) {
         if (!this.#fly(s, dt)) return;
-        const u = s.trip.age / SEEDS.flight, swing = 1 - Math.exp(-9 * u) * Math.cos(17 * u); // the needle finds its direction, overshoots and settles
+        const u = s.trip.age / SEEDS.flight;
         size *= clamp((s.position.distanceTo(eye.position) - 1.4) / 8) ** 0.75; // it keeps its size, so it looms as it comes, and is taken in only at the last
         light = lerp(light, 1.7, pulled(u)); s.fold = smoothstep(0, 1, u); calm = 1 - smoothstep(0, 0.22, u);
-        way.copy(s.trip.way).normalize(); way.y -= 0.95; // tip first, yet leaning, so that its side is seen and not a flat star
-        bend.setFromUnitVectors(DOWN, way.normalize());
-        s.turn.slerp(bend, 0.88 * swing).multiply(roll.setFromAxisAngle(UP, s.spin * 26 * pulled(u) + s.spin * 5 * u));
+        s.turn.copy(s.trip.facing).multiply(roll.setFromAxisAngle(UP, s.spin * 26 * pulled(u) + s.spin * 5 * u));
       }
       const thread = calm * smoothstep(BEAM.from, BEAM.from + 90, away) * smoothstep(BEAM.to, BEAM.to * 0.7, away);
       if (thread > 0.01) motes.put(point.copy(s.position).setY(s.position.y + s.size * 0.8), 0.12, s.tone, thread * lerp(1, 0.6, night), BEAM.tall * (0.2 + 0.8 * calm));
@@ -156,7 +155,7 @@ export class SeedSystem extends THREE.Group {
   #attract(s, i) {
     const { eye } = this;
     s.state = 'attracting';
-    s.trip = this.#clearest({ from: s.position.clone(), eye: eye.position.clone(), going: going.clone().multiplyScalar(SEEDS.flight), phase: s.phase, age: 0, way: new THREE.Vector3() });
+    s.trip = this.#clearest({ from: s.position.clone(), eye: eye.position.clone(), going: going.clone().multiplyScalar(SEEDS.flight), phase: s.phase, age: 0, way: new THREE.Vector3(), facing: s.turn.clone(), whirl: new THREE.Vector3() });
     this.onLeave?.(i);
   }
 
@@ -188,7 +187,27 @@ export class SeedSystem extends THREE.Group {
     const u = trip.age / SEEDS.flight;
     this.#place(s.position, trip, u);
     trip.way.subVectors(this.#place(point, trip, Math.min(1, u + 0.02)), s.position);
+    this.#steer(trip, s.position, dt);
     return true;
+  }
+
+  /**
+   * Turns the long axis of a seed into its way, tip first, as a needle on a spring: it lags in a
+   * bend, swings past and settles, and the pull on it sets in gently. What is seen of the bend is sideways to the line of sight, so
+   * that part counts for more; or it would only ever point at the visitor.
+   */
+  #steer(trip, at, dt) {
+    const { facing, whirl } = trip, pull = NEEDLE.pull * smoothstep(0, 0.45, trip.age / SEEDS.flight), steps = Math.ceil(dt * 120), h = dt / steps;
+    ray.subVectors(this.eye.position, at).normalize(); aim.copy(trip.way).normalize();
+    const along = aim.dot(ray); aim.addScaledVector(ray, -along).multiplyScalar(SWAY).addScaledVector(ray, along).normalize();
+    for (let i = 0; i < steps; i++) {
+      tip.copy(DOWN).applyQuaternion(facing); axis.crossVectors(tip, aim);
+      const sine = axis.length(), angle = Math.atan2(sine, tip.dot(aim));
+      if (sine > 1e-5) whirl.addScaledVector(axis, (angle / sine) * pull * h);
+      whirl.multiplyScalar(Math.exp(-NEEDLE.drag * h));
+      const speed = whirl.length(); if (speed > 1e-5) facing.premultiply(bend.setFromAxisAngle(axis.copy(whirl).divideScalar(speed), speed * h));
+    }
+    facing.normalize();
   }
 
   #place(out, trip, u) {
@@ -212,7 +231,7 @@ export class SeedSystem extends THREE.Group {
   dispose() { this.pods.geometry.dispose(); this.pods.material.dispose(); this.pods.dispose(); this.motes.dispose(); }
 }
 const frustum = new THREE.Frustum(), view = new THREE.Matrix4(), ball = new THREE.Sphere(), matrix = new THREE.Matrix4(), scale = new THREE.Vector3(), euler = new THREE.Euler(), bend = new THREE.Quaternion();
-const going = new THREE.Vector3(), aside = new THREE.Vector3(), flat = new THREE.Vector3(), sight = new THREE.Line3(), roll = new THREE.Quaternion(), UP = new THREE.Vector3(0, 1, 0), point = new THREE.Vector3(), way = new THREE.Vector3(), DOWN = new THREE.Vector3(0, -1, 0), PEARL = C('#fff4e6'), tint = new THREE.Color();
+const going = new THREE.Vector3(), aside = new THREE.Vector3(), flat = new THREE.Vector3(), sight = new THREE.Line3(), roll = new THREE.Quaternion(), ray = new THREE.Vector3(), aim = new THREE.Vector3(), tip = new THREE.Vector3(), axis = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), point = new THREE.Vector3(), way = new THREE.Vector3(), DOWN = new THREE.Vector3(0, -1, 0), PEARL = C('#fff4e6'), tint = new THREE.Color();
 
 function podMaterial() {
   const mat = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide });
