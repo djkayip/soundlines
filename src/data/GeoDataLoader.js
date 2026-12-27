@@ -27,7 +27,7 @@ import { projectionFor } from './projection.js';
  * @typedef {Object} GeoDataset
  * @property {ElevationGrid|null} elevation
  * @property {GeoLine[]} lines
- * @property {GeoLine[]} streets     every line in the data but deep express tunnels, for the map in the corner
+ * @property {GeoLine[]} streets     every line in the data but deep express rail, for the map in the corner; `under` marks long road tunnels
  * @property {Building[]} buildings   every footprint in the data; ruins/siteSelection.js filters them
  * @property {{name:string,nameKo?:string,lon:number,lat:number,weight:number}[]} hubs
  * @property {ProceduralGeo} procedural   always present; fills gaps and the far horizon
@@ -71,11 +71,11 @@ export class GeoDataLoader {
       }
     }
 
-    const real = lines.filter((l) => !l.buried || servesStations(l, hubs)), stitched = selectLines(stitch(real)), stations = rankHubs(hubs), lanes = oneWays(lines);
+    const shown = lines.filter((l) => !l.buried || servesStations(l, hubs)), real = shown.filter((l) => !l.under), stitched = fillRoads(selectLines(stitch(real)), real), stations = rankHubs(hubs), lanes = oneWays(real);
     return {
       elevation,
       lines: stitched.length ? stitched.map((l) => (l.kind === 'road' ? spanCarriageways(l, lanes) : l)) : procedural.lines,
-      streets: real.length ? real : procedural.lines,
+      streets: shown.length ? shown : procedural.lines,
       hubs: stations.length ? stations : procedural.hubs,
       buildings,
       procedural,
@@ -179,9 +179,9 @@ function parseGeoJson(json, lines, hubs, buildings) {
       if (coords.length < 2) continue;
       // Long road tunnels should not be draped over the mountain above them.
       const tunnel = p.tunnel && p.tunnel !== 'no';
-      if (tunnel && p.highway && metres(coords) > 250) continue;
+      const under = Boolean(tunnel && p.highway && metres(coords) > 250);
       if (Math.abs(coords[0][0]) > 180 || Math.abs(coords[0][1]) > 90) throw new Error('GeoJSON must be lon/lat (EPSG:4326)');
-      lines.push({ ...c, buried: Boolean(tunnel && p.railway && p.railway !== 'subway'), name: p['name:en'] ?? p.name ?? '', ko: p['name:ko'] ?? p.name, coords: coords.map((q) => (c.kind === 'road' ? [q[0], q[1], paved(p), p.oneway === 'yes'] : [q[0], q[1]])) });
+      lines.push({ ...c, under, buried: Boolean(tunnel && p.railway && p.railway !== 'subway'), name: p['name:en'] ?? p.name ?? '', ko: p['name:ko'] ?? p.name, coords: coords.map((q) => (c.kind === 'road' ? [q[0], q[1], paved(p), p.oneway === 'yes', p['name:en'] ?? p.name ?? ''] : [q[0], q[1]])) });
     }
   }
 }
@@ -213,9 +213,9 @@ const metres = (coords) => coords.reduce((s, c, i, a) => (i ? s + dist(c, a[i - 
 const focusDistance = (c) => Math.min(...VALLEY.map((s) => dist(c, [s.lon, s.lat]))); // from the nearest of the four stations
 
 /** OSM splits lines into many short ways, drawn in either direction; rejoin them. */
-function stitch(lines) {
+function stitch(lines, anyName = false) {
   // Rail names change mid-line (Line 3 becomes the Ilsan Line), so match on kind alone.
-  const key = (l, c) => `${l.kind}|${l.kind === 'rail' ? '' : l.name}|${c[0].toFixed(6)},${c[1].toFixed(6)}`;
+  const key = (l, c) => `${l.kind}|${anyName || l.kind === 'rail' ? '' : l.name}|${c[0].toFixed(6)},${c[1].toFixed(6)}`;
   const ends = new Map(), used = new Set();
   for (const l of lines) for (const c of [l.coords[0], l.coords.at(-1)]) { const k = key(l, c); ends.has(k) ? ends.get(k).push(l) : ends.set(k, [l]); }
   const unit = (a, b) => { const d = dist(a, b) || 1; return [((b[0] - a[0]) * 88140) / d, ((b[1] - a[1]) * 110990) / d]; };
@@ -263,6 +263,42 @@ function selectLines(lines) {
   });
 }
 
+const PIECE = 40; // metres: the shortest stretch worth adding
+
+/**
+ * selectLines leaves out main roads that are short or run partly beside a line it kept, and
+ * so tears holes in the middle of roads. Every stretch that no line runs along is added here.
+ */
+function fillRoads(kept, lines) {
+  const grid = new Map(), cell = (v) => Math.floor(v / APART);
+  const walk = (coords) => {
+    const P = coords.map(flat);
+    return P.map(([x, y], i) => { const a = P[Math.max(0, i - 1)], b = P[Math.min(P.length - 1, i + 1)], d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return { x, y, tx: (b[0] - a[0]) / d, ty: (b[1] - a[1]) / d }; });
+  };
+  const lay = (points) => { for (const p of points) { const key = `${cell(p.x)},${cell(p.y)}`; grid.has(key) ? grid.get(key).push(p) : grid.set(key, [p]); } };
+  const beside = ({ x, y, tx, ty }) => {
+    for (let u = -1; u < 2; u++) for (let v = -1; v < 2; v++) for (const q of grid.get(`${cell(x) + u},${cell(y) + v}`) ?? []) {
+      const dx = q.x - x, dy = q.y - y;
+      if (Math.abs(dx * q.tx + dy * q.ty) < 7 && Math.abs(dx * q.ty - dy * q.tx) < APART && Math.abs(q.tx * tx + q.ty * ty) > 0.8) return true;
+    }
+    return false;
+  };
+  for (const l of kept) if (l.kind === 'road') lay(walk(densify(l.coords, 10)));
+  const pieces = [];
+  for (const l of lines.filter((r) => r.kind === 'road').sort((a, b) => metres(b.coords) - metres(a.coords))) {
+    const C = densify(l.coords, 10), P = walk(C), open = P.map((p) => !beside(p)), fresh = [];
+    for (let i = 0; i < C.length; i++) {
+      if (!open[i]) continue;
+      let to = i; while (to < C.length - 1 && open[to + 1]) to++;
+      const from = Math.max(0, i - 1), end = Math.min(C.length - 1, to + 1); // on to the point where it meets what is there
+      if (end > from) { pieces.push({ ...l, coords: C.slice(from, end + 1).map((c) => [c[0], c[1], ...l.coords[0].slice(2)]) }); fresh.push(...P.slice(i, to + 1)); }
+      i = to;
+    }
+    lay(fresh);
+  }
+  return [...kept, ...stitch(pieces, true).filter((l) => metres(l.coords) > PIECE)];
+}
+
 const APART = 45, flat = (c) => [c[0] * 88140, c[1] * 110990];
 
 /** Points along every one-way carriageway, by grid square, to find the other half of a divided road. */
@@ -282,14 +318,14 @@ function oneWays(lines) {
 /** A divided road is two lines in the data: this one is moved to the middle of both and given their full width. */
 function spanCarriageways(line, grid) {
   const src = line.coords, C = [];
-  for (let i = 1; i < src.length; i++) densify([src[i - 1], src[i]], 15).forEach((c, k) => { if (k || i === 1) C.push([c[0], c[1], src[i][2], src[i][3]]); });
+  for (let i = 1; i < src.length; i++) densify([src[i - 1], src[i]], 15).forEach((c, k) => { if (k || i === 1) C.push([c[0], c[1], ...src[i].slice(2)]); });
   const P = C.map(flat), n = C.length;
   const sides = P.map(([x, y], i) => {
     const a = P[Math.max(0, i - 2)], b = P[Math.min(n - 1, i + 2)], d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, tx = (b[0] - a[0]) / d, ty = (b[1] - a[1]) / d, half = C[i][2] / 2;
     let lo = -half, hi = half;
     if (C[i][3]) for (let u = -1; u < 2; u++) for (let v = -1; v < 2; v++) for (const q of grid.get(`${Math.floor(x / APART) + u},${Math.floor(y / APART) + v}`) ?? []) {
       const dx = q.x - x, dy = q.y - y, off = dy * tx - dx * ty;
-      if (q.name !== line.name || Math.abs(dx * tx + dy * ty) > 8 || Math.abs(off) > APART || Math.abs(q.tx * tx + q.ty * ty) < 0.9) continue;
+      if (q.name !== C[i][4] || Math.abs(dx * tx + dy * ty) > 8 || Math.abs(off) > APART || Math.abs(q.tx * tx + q.ty * ty) < 0.9) continue;
       lo = Math.min(lo, off - q.half); hi = Math.max(hi, off + q.half);
     }
     return { tx, ty, shift: (lo + hi) / 2, wide: hi - lo };

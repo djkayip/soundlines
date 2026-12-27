@@ -26,7 +26,7 @@ export class HeightField {
   constructor(dataset) {
     this.dataset = dataset;
     this.nx = Math.round((WORLD.x * 2) / CELL) + 1; this.nz = Math.round((WORLD.z * 2) / CELL) + 1;
-    this.paths = this.#buildPaths(dataset.lines);
+    this.paths = joined(this.#buildPaths(dataset.lines));
     this.hubs = dataset.hubs.map((h) => { const [x, z] = lonLatToWorld(h.lon, h.lat); return { ...h, x, z }; });
     this.trackDist = this.#distanceRaster(this.paths.filter((p) => p.kind !== 'water'));
     this.waterDist = this.#distanceRaster(this.paths.filter((p) => p.kind === 'water'));
@@ -300,4 +300,12 @@ function blur(src, nx, nz, r) {
   for (let j = 0; j < nz; j++) run(src, tmp, j * nx, 1, nx);
   for (let i = 0; i < nx; i++) run(tmp, out, i, nx, nz);
   return out;
+}
+
+/** Marks which ends of a path lead nowhere: `loose` = [first, last]. The others meet another path of their kind. */
+function joined(paths) {
+  for (const path of paths) {
+    path.loose = [path.points[0], path.points.at(-1)].map((e) => !paths.some((o) => o !== path && o.kind === path.kind && o.points.some((q) => Math.hypot(q.x - e.x, q.z - e.z) < e.half + q.half + 6)));
+  }
+  return paths;
 }

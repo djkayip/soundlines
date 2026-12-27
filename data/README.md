@@ -38,6 +38,6 @@ Row 0 is the northern edge. `data` may be flat or an array of rows; use `null` f
 - Or set `kind` (`road`, `rail`, `water`) and `rank` (1 to 3) directly
 
 An `attribution` string at the top level of either JSON format is shown in the Controls panel.
-Long road tunnels are left out, as are buried rail lines without metro-like station spacing, and parallel carriageways are merged.
+Long road tunnels are left out of the world and dashed on the map; also left out are buried rail lines without metro-like station spacing, and parallel carriageways are merged.
 
 A file that cannot be read is skipped, and the reason is shown in the Controls panel.

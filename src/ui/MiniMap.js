@@ -4,7 +4,7 @@ import { FLY, SUMMIT } from '../config.js';
 const DRAWN = 0.06;               // pixels per metre of the sheet of everything, drawn once at the start
 const SHARP = 0.3, AROUND = 3000; // the same for the sheet of the surroundings, and its width in metres
 const NEAR = 1500, WIDE = 15600;  // metres across, following the visitor and with everything in it
-const LINE = { road: [[7, 0.62], [4.5, 0.46], [3.5, 0.36]], rail: [[7, 1], [7, 1], [7, 1]], water: [[10, 0.5], [6, 0.4], [4, 0.34]] }; // width on the ground in units of 6 m, opacity
+const LINE = { road: [[7, 0.62], [4.5, 0.46], [3.5, 0.36]], rail: [[7, 1], [7, 1], [7, 1]], water: [[13, 0.3], [9, 0.26], [7, 0.24]] }; // width on the ground in units of 6 m, opacity
 const INK = { road: '255 246 240', rail: '255 138 92', water: '110 214 236' };
 
 /**
@@ -24,10 +24,10 @@ export class MiniMap {
     this.box = { x: FLY.cx - FLY.x - 900, z: FLY.cz - FLY.z - 900, w: (FLY.x + 900) * 2, h: (FLY.z + 900) * 2 };
     const { box } = this;
     this.houses = buildings.filter((b) => b.area >= 90).map((b) => { const [x, z] = lonLatToWorld(b.lon, b.lat); return { x, z, outline: b.outline }; }).filter((h) => h.x > box.x && h.z > box.z && h.x < box.x + box.w && h.z < box.z + box.h);
-    this.lines = streets.map(({ kind, rank, coords }) => {
+    this.lines = streets.map(({ kind, rank, coords, under }) => {
       const points = coords.map(([lon, lat]) => lonLatToWorld(lon, lat)), xs = points.map((q) => q[0]), zs = points.map((q) => q[1]);
       const x = (Math.min(...xs) + Math.max(...xs)) / 2, z = (Math.min(...zs) + Math.max(...zs)) / 2;
-      return { kind, rank, points, x, z, reach: Math.max(Math.max(...xs) - x, Math.max(...zs) - z) + 30 };
+      return { kind, rank, points, under, wave: kind === 'water' ? wavy(points) : null, x, z, reach: Math.max(Math.max(...xs) - x, Math.max(...zs) - z) + 30 };
     });
     [this.sheet, this.sharp, this.spare] = [document.createElement('canvas'), { sheet: document.createElement('canvas') }, { sheet: document.createElement('canvas') }];
     for (const _ of this.#draw(this.sheet, box, DRAWN));
@@ -53,8 +53,11 @@ export class MiniMap {
       for (let rank = 3; rank > 0; rank--) {
         const [width, alpha] = LINE[kind][rank - 1];
         g.strokeStyle = `rgb(${INK[kind]} / ${alpha})`; g.lineWidth = width * 6 * scale * 0.6; g.beginPath();
-        for (const s of this.lines) if (s.kind === kind && s.rank === rank && near(s, s.reach)) s.points.forEach(([x, z], k) => g[k ? 'lineTo' : 'moveTo']((x - box.x) * scale, (z - box.z) * scale));
-        g.stroke();
+        const trace = (points) => points.forEach(([x, z], k) => g[k ? 'lineTo' : 'moveTo']((x - box.x) * scale, (z - box.z) * scale));
+        const lines = this.lines.filter((s) => s.kind === kind && s.rank === rank && near(s, s.reach));
+        lines.forEach((s) => s.under || trace(s.points)); g.stroke();
+        if (lines.some((s) => s.under)) { g.setLineDash([10, 34].map((d) => d * scale)); g.beginPath(); lines.forEach((s) => s.under && trace(s.points)); g.stroke(); g.setLineDash([]); } // through a tunnel
+        if (kind === 'water') { g.strokeStyle = `rgb(${INK.water} / .85)`; g.lineWidth = Math.max(1, 5 * scale); g.beginPath(); lines.forEach((s) => trace(s.wave)); g.stroke(); }
       }
       yield;
     }
@@ -100,4 +103,15 @@ export class MiniMap {
     g.beginPath(); g.moveTo(0, -8); g.lineTo(5.5, 6); g.lineTo(0, 3); g.lineTo(-5.5, 6); g.closePath(); g.fillStyle = '#ff6a38'; g.strokeStyle = '#fff6f0'; g.lineWidth = 1.5; g.stroke(); g.fill();
     g.restore();
   }
+}
+
+/** Water is drawn as a fine wave along a pale band, so that nobody takes it for a road. */
+function wavy(points, tall = 8, long = 58) {
+  const out = []; let run = 0;
+  for (let i = 1; i < points.length; i++) {
+    const [ax, az] = points[i - 1], [bx, bz] = points[i], d = Math.hypot(bx - ax, bz - az) || 1, n = Math.max(1, Math.ceil(d / 7));
+    for (let k = i === 1 ? 0 : 1; k <= n; k++) { const t = k / n, o = Math.sin(((run + d * t) / long) * 2 * Math.PI) * tall; out.push([ax + (bx - ax) * t - ((bz - az) / d) * o, az + (bz - az) * t + ((bx - ax) / d) * o]); }
+    run += d;
+  }
+  return out;
 }
