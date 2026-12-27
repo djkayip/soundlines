@@ -32,10 +32,10 @@ export const WIND_DIR = [0.93, -0.36]; // xz, blows west -> east-north-east
 export const FOG_DENSITY = 0.00046;
 
 /**
- * Address of the relay through which visitors see each other (server/), such as 'wss://soundlines-relay.<account>.workers.dev/together'.
+ * Address of the relay through which visitors see each other (server/), on Cloudflare's free plan.
  * Empty: everyone is alone. `npm run dev` has a relay of its own.
  */
-export const RELAY = '';
+export const RELAY = 'wss://soundlines-relay.unfamiliar-senses-counter.workers.dev/together';
 
 /** Seeds waiting beside trees: how many, and how many of them near the start. */
 export const SEEDS = { count: 36, home: 7 };
