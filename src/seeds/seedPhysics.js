@@ -27,7 +27,7 @@ const to = new Vector3(), force = new Vector3(), rel = new Vector3(), blow = new
 const DOWN = new Vector3(0, -1, 0), UP = new Vector3(0, 1, 0);
 
 /** A seed as a body at rest. `charge` (-1 or 1) says which way round the field bends its way; `girth` how far it reaches from its middle, `ground` the height below it. */
-export const seedBody = (home, charge, spin, girth, ground) => ({ home, at: home.clone(), velocity: new Vector3(), facing: new Quaternion(), whirl: new Vector3(), charge, spin, girth, ground, loose: false, caught: false, free: 0, near: 0, age: 0, wait: 0, past: 0, way: null, trees: [] });
+export const seedBody = (home, charge, spin, girth, ground) => ({ home, at: home.clone(), velocity: new Vector3(), facing: new Quaternion(), whirl: new Vector3(), charge, spin, girth, ground, loose: false, caught: false, free: 0, near: 0, age: 0, wait: 0, past: 0, way: null, seen: 0, trees: [] });
 
 /** The wind at a place and time: a steady breeze with gusts some tens of metres wide that travel with it. */
 export function breeze(out, { x, y, z }, time, strength) {
@@ -90,7 +90,7 @@ function step(b, h, bodies, craft, world, time) {
   b.past = past;
   to.copy(eye).addScaledVector(ahead, NOSE + lead).addScaledVector(up, -0.4); to.y = Math.max(to.y, b.ground + b.girth); to.sub(at);
   const d = to.length() || 1e-3; to.divideScalar(d);
-  const reach = FIELD + Math.min(110, speed * HASTE) * smoothstep(-30, 5, past), near = b.near = 1 / (1 + (Math.max(d, off - 8) / reach) ** 2); // the faster the craft, the farther its field, though not behind it
+  const reach = FIELD + Math.min(130, speed * HASTE * (1 + speed / 150)) * smoothstep(-30, 5, past), near = b.near = 1 / (1 + (Math.max(d, off - 8) / reach) ** 2); // the faster the craft, the farther its field, though not behind it
   b.free += ((b.loose ? 1 : 0) - b.free) * Math.min(1, h * 2.5); b.wait = Math.max(0, b.wait - h);
   if (b.loose) b.age += h;
 
@@ -105,7 +105,7 @@ function step(b, h, bodies, craft, world, time) {
     right.crossVectors(way.axis, UP).normalize(); v.subVectors(at, eye);
     const along = v.dot(way.axis), line = eye.y + way.axis.y * along;
     // It comes down from up high in the wide bends, skims the ground in the last, and rises to the middle of the view.
-    const height = lerp(line, lerp(Math.max(low, line - 4.5), low + SOAR * smoothstep(0.2, 0.8, s), smoothstep(25, 70 + Math.abs(eye.y - low), off)), smoothstep(way.straight, way.straight * 2, off));
+    const height = lerp(line, lerp(Math.max(low, line - 4.5), low + SOAR * Math.min(1, way.from / 160) * smoothstep(0.2, 0.8, s), smoothstep(25, 70 + Math.abs(eye.y - low), off)), smoothstep(way.straight, way.straight * 2, off));
     force.copy(way.axis).multiplyScalar((-pull * clamp((along - NOSE - lead) / 8, -1, 1)) / (1 + speed / 60));
     const firm = b.free * Math.min(1.5, FORCES.pull), x = out - v.dot(right), rate = (out - way.last) / h + going.dot(right) + swing.dot(right) * along, climb = close * (going.y + swing.y * along); way.last = out;
     field.copy(right).multiplyScalar(hold * x + calm * (rate - velocity.dot(right)));
@@ -122,7 +122,8 @@ function step(b, h, bodies, craft, world, time) {
   if (!b.loose) { // the tether
     v.subVectors(b.home, at); const stretch = v.length();
     if (stretch > 1e-4) force.addScaledVector(v, Math.min(TETHER.spring * stretch, TETHER.most) / stretch);
-    if (stretch > TETHER.holds && pull > 2.5 && !b.wait && past > 0) { // it snaps, and flings the seed up and to one side, as a pass is thrown; the field then bends that way round to the craft
+    if (past > 0 && past < 350 && beside < past * (craft.span ?? 0.8) * 0.9) b.seen += h; else b.seen = 0;
+    if (stretch > TETHER.holds && pull > 2.5 && !b.wait && b.seen > TETHER.seen) { // it snaps, and flings the seed up and to one side, as a pass is thrown; the field then bends that way round to the craft
       b.loose = true; b.age = 0; b.way = chart(b, off, speed, craft, world);
       const fling = TETHER.recoil * Math.min(1.5, 0.4 + 0.6 * FORCES.swirl), first = bend(b.way, off * 0.9) > b.way.beside ? 1 : -1;
       velocity.addScaledVector(v.crossVectors(ahead, UP).normalize(), first * fling).addScaledVector(up, fling * 0.4);
