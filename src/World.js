@@ -16,6 +16,7 @@ import { SkyDome } from './atmosphere/SkyDome.js';
 import { RingClouds } from './atmosphere/RingClouds.js';
 import { WindStreams } from './atmosphere/WindStreams.js';
 import { Creatures } from './atmosphere/Creatures.js';
+import { SeedSystem } from './seeds/SeedSystem.js';
 
 const SHADOW_HALF = 200;
 
@@ -30,6 +31,7 @@ export class World {
     this.lines = new Soundlines(this.field);
     this.scene.add(still(this.terrain), still(this.lines));
     this.visibility = new Map();
+    this.gathered = new Set(); // ids of the seeds collected in this visit, in whichever world
     this.time = 0;
 
     this.sun = new THREE.DirectionalLight(0xffffff, 1); // the moon too, after dark
@@ -72,7 +74,7 @@ export class World {
   }
 
   regenerate(seed = this.seed) {
-    for (const o of [this.forest, this.undergrowth, this.rocks, this.rings, this.wind, this.creatures, this.sky]) {
+    for (const o of [this.forest, this.undergrowth, this.rocks, this.rings, this.wind, this.creatures, this.seeds, this.sky]) {
       if (!o) continue;
       this.scene.remove(o);
       o.dispose ? o.dispose() : (o.geometry.dispose(), o.material.dispose());
@@ -87,8 +89,11 @@ export class World {
     this.rings = new RingClouds(seed, this.field);
     this.wind = new WindStreams(seed, this.forest.trees, this.field, (x, z) => this.surfaceAt(x, z, 1e4));
     this.creatures = new Creatures(seed, this.field, (x, z) => this.surfaceAt(x, z, 1e4));
-    this.scene.add(this.sky, this.forest, this.undergrowth, this.rocks, this.rings, this.wind, this.creatures);
-    for (const layer of [this.sky, this.forest, this.undergrowth, this.rocks, this.rings, this.wind, this.creatures]) still(layer);
+    this.seeds = new SeedSystem({ seed, trees: this.forest.trees, field: this.field, ruins: this.ruins, gathered: this.gathered });
+    this.seeds.onLeave = (i) => { if (!this.poolsStale) this.glow.quench(this.treePools + i); }; // it takes its light along
+    this.seeds.onCollect = (s) => this.onCollect?.(s);
+    this.scene.add(this.sky, this.forest, this.undergrowth, this.rocks, this.rings, this.wind, this.creatures, this.seeds);
+    for (const layer of [this.sky, this.forest, this.undergrowth, this.rocks, this.rings, this.wind, this.creatures, this.seeds]) still(layer);
     for (const [layer, on] of this.visibility) this.setLayer(layer, on);
   }
 
@@ -96,13 +101,13 @@ export class World {
   castLight(renderer) {
     const beat = this.beat = (this.beat ?? -1) + 1;
     renderer.shadowMap.needsUpdate = true;
-    if (this.poolsStale) { this.glow.setPools(this.forest.pools()); this.poolsStale = false; } else if (beat % quality.glowEvery) return;
+    if (this.poolsStale) { const trees = this.forest.pools(); this.treePools = trees.length; this.glow.setPools([...trees, ...this.seeds.pools()]); this.poolsStale = false; } else if (beat % quality.glowEvery) return;
     this.glow.render(renderer);
   }
 
   setLayer(layer, on) {
     this.visibility.set(layer, on);
-    const target = { ...this.lines.kinds, mountains: this.terrain.mountains, undergrowth: this.undergrowth, rings: this.rings, wind: this.wind, creatures: this.creatures }[layer];
+    const target = { ...this.lines.kinds, mountains: this.terrain.mountains, undergrowth: this.undergrowth, rings: this.rings, wind: this.wind, creatures: this.creatures, seeds: this.seeds }[layer];
     if (layer === 'ruins') { this.ruins.visible = this.undergrowth.terraces.visible = on; this.forest.setVisible('ruins', on); } else if (target) target.visible = on; else this.forest.setVisible(layer, on);
   }
 
@@ -117,6 +122,7 @@ export class World {
     this.rings.update(this.time, camera);
     this.wind.update(dt, camera);
     this.creatures.update(this.time, camera);
+    this.seeds.update(dt, this.time, camera);
 
     // Thin the haze with altitude so the valley stays saturated from the air.
     const height = camera.position.y - this.field.heightAt(camera.position.x, camera.position.z);

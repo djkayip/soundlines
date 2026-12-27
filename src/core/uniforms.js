@@ -1,4 +1,4 @@
-import { Color, Vector2, Vector3 } from 'three';
+import { Color, Vector2, Vector3, Vector4 } from 'three';
 import { WIND_DIR, FOG_DENSITY } from '../config.js';
 import { C } from './color.js';
 
@@ -21,5 +21,6 @@ export const shared = {
   uFill: { value: 1 }, uStars: { value: 0 },
   uGlow: { value: 0 },                                             // bioluminescence, 0 by day
   uGlowMap: { value: null },                                       // light cast by the trees, see atmosphere/GlowField.js
+  uRipple: { value: new Vector4(0, 0, 0, 1) },                     // light running out over the view when a seed is taken in: colour on screen, progress (1 = none)
   uMist: { value: 0 }, uMistCool: { value: new Color() }, uMistWarm: { value: new Color() }, // morning mist
 };

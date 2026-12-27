@@ -73,6 +73,26 @@ export class MiniMap {
     this.work = this.#draw(this.spare.sheet, this.spare.box, SHARP);
   }
 
+  /** Waiting seeds: small pods that pulse, each in its colour. With none in sight, the nearest shows as a hint at the rim. */
+  #sow(g, seeds, at, W, H, now) {
+    const size = this.wide ? 0.72 : 1, inside = [], [mx, my] = [W / 2, H / 2];
+    let nearest = null;
+    seeds.forEach((s, i) => {
+      const [x, y] = at(s.position), off = Math.max(Math.abs(x - mx) - mx, Math.abs(y - my) - my);
+      if (off < 6) inside.push([x, y, s, i, 1]);
+      else if (!nearest || off < nearest[5]) { const t = Math.min((mx - 9) / Math.abs(x - mx || 1), (my - 9) / Math.abs(y - my || 1)); nearest = [mx + (x - mx) * t, my + (y - my) * t, s, i, 0.62, off]; }
+    });
+    g.save();
+    for (const [x, y, s, i, near] of inside.length ? inside : nearest ? [nearest] : []) {
+      const beat = (now / 2100 + i * 0.382) % 1, r = size * near;
+      g.strokeStyle = s.color; g.lineWidth = 1.4; g.globalAlpha = 0.85 * (1 - beat) ** 1.5; g.beginPath(); g.arc(x, y, (4 + 8 * beat) * r, 0, 7); g.stroke();
+      const swell = r * (1 + 0.12 * Math.sin(beat * 6.283));
+      g.globalAlpha = near < 1 ? 0.8 : 1; g.beginPath(); g.moveTo(x, y - 6.4 * swell); g.lineTo(x + 3.8 * swell, y - 0.8 * swell); g.lineTo(x, y + 5.6 * swell); g.lineTo(x - 3.8 * swell, y - 0.8 * swell); g.closePath();
+      g.strokeStyle = 'rgb(8 44 104 / .8)'; g.lineWidth = 3; g.stroke(); g.strokeStyle = '#fff6f0'; g.lineWidth = 1.5; g.stroke(); g.fillStyle = s.color; g.fill();
+    }
+    g.restore();
+  }
+
   /** @param {{x:number, z:number}} p  @param {number} heading  radians clockwise from north */
   update(p, heading) {
     const W = this.el.clientWidth, H = this.el.clientHeight; if (!W) return;
@@ -80,10 +100,11 @@ export class MiniMap {
     // Drawn again only once something has moved by a good part of a pixel, and at most thirty times a second.
     const now = performance.now(), was = this.drawn, aim = this.wide ? WIDE : NEAR, still = Math.abs(aim / this.span - 1) < 0.002;
     const c = this.canvas, dpr = Math.min(devicePixelRatio, 2), w = Math.round(W * dpr), h = Math.round(H * dpr), resized = c.width !== w || c.height !== h;
+    const seeds = (this.seeds?.() ?? []).filter((s) => s.state !== 'collected');
     const moved = Math.hypot(p.x - was.x, p.z - was.z) * (W / this.span) + Math.abs(Math.sin((heading - was.heading) / 2)) * W;
-    if (now - was.at < 28 || (still && !resized && moved < 0.4 && was.sheet === this.sharp)) return;
+    if (now - was.at < 28 || (still && !resized && moved < 0.4 && was.sheet === this.sharp && was.seeds === seeds.length && (!was.pulse || now - was.at < 60))) return; // seeds pulse, fifteen times a second
     this.span = still ? aim : aim + (this.span - aim) * Math.exp(-Math.min(0.1, (now - was.at) / 1000) * 4.5);
-    this.drawn = { x: p.x, z: p.z, heading, at: now, sheet: this.sharp };
+    this.drawn = { x: p.x, z: p.z, heading, at: now, sheet: this.sharp, seeds: seeds.length, pulse: seeds.length > 0 };
     if (resized) { c.width = w; c.height = h; }
 
     const f = (this.span - NEAR) / (WIDE - NEAR), mid = { x: p.x + (FLY.cx - p.x) * f, z: p.z + (FLY.cz - p.z) * f };
@@ -109,6 +130,7 @@ export class MiniMap {
       if (s.main || !this.wide) label(x, y, 7, s.name);
     }
     { const [x, y] = at(this.summit); g.beginPath(); g.moveTo(x, y - 5); g.lineTo(x + 5, y + 4); g.lineTo(x - 5, y + 4); g.fill(); label(x, y, 9, this.summit.name); }
+    this.#sow(g, seeds, at, W, H, now);
     // The visitor, always facing up the map.
     g.save(); g.translate(...at(p));
     const beam = g.createRadialGradient(0, 0, 2, 0, 0, 34); beam.addColorStop(0, 'rgb(255 106 56 / .6)'); beam.addColorStop(1, 'rgb(255 106 56 / 0)');

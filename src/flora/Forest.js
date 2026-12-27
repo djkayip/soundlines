@@ -324,7 +324,9 @@ export class Forest extends THREE.Group {
 }
 /** Discs come in three glazes; everything else spills its species colour. */
 const DISC_TINTS = ['#ff9bb4', '#e9dcff', '#7fe6f2'];
-const poolColor = ({ species: sp, genome }) => { const c = C(sp.id === 'disc' ? DISC_TINTS[genome.genes.tint] : sp.swatch, 0.7); for (const k of ['r', 'g', 'b']) c[k] = Math.max(0, c[k]); return c; };
+/** The colour a tree is known by, as seen on screen. */
+export const signature = ({ species: sp, genome }) => (sp.id === 'disc' ? DISC_TINTS[genome.genes.tint] : sp.swatch);
+const poolColor = (tree) => { const c = C(signature(tree), 0.7); for (const k of ['r', 'g', 'b']) c[k] = Math.max(0, c[k]); return c; };
 
 /** Where a tree of this scale meets the first metres of air: points in its own plan, `step` metres apart at most. */
 function lowPoints(geometry, size, below, step) {

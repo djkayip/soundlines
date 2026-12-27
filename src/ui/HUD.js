@@ -3,6 +3,7 @@ import { DATUM_M, METERS_PER_UNIT, RUINS, VERTICAL } from '../config.js';
 import { touch } from '../core/quality.js';
 import { DECAY, DECAY_PRESETS } from '../ruins/decay.js';
 import { MiniMap } from './MiniMap.js';
+import { SeedCounter } from './SeedCounter.js';
 import { DAY_SECONDS, PRESETS } from '../atmosphere/DayCycle.js';
 
 const MODES = { fly: 'Flight', cinematic: 'Cinematic', orbit: 'Orbit' }; // menu order, and keys 1 to 3
@@ -13,7 +14,7 @@ const HINTS = {
   orbit: 'Drag to orbit, scroll to zoom, right-drag to pan',
   fly: 'Drag to steer, scroll for throttle, Q and E to sink and rise, Shift to slow down',
 };
-const LAYERS = [['ruins', 'Ruins'], ['road', 'Roads'], ['rail', 'Metro'], ['water', 'Streams'], ['mountains', 'Ridges'], ['undergrowth', 'Undergrowth'], ['wind', 'Wind streams'], ['creatures', 'Gliders'], ['rings', 'Ring clouds']];
+const LAYERS = [['ruins', 'Ruins'], ['road', 'Roads'], ['rail', 'Metro'], ['water', 'Streams'], ['mountains', 'Ridges'], ['undergrowth', 'Undergrowth'], ['wind', 'Wind streams'], ['creatures', 'Gliders'], ['seeds', 'Seeds'], ['rings', 'Ring clouds']];
 
 export class HUD {
   constructor({ world, rig, dataset, onSeed, onWind, onRuins }) {
@@ -57,7 +58,10 @@ export class HUD {
     this.keys.id = 'keys';
     this.keys.innerHTML = touch ? '<span>Drag to steer, second finger for <kbd class="space">Turbo<i></i></kbd></span>' : '<span><kbd>WASD</kbd> or <kbd>Arrows</kbd> to fly</span><span><kbd class="space">Space<i></i></kbd> Turbo</span>';
     this.map = new MiniMap(dataset);
-    document.body.append(this.el, this.place, this.keys, this.map.el);
+    this.map.seeds = () => (world.seeds.visible ? world.seeds.list : []);
+    this.seeds = new SeedCounter(world.gathered.size);
+    world.onCollect = (seed) => this.seeds.gather(world.gathered.size, seed.color);
+    document.body.append(this.el, this.place, this.keys, this.map.el, this.seeds.el);
 
     const $ = (s) => this.el.querySelector(s);
     this.fps = $('.fps'); this.seedInput = $('#seed'); this.hint = $('.hint');

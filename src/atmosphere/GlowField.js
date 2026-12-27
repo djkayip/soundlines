@@ -51,6 +51,9 @@ export class GlowField {
     });
   }
 
+  /** Puts out one pool, by its number in the list last given to setPools(). */
+  quench(i) { const a = this.mesh.geometry.attributes.aPool; a.array[i * 4 + 3] = 0; a.needsUpdate = true; }
+
   /** @param {{x:number, z:number, reach:number, color:THREE.Color, phase:number, period:number, strength:number}[]} pools */
   setPools(pools) {
     if (this.mesh) { this.scene.remove(this.mesh); this.mesh.geometry.dispose(); }

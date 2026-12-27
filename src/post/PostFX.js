@@ -55,7 +55,7 @@ export class PostFX {
     this.bloom = new Bloom();
     this.grade = new THREE.RawShaderMaterial({
       glslVersion: THREE.GLSL3, depthTest: false, depthWrite: false,
-      uniforms: { tScene: { value: this.target.texture }, tBloom: { value: this.bloom.texture }, toneMappingExposure: { value: 1 }, uTime: { value: 0 }, uFade: { value: 0 }, uAspect: { value: 1 }, uBoost: { value: 0 }, uVeil: shared.uVeil, uFill: shared.uFill },
+      uniforms: { tScene: { value: this.target.texture }, tBloom: { value: this.bloom.texture }, toneMappingExposure: { value: 1 }, uTime: { value: 0 }, uFade: { value: 0 }, uAspect: { value: 1 }, uRipple: shared.uRipple, uBoost: { value: 0 }, uVeil: shared.uVeil, uFill: shared.uFill },
       vertexShader: 'in vec3 position; in vec2 uv; out vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }',
       fragmentShader: /* glsl */`
         precision highp float; precision highp sampler2D;
@@ -63,13 +63,19 @@ export class PostFX {
         #include <tonemapping_pars_fragment>
         #include <colorspace_pars_fragment>
         vec3 seen(vec2 p){ return sRGBTransferOETF(vec4(ACESFilmicToneMapping(texture(tScene, p).rgb + texture(tBloom, p).rgb), 1.)).rgb; }
-        uniform float uTime, uFade, uAspect, uBoost, uFill; uniform vec3 uVeil;
+        uniform float uTime, uFade, uAspect, uBoost, uFill; uniform vec3 uVeil; uniform vec4 uRipple;
         float h(vec2 p){ vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
         void main(){
           vec2 c = vUv - .5; float r2 = dot(c * vec2(uAspect * .72, 1.), c * vec2(uAspect * .72, 1.));
           float rim = smoothstep(.05, .42, r2) * uBoost;
+          vec2 p = vUv; vec3 light = vec3(0.);
+          if (uRipple.w < 1.) { // a seed has been taken in: rings of its light run out to the edge, bending the view a little
+            vec2 e = abs(c) * 2.; e *= e; float d = sqrt(sqrt(dot(e, e))), t = uRipple.w, front = .42 + .9 * (1. - (1. - t) * (1. - t)), ebb = smoothstep(0., .07, t) * (1. - t) * (1. - t * .5);
+            float a = (d - front) / .085, b = (d - front + .2) / .05, ring = exp(-a * a), wake = exp(-b * b);
+            p -= c * (ring * .022 - wake * .01) * ebb; light = uRipple.rgb * (ring * .5 + wake * .22 + .34 * smoothstep(.62, 1.2, d) * (1. - t)) * ebb;
+          }
           vec2 o = c * (r2 * .004 + rim * .0055); // lens fringe, zero at centre, wider in turbo
-          vec3 col = vec3(seen(vUv - o).r, seen(vUv).g, seen(vUv + o).b);
+          vec3 col = vec3(seen(p - o).r, seen(p).g, seen(p + o).b);
           if (rim > .004) { // radial smear, edges only
             float j = h(gl_FragCoord.xy) - .5; vec3 sum = col;
             for (int i = 1; i < 6; i++) sum += seen(vUv - c * rim * .017 * (float(i) + j));
@@ -77,6 +83,7 @@ export class PostFX {
             // Pearly sheen: cyan high, coral low.
             col += mix(vec3(.10, .035, .02), vec3(.015, .09, .11), smoothstep(-.35, .35, c.y)) * rim * (.3 + .45 * uFill);
           }
+          col = 1. - (1. - col) * (1. - light);
           float l = dot(col, vec3(.2126, .7152, .0722));
           col = mix(vec3(l), col, 1.07);
           col = mix(col, col * vec3(.80, .86, .94), smoothstep(.16, .62, r2));
