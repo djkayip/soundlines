@@ -2,6 +2,7 @@ import { worldToLonLat } from '../data/projection.js';
 import { DATUM_M, METERS_PER_UNIT, RUINS, VERTICAL } from '../config.js';
 import { touch } from '../core/quality.js';
 import { DECAY, DECAY_PRESETS } from '../ruins/decay.js';
+import { FORCES } from '../seeds/seedPhysics.js';
 import { MiniMap } from './MiniMap.js';
 import { SeedCounter } from './SeedCounter.js';
 import { DAY_SECONDS, PRESETS } from '../atmosphere/DayCycle.js';
@@ -14,6 +15,7 @@ const HINTS = {
   orbit: 'Drag to orbit, scroll to zoom, right-drag to pan',
   fly: 'Drag to steer, scroll for throttle, Q and E to sink and rise, Shift to slow down',
 };
+const FORCE_NAMES = { pull: ['Attraction', 'How strongly your craft draws the seeds'], swirl: ['Swirl', 'How far its field bends their way'], drag: ['Air drag', 'How firmly the air holds and turns them'] };
 const LAYERS = [['ruins', 'Ruins'], ['road', 'Roads'], ['rail', 'Metro'], ['water', 'Streams'], ['mountains', 'Ridges'], ['undergrowth', 'Undergrowth'], ['wind', 'Wind streams'], ['creatures', 'Gliders'], ['seeds', 'Seeds'], ['rings', 'Ring clouds']];
 
 export class HUD {
@@ -46,6 +48,7 @@ export class HUD {
           ${Object.entries(DECAY_NAMES).map(([k, [l, t]]) => `<label class="row" title="${t}">${l}<input type="range" data-decay="${k}" min="0" max="100" step="1"><output></output></label>`).join('')}
           <form class="row seed ruin-seed"><label for="ruin-seed">Ruin seed</label><input id="ruin-seed" inputmode="numeric" autocomplete="off"><button type="button" data-new-ruins title="Key T">New</button></form>
         </fieldset>
+        <fieldset><legend>Seeds</legend>${Object.entries(FORCE_NAMES).map(([k, [l, t]]) => `<label class="row" title="${t}">${l}<input type="range" data-force="${k}" min="0" max="200" step="5"><output></output></label>`).join('')}</fieldset>
         <fieldset><legend>Species</legend>${species.map((s) => `<label class="check"><input type="checkbox" data-layer="${s.id}" checked><i style="background:${s.swatch}"></i>${s.label}<output data-count="${s.id}"></output></label>`).join('')}</fieldset>
         <fieldset class="two"><legend>Layers</legend>${LAYERS.map(([id, l]) => `<label class="check"><input type="checkbox" data-layer="${id}" checked>${l}</label>`).join('')}</fieldset>
         <dl><dt>Elevation</dt><dd data-src="elevation"></dd><dt>Lines</dt><dd data-src="lines"></dd><dt>Buildings</dt><dd data-src="buildings"></dd><dt>Frame rate</dt><dd class="fps"></dd></dl>
@@ -77,6 +80,10 @@ export class HUD {
     this.el.querySelectorAll('[data-layer]').forEach((c) => { c.onchange = () => world.setLayer(c.dataset.layer, c.checked); });
     $('[name=wind]').oninput = (e) => onWind(+e.target.value);
     $('[name=speed]').oninput = (e) => { rig.speed = +e.target.value; };
+    for (const f of this.el.querySelectorAll('[data-force]')) {
+      f.oninput = () => { FORCES[f.dataset.force] = f.value / 100; f.nextElementSibling.textContent = `${f.value}%`; };
+      f.value = FORCES[f.dataset.force] * 100; f.oninput();
+    }
     rig.onSpeed = (v) => { $('[name=speed]').value = v; };
     const invert = $('[name=invert]');
     // Keys and mouse work like a stick; a finger leads the way it moves. Each remembers its own choice.

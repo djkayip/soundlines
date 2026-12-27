@@ -31,8 +31,18 @@ export const WIND_DIR = [0.93, -0.36]; // xz, blows west -> east-north-east
 
 export const FOG_DENSITY = 0.00046;
 
-/** Seeds waiting beside trees: how many, how many of them near the start, from how far they come, and seconds they take. */
-export const SEEDS = { count: 36, home: 7, reach: 55, flight: 3.2 };
+/** Seeds waiting beside trees: how many, and how many of them near the start. */
+export const SEEDS = { count: 36, home: 7 };
+
+/** What moves the seeds (`seedPhysics.js`), for a mass of 1: metres and seconds. */
+export const SEED_FORCES = {
+  pull: 38, field: 22,                       // the visitor's magnet: m/s² at its pole, and metres at which half of that is left
+  swirl: 2.5,                                // rad/s by which its field bends a way, near the pole
+  eddy: 1.1, squeeze: 2.8,                   // 1/s by which it slows what moves against it, and what slips out sideways close by
+  along: 0.16, across: 0.8,                  // 1/s by which air slows a seed, moving along its length and across it
+  breeze: 2, gust: 6,                        // m/s
+  tether: { spring: 0.9, holds: 6.5, most: 14 }, // what keeps a seed at its place: m/s² per metre, metres at which it gives way, most m/s²
+};
 
 /** Ruins: which buildings survive as monuments, and how far apart they stand. */
 export const RUINS = {

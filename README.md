@@ -73,7 +73,7 @@ building can be followed from new to remnant. Ruins are recut in the background,
   at its current brightness, to a small map that ground, ridges, ruins and plants sample. One draw call.
 - `src/seeds/SeedSystem` sets 36 seeds hovering between trees and tracks, each in its parent's colour and carrying its genome.
   A tall thread of light marks each from afar.
-  Fly within 55 m and a seed swings its tip round and is drawn in as by a magnet; the number at the top counts them, and
+  Fly close and your craft pulls at a seed like a magnet until it tears loose and is drawn in, bent by the field, the wind and what stands in its way (sliders: Attraction, Swirl, Air drag); the number at the top counts them, and
   the map shows those still waiting. With none in sight the nearest shows at the map's rim.
 - `src/camera/FlightController` is the flight model, with no DOM or rendering in it. It runs in fixed
   small steps, so it handles the same at any frame rate. The nose sits on a spring (`FLIGHT.spring`,

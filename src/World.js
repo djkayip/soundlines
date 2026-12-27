@@ -89,8 +89,9 @@ export class World {
     this.rings = new RingClouds(seed, this.field);
     this.wind = new WindStreams(seed, this.forest.trees, this.field, (x, z) => this.surfaceAt(x, z, 1e4));
     this.creatures = new Creatures(seed, this.field, (x, z) => this.surfaceAt(x, z, 1e4));
-    this.seeds = new SeedSystem({ seed, trees: this.forest.trees, field: this.field, ruins: this.ruins, gathered: this.gathered });
+    this.seeds = new SeedSystem({ seed, trees: this.forest.trees, field: this.field, ruins: this.ruins, gathered: this.gathered, surface: (x, z, y) => this.surfaceAt(x, z, y) });
     this.seeds.onLeave = (i) => { if (!this.poolsStale) this.glow.quench(this.treePools + i); }; // it takes its light along
+    this.seeds.onReturn = () => { this.poolsStale = true; };
     this.seeds.onCollect = (s) => this.onCollect?.(s);
     this.scene.add(this.sky, this.forest, this.undergrowth, this.rocks, this.rings, this.wind, this.creatures, this.seeds);
     for (const layer of [this.sky, this.forest, this.undergrowth, this.rocks, this.rings, this.wind, this.creatures, this.seeds]) still(layer);

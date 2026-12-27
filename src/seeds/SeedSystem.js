@@ -9,18 +9,18 @@ import { mist } from '../atmosphere/mist.js';
 import { lonLatToWorld } from '../data/projection.js';
 import { signature } from '../flora/Forest.js';
 import { Motes } from './Motes.js';
-import { pulled, seedFlight } from './seedFlight.js';
 import { seedGeometry } from './seedGeometry.js';
+import { NOSE, seedBody, stepSeeds } from './seedPhysics.js';
 
 const FAR = 2400;               // metres beyond which a seed is lost in the haze
 const BEAM = { tall: 95, from: 60, to: 1700 };          // the thread of light above a waiting seed: its height, and from how far to how far it shows
 const SPARKS = Math.round(120 * quality.streaks), RIPPLE = 1.7; // sparks when a seed is taken in, and seconds the light takes to run out to the edge of the view
 const GOLDEN = 2.39996;
-const NEEDLE = { pull: 62, drag: 5 }, SWAY = 2.6; // how a seed turns into its way, and how much more the sideways part of it counts
 
 /**
- * Seeds hovering beside the trees that bore them. Come near one and it swings
- * its tip round like the needle of a compass and is drawn in, ever faster; then it is gathered, in a small bloom of sparks. Two draw calls in all: the
+ * Seeds hovering beside the trees that bore them, moored as on a soft spring and rocked by the
+ * wind. The visitor's craft is a magnet: come near one and it leans over, tears loose and is drawn
+ * in by the forces of `seedPhysics.js`; then it is gathered, in a small bloom of sparks. Two draw calls in all: the
  * seeds, and their halos, sparks and threads of light.
  *
  * @typedef {Object} Seed
@@ -30,13 +30,17 @@ const NEEDLE = { pull: 62, drag: 5 }, SWAY = 2.6; // how a seed turns into its w
  * @property {{seed:number, genes:object, x:number, z:number}} parent  the genome it inherits
  * @property {THREE.Vector3} originPos  where it hovers
  * @property {THREE.Vector3} position   where it is now
+ * @property {object} body              the same as a body with speed and spin, see seedPhysics.js
  * @property {'idle'|'attracting'|'collected'} state
  */
 export class SeedSystem extends THREE.Group {
-  /** @param {Set<string>} gathered  ids already collected in this world; added to here */
-  constructor({ seed, trees, field, ruins, gathered = new Set() }) {
+  /**
+   * @param {(x:number, z:number, y:number)=>number} surface  top of whatever lies below y: ground or masonry
+   * @param {Set<string>} gathered  ids already collected in this world; added to here
+   */
+  constructor({ seed, trees, field, ruins, surface, gathered = new Set() }) {
     super();
-    this.name = 'seeds'; this.field = field; this.trees = trees; this.gathered = gathered;
+    this.name = 'seeds'; this.field = field; this.trees = trees; this.surface = surface ?? ((x, z) => field.heightAt(x, z)); this.gathered = gathered;
     /** @type {Seed[]} */
     this.list = this.#scatter(seed, trees, ruins);
     const g = seedGeometry(), n = Math.max(1, this.list.length), each = (size) => new THREE.InstancedBufferAttribute(new Float32Array(n * size), size).setUsage(THREE.DynamicDrawUsage);
@@ -45,7 +49,7 @@ export class SeedSystem extends THREE.Group {
     this.pods.instanceMatrix.setUsage(THREE.DynamicDrawUsage); this.pods.frustumCulled = false; this.pods.count = 0;
     this.motes = new Motes(n * 2 + 420);
     this.sparks = []; // those in the air: { age, life, space, at, way, size, tone }
-    this.eye = { position: new THREE.Vector3(), right: new THREE.Vector3(), up: new THREE.Vector3(), ahead: new THREE.Vector3(), span: 1 };
+    this.eye = { position: new THREE.Vector3(), from: new THREE.Vector3(), right: new THREE.Vector3(), up: new THREE.Vector3(), ahead: new THREE.Vector3(), span: 1 };
     this.add(this.pods, this.motes);
   }
 
@@ -69,10 +73,11 @@ export class SeedSystem extends THREE.Group {
       const id = `${seed}-${i}`, color = signature(t), tone = C(color, 0.8), peak = Math.max(tone.r, tone.g, tone.b);
       for (const k of ['r', 'g', 'b']) tone[k] = Math.max(tone[k], peak * 0.04);
       tone.multiplyScalar(Math.min(1, 0.34 / (tone.r * 0.25 + tone.g * 0.6 + tone.b * 0.15))); // pale ones must not dazzle
+      const phase = rng.next() * 6.283, size = rng.range(5, 6.4), spin = rng.range(0.25, 0.5) * rng.sign(), body = seedBody(at, phase > 3.1 ? 1 : -1, spin);
       return {
-        id, speciesId: t.species.id, color, parent: { seed: t.genome.seed, genes: t.genome.genes, x: t.site.x, z: t.site.z }, originPos: at, position: at.clone(),
+        id, speciesId: t.species.id, color, parent: { seed: t.genome.seed, genes: t.genome.genes, x: t.site.x, z: t.site.z }, originPos: at, position: body.at, body,
         state: this.gathered.has(id) ? 'collected' : 'idle',
-        tone, size: rng.range(5, 6.4), phase: rng.next() * 6.283, spin: rng.range(0.25, 0.5) * rng.sign(), breath: t.period, turn: new THREE.Quaternion(), fold: 0, trip: null,
+        tone, size, phase, breath: t.period,
       };
     });
   }
@@ -97,39 +102,36 @@ export class SeedSystem extends THREE.Group {
     const { eye, motes, pods } = this, ripple = shared.uRipple.value;
     ripple.w = Math.min(1, ripple.w + dt / RIPPLE);
     if (!this.visible) return;
-    if (dt > 0) going.setFromMatrixPosition(camera.matrixWorld).sub(eye.position).divideScalar(dt); // the visitor's own speed, to see ahead by
-    if (going.length() > 400) going.set(0, 0, 0);
+    eye.from.copy(eye.position);
+    if (dt > 0) going.setFromMatrixPosition(camera.matrixWorld).sub(eye.position).divideScalar(dt);
     eye.position.setFromMatrixPosition(camera.matrixWorld);
+    if (going.length() > 400) { going.set(0, 0, 0); eye.from.copy(eye.position); } // set down elsewhere, not flown there
     camera.matrixWorld.extractBasis(eye.right, eye.up, eye.ahead); eye.ahead.negate(); eye.span = 1 / camera.projectionMatrix.elements[0];
     frustum.setFromProjectionMatrix(view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
-    const reach = SEEDS.reach + Math.min(60, going.length() * 0.35); // the faster one flies, the farther it is felt
+    if (dt > 0) {
+      for (const { state, body } of this.list) if (state === 'attracting' && (body.look = (body.look ?? 0) - dt) <= 0) { body.look = 0.5; body.trees = this.#around(body.at); }
+      stepSeeds(this.list.filter((s) => s.state !== 'collected').map((s) => s.body), dt, { from: eye.from, eye: eye.position, ahead: eye.ahead, up: eye.up, going }, { time, wind: shared.uWind.value, floor: this.surface });
+    }
+    pole.copy(eye.position).addScaledVector(eye.ahead, NOSE);
     motes.begin();
     const { aTone, aLife } = pods.geometry.attributes, night = shared.uGlow.value;
     let n = 0;
     this.list.forEach((s, i) => {
       if (s.state === 'collected') return;
-      if (s.state === 'idle') {
-        s.position.copy(s.originPos); // bobs and drifts, all from the clock
-        s.position.x += Math.sin(time * 0.31 + s.phase * 2) * 0.5; s.position.z += Math.cos(time * 0.27 + s.phase * 3) * 0.5; s.position.y += Math.sin(time * 0.7 + s.phase) * 0.55;
-        if (dt > 0 && s.position.distanceToSquared(eye.position) < reach ** 2) this.#attract(s, i);
+      const { body } = s, away = s.position.distanceTo(eye.position), close = s.position.distanceTo(pole);
+      if (body.loose !== (s.state === 'attracting')) { // it has torn loose, or was left behind and drifts home
+        s.state = body.loose ? 'attracting' : 'idle'; body.look = 0;
+        (body.loose ? this.onLeave : this.onReturn)?.(i);
       }
-      s.turn.setFromEuler(euler.set(0.16 * Math.sin(time * 0.5 + s.phase), time * s.spin + s.phase, 0.16 * Math.cos(time * 0.43 + s.phase)));
-      let size = s.size, light = 0.8 + 0.25 * Math.sin((time / s.breath) * 6.283 + s.phase);
-      const away = s.position.distanceTo(eye.position);
-      let calm = 1;
-      if (s.trip) {
-        if (!this.#fly(s, dt)) return;
-        const u = s.trip.age / SEEDS.flight;
-        size *= clamp((s.position.distanceTo(eye.position) - 1.4) / 8) ** 0.75; // it keeps its size, so it looms as it comes, and is taken in only at the last
-        light = lerp(light, 1.7, pulled(u)); s.fold = smoothstep(0, 1, u); calm = 1 - smoothstep(0, 0.22, u);
-        s.turn.copy(s.trip.facing).multiply(roll.setFromAxisAngle(UP, s.spin * 26 * pulled(u) + s.spin * 5 * u));
-      }
+      if (body.loose && close < 2.3) { this.#gather(s); return; }
+      const size = s.size * clamp((close - 1.6) / 9) ** 0.75, calm = 1 - body.wake; // it keeps its size, so it looms as it comes, and is taken in only at the last
+      const light = lerp(0.8 + 0.25 * Math.sin((time / s.breath) * 6.283 + s.phase), 1.7, body.wake * smoothstep(0.1, 1, body.near));
       const thread = calm * smoothstep(BEAM.from, BEAM.from + 90, away) * smoothstep(BEAM.to, BEAM.to * 0.7, away);
       if (thread > 0.01) motes.put(point.copy(s.position).setY(s.position.y + s.size * 0.8), 0.12, s.tone, thread * lerp(1, 0.6, night), BEAM.tall * (0.2 + 0.8 * calm));
       ball.center.copy(s.position); ball.radius = 6;
       if (away > FAR || !frustum.intersectsSphere(ball)) return;
-      pods.setMatrixAt(n, matrix.compose(s.position, s.turn, scale.setScalar(size)));
-      s.tone.toArray(aTone.array, n * 3); aLife.array.set([s.phase, s.fold, light], n * 3); n++;
+      pods.setMatrixAt(n, matrix.compose(s.position, body.facing, scale.setScalar(size)));
+      s.tone.toArray(aTone.array, n * 3); aLife.array.set([s.phase, body.wake * (0.5 + 0.5 * body.near), light], n * 3); n++;
       motes.put(s.position, size * lerp(0.95, 1.25, night), s.tone, Math.min(light, 1.15) * lerp(0.6, 0.5, night) * lerp(0.2, 1, calm)); // faint enough for its form to be read
     });
     pods.count = n; pods.visible = n > 0;
@@ -152,74 +154,11 @@ export class SeedSystem extends THREE.Group {
     motes.end();
   }
 
-  #attract(s, i) {
-    const { eye } = this;
-    s.state = 'attracting';
-    s.trip = this.#clearest({ from: s.position.clone(), eye: eye.position.clone(), going: going.clone().multiplyScalar(SEEDS.flight), phase: s.phase, hand: 1, turns: 0.8 + 0.3 * ((s.phase * 1.618) % 1), age: 0, way: new THREE.Vector3(), facing: s.turn.clone(), whirl: new THREE.Vector3() });
-    this.onLeave?.(i);
-  }
-
-  /** Of coils begun at five points and wound either way: the one that trees hide least from a visitor who flies on as now, and that stays within the view. */
-  #clearest(trip) {
-    const { eye } = this, near = this.trees.filter((t) => t.sphere.center.distanceTo(eye.position) < t.sphere.radius + 110), here = eye.position.clone();
-    let best = null;
-    for (let i = 0; i < 10; i++) {
-      const way = { ...trip, phase: trip.phase + (i >> 1) * 1.257, hand: (i & 1) === (trip.phase > 3.1 ? 1 : 0) ? 1 : -1 };
-      let cost = i * 0.02;
-      for (let u = 0.1; u < 0.96; u += 0.06) {
-        eye.position.copy(here).addScaledVector(going, u * SEEDS.flight); this.#place(point, way, u);
-        aside.subVectors(point, eye.position); const depth = Math.max(1, aside.dot(eye.ahead));
-        if (u > 0.4) cost += Math.max(0, Math.abs(aside.dot(eye.right)) / depth / eye.span - 0.8) + Math.max(0, Math.abs(aside.dot(eye.up)) / depth - 0.4);
-        sight.set(eye.position, point); sight.start.y = sight.end.y = 0; // seen from above: how close the line of sight passes to a tree's middle
-        for (const { sphere: { center, radius } } of near) { sight.closestPointToPoint(flat.set(center.x, 0, center.z), true, aside); cost += 0.6 * Math.max(0, 1 - aside.distanceTo(flat) / (radius * 0.6)); }
-      }
-      if (!best || cost < best.cost) best = Object.assign(way, { cost });
-    }
-    eye.position.copy(here);
-    return best;
-  }
-
-  /** One step of the way in; false once it has arrived. */
-  #fly(s, dt) {
-    const { trip } = s;
-    trip.age += dt;
-    if (trip.age >= SEEDS.flight) { this.#gather(s); return false; }
-    const u = trip.age / SEEDS.flight;
-    this.#place(s.position, trip, u);
-    trip.way.subVectors(this.#place(point, trip, Math.min(1, u + 0.02)), s.position);
-    this.#steer(trip, s.position, dt);
-    return true;
-  }
-
-  /**
-   * Turns the long axis of a seed into its way, tip first, as a needle on a spring: it lags in a
-   * bend, swings past and settles, and the pull on it sets in gently. What is seen of the bend is
-   * sideways to the line of sight, so that part counts for more; or it would only ever point at
-   * the visitor.
-   */
-  #steer(trip, at, dt) {
-    const { facing, whirl } = trip, pull = NEEDLE.pull * smoothstep(0, 0.45, trip.age / SEEDS.flight), steps = Math.ceil(dt * 120), h = dt / steps;
-    ray.subVectors(this.eye.position, at).normalize(); aim.copy(trip.way).normalize();
-    const along = aim.dot(ray); aim.addScaledVector(ray, -along).multiplyScalar(SWAY).addScaledVector(ray, along).normalize();
-    for (let i = 0; i < steps; i++) {
-      tip.copy(DOWN).applyQuaternion(facing); axis.crossVectors(tip, aim);
-      const sine = axis.length(), angle = Math.atan2(sine, tip.dot(aim));
-      if (sine > 1e-5) whirl.addScaledVector(axis, (angle / sine) * pull * h);
-      whirl.multiplyScalar(Math.exp(-NEEDLE.drag * h));
-      const speed = whirl.length(); if (speed > 1e-5) facing.premultiply(bend.setFromAxisAngle(axis.copy(whirl).divideScalar(speed), speed * h));
-    }
-    facing.normalize();
-  }
-
-  #place(out, trip, u) {
-    seedFlight(out, trip, u, this.eye);
-    const floor = this.field.heightAt(out.x, out.z) + 0.8, over = out.y - floor;
-    out.y = floor + (over + Math.sqrt(over * over + 0.5)) / 2; // eased, so that it skims the ground without a kink
-    return out;
-  }
+  /** Trees a loose seed has to go round. */
+  #around({ x, z }) { return this.trees.filter((t) => Math.hypot(t.position.x - x, t.position.z - z) < t.foot + 90).map((t) => ({ x: t.position.x, z: t.position.z, r: t.foot, top: t.position.y + t.height })); }
 
   #gather(s) {
-    s.state = 'collected'; s.trip = null; this.gathered.add(s.id);
+    s.state = 'collected'; this.gathered.add(s.id);
     // Sparks set out in the order of a sunflower's florets.
     for (let k = 0; k < SPARKS; k++) {
       const a = k * GOLDEN, r = Math.sqrt((k + 0.5) / SPARKS), f = (k * 0.618) % 1;
@@ -231,8 +170,8 @@ export class SeedSystem extends THREE.Group {
 
   dispose() { this.pods.geometry.dispose(); this.pods.material.dispose(); this.pods.dispose(); this.motes.dispose(); }
 }
-const frustum = new THREE.Frustum(), view = new THREE.Matrix4(), ball = new THREE.Sphere(), matrix = new THREE.Matrix4(), scale = new THREE.Vector3(), euler = new THREE.Euler(), bend = new THREE.Quaternion();
-const going = new THREE.Vector3(), aside = new THREE.Vector3(), flat = new THREE.Vector3(), sight = new THREE.Line3(), roll = new THREE.Quaternion(), ray = new THREE.Vector3(), aim = new THREE.Vector3(), tip = new THREE.Vector3(), axis = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), point = new THREE.Vector3(), way = new THREE.Vector3(), DOWN = new THREE.Vector3(0, -1, 0), PEARL = C('#fff4e6'), tint = new THREE.Color();
+const frustum = new THREE.Frustum(), view = new THREE.Matrix4(), ball = new THREE.Sphere(), matrix = new THREE.Matrix4(), scale = new THREE.Vector3();
+const going = new THREE.Vector3(), pole = new THREE.Vector3(), point = new THREE.Vector3(), PEARL = C('#fff4e6'), tint = new THREE.Color();
 
 function podMaterial() {
   const mat = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide });
