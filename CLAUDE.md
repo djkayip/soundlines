@@ -26,7 +26,7 @@ Prefer choices that keep 2 and 3 possible. Do not build them unless asked.
 | Flora | `src/flora/`: `TreeGenome` → `Forest` (archetypes; one `BatchedMesh`; per-tree data texture) → `floraMaterial` (motion and night glow in shaders); species in `species/`; ground shards in `Undergrowth` |
 | Day and night | `src/atmosphere/`: `DayCycle` (`KEYS` = mood per hour, mist timing), `GlowField` (map of the light trees cast after dark), `mist.js` (dawn mist and the haze that thins with height, shared by all shaders); also sky, ring clouds, wind, gliders. The valley floor's colour is in `src/terrain/groundShade.js`, shared with the earth drifted against ruins |
 | Camera | `src/camera/`: `CameraRig` (modes), `FlightController` (physics, no DOM or rendering), `FlightInput` |
-| Post, UI | `src/post/`, `src/ui/HUD.js`, `src/ui/MiniMap.js` (the real place, north up, from `dataset.streets`; a coarse sheet of everything and a sharp one of the surroundings, redrawn a little at a time) |
+| Post, UI | `src/post/`, `src/ui/HUD.js`, `src/ui/MiniMap.js` (the real place, turned so that the way ahead is up, from `dataset.streets`; a coarse sheet of everything and a sharp one of the surroundings, redrawn a little at a time) |
 
 **Pipeline.** `npm run fetch-data` writes Copernicus elevation and OSM lines, stations and footprints to `data/`. `GeoDataLoader` picks up whatever is there. Elevation, lines and stations fall back independently to `ProceduralGeo`, and buildings to generated ruin sites, so the app must always run with `data/` empty. Keep the attribution credits visible in the HUD.
 

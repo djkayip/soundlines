@@ -2,15 +2,16 @@ import { lonLatToWorld } from '../data/projection.js';
 import { FLY, SUMMIT } from '../config.js';
 
 const DRAWN = 0.06;               // pixels per metre of the sheet of everything, drawn once at the start
-const SHARP = 0.3, AROUND = 3000; // the same for the sheet of the surroundings, and its width in metres
-const NEAR = 1500, WIDE = 15600;  // metres across, following the visitor and with everything in it
+const SHARP = 0.3, AROUND = 3400; // the same for the sheet of the surroundings, and its width in metres
+const NEAR = 1500, WIDE = 17600;  // metres across, following the visitor and with everything in it whichever way it is turned
+const SEAT = 0.68;                // how far down the map the visitor sits: more is shown ahead than behind. The wide map turns about its middle
 const LINE = { road: [[7, 0.62], [4.5, 0.46], [3.5, 0.36]], rail: [[7, 1], [7, 1], [7, 1]], water: [[13, 0.3], [9, 0.26], [7, 0.24]] }; // width on the ground in units of 6 m, opacity
 const INK = { road: '255 246 240', rail: '255 138 92', water: '110 214 236' };
 
 /**
- * The real place, north up: roads, railways, streams and footprints as surveyed, without
+ * The real place, turned like a car's navigation so that the way ahead is always up: roads, railways, streams and footprints as surveyed, without
  * any of this world's inventions. One sheet holds everything, a sharper one the surroundings;
- * each frame only moves them.
+ * each frame only moves and turns them.
  */
 export class MiniMap {
   constructor({ streets, buildings, hubs }) {
@@ -18,7 +19,7 @@ export class MiniMap {
     this.el.id = 'map'; this.el.type = 'button'; this.el.title = 'Closer or wider (M)'; this.el.setAttribute('aria-label', 'Map of the real place. Press for a closer or wider view');
     this.canvas = document.createElement('canvas'); this.el.append(this.canvas);
     this.el.onclick = () => { this.wide = !this.wide; this.el.classList.toggle('wide', this.wide); };
-    this.wide = false; this.span = NEAR; this.beat = 0;
+    this.wide = false; this.span = NEAR; this.beat = 0; this.drawn = { x: Infinity, z: 0, heading: 0, span: 0, at: 0 };
     this.hubs = hubs.map((h) => { const [x, z] = lonLatToWorld(h.lon, h.lat); return { x, z, name: h.nameKo ?? h.name, main: h.weight >= 1 }; });
     const [x, z] = lonLatToWorld(SUMMIT.lon, SUMMIT.lat); this.summit = { x, z, name: '백운대' };
     this.box = { x: FLY.cx - FLY.x - 900, z: FLY.cz - FLY.z - 900, w: (FLY.x + 900) * 2, h: (FLY.z + 900) * 2 };
@@ -74,33 +75,50 @@ export class MiniMap {
 
   /** @param {{x:number, z:number}} p  @param {number} heading  radians clockwise from north */
   update(p, heading) {
-    if (this.beat++ % 3 || !this.el.clientWidth) return; // twenty times a second is plenty
-    const dpr = Math.min(devicePixelRatio, 2), W = this.el.clientWidth, H = this.el.clientHeight, c = this.canvas, { box } = this;
-    if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
-    this.span += ((this.wide ? WIDE : NEAR) - this.span) * 0.2;
-    const k = W / this.span, w = this.span, h = H / k, hold = (v, from, size, view) => (view >= size ? from + size / 2 : Math.min(from + size - view / 2, Math.max(from + view / 2, v)));
-    const mx = hold(p.x, box.x, box.w, w), mz = hold(p.z, box.z, box.h, h), at = (o) => [(o.x - mx) * k + W / 2, (o.z - mz) * k + H / 2];
+    const W = this.el.clientWidth, H = this.el.clientHeight; if (!W) return;
+    if (this.beat++ % 3 === 0 && !this.wide) this.#follow(p);
+    // Drawn again only once something has moved by a good part of a pixel, and at most thirty times a second.
+    const now = performance.now(), was = this.drawn, aim = this.wide ? WIDE : NEAR, still = Math.abs(aim / this.span - 1) < 0.002;
+    const c = this.canvas, dpr = Math.min(devicePixelRatio, 2), w = Math.round(W * dpr), h = Math.round(H * dpr), resized = c.width !== w || c.height !== h;
+    const moved = Math.hypot(p.x - was.x, p.z - was.z) * (W / this.span) + Math.abs(Math.sin((heading - was.heading) / 2)) * W;
+    if (now - was.at < 28 || (still && !resized && moved < 0.4 && was.sheet === this.sharp)) return;
+    this.span = still ? aim : aim + (this.span - aim) * Math.exp(-Math.min(0.1, (now - was.at) / 1000) * 4.5);
+    this.drawn = { x: p.x, z: p.z, heading, at: now, sheet: this.sharp };
+    if (resized) { c.width = w; c.height = h; }
+
+    const f = (this.span - NEAR) / (WIDE - NEAR), mid = { x: p.x + (FLY.cx - p.x) * f, z: p.z + (FLY.cz - p.z) * f };
+    const k = W / this.span, x0 = W / 2, y0 = H * (SEAT + (0.5 - SEAT) * f), cos = Math.cos(heading), sin = Math.sin(heading);
+    const at = (o) => { const e = (o.x - mid.x) * k, n = (o.z - mid.z) * k; return [x0 + e * cos + n * sin, y0 - e * sin + n * cos]; };
     const g = c.getContext('2d');
     g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
-    if (!this.wide) this.#follow(p);
-    const s = this.sharp.box, covers = s && mx - w / 2 >= s.x && mz - h / 2 >= s.z && mx + w / 2 <= s.x + s.w && mz + h / 2 <= s.z + s.h;
+    // The sharp sheet serves if it reaches the farthest corner whichever way the visitor turns.
+    const reach = Math.hypot(W / 2, y0) / k, s = this.sharp.box;
+    const covers = s && mid.x - reach >= s.x && mid.z - reach >= s.z && mid.x + reach <= s.x + s.w && mid.z + reach <= s.z + s.h;
     const { sheet, box: b } = covers ? this.sharp : this;
-    g.drawImage(sheet, ...at(b), b.w * k, b.h * k);
+    g.save(); g.translate(x0, y0); g.rotate(-heading); g.drawImage(sheet, (b.x - mid.x) * k, (b.z - mid.z) * k, b.w * k, b.h * k); g.restore();
     g.font = '600 11px "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif'; g.textAlign = 'center'; g.fillStyle = '#fff6f0'; g.strokeStyle = 'rgb(8 44 104 / .85)'; g.lineWidth = 3; g.lineJoin = 'round';
-    const label = (x, y, text) => { g.strokeText(text, x, y); g.fillText(text, x, y); };
+    const names = []; // a name goes above its mark, or below it if another is already there
+    const label = (x, y, up, text) => {
+      const half = text.length * 5.5 + 2, taken = (v) => names.some((n) => Math.abs(n.x - x) < n.half + half && Math.abs(n.v - v) < 13), v = taken(y - up) && !taken(y + up + 8) ? y + up + 8 : y - up;
+      names.push({ x, v, half }); g.strokeText(text, x, v); g.fillText(text, x, v);
+    };
     for (const s of this.hubs) {
       const [x, y] = at(s);
       if (x < -20 || y < -20 || x > W + 20 || y > H + 20) continue;
       g.beginPath(); g.arc(x, y, s.main ? 3 : 2, 0, 7); g.fill();
-      if (s.main || !this.wide) label(x, y - 7, s.name);
+      if (s.main || !this.wide) label(x, y, 7, s.name);
     }
-    { const [x, y] = at(this.summit); g.beginPath(); g.moveTo(x, y - 5); g.lineTo(x + 5, y + 4); g.lineTo(x - 5, y + 4); g.fill(); label(x, y - 9, this.summit.name); }
-    // The visitor, with the direction they face.
-    const [x, y] = at(p);
-    g.save(); g.translate(x, y); g.rotate(heading);
+    { const [x, y] = at(this.summit); g.beginPath(); g.moveTo(x, y - 5); g.lineTo(x + 5, y + 4); g.lineTo(x - 5, y + 4); g.fill(); label(x, y, 9, this.summit.name); }
+    // The visitor, always facing up the map.
+    g.save(); g.translate(...at(p));
     const beam = g.createRadialGradient(0, 0, 2, 0, 0, 34); beam.addColorStop(0, 'rgb(255 106 56 / .6)'); beam.addColorStop(1, 'rgb(255 106 56 / 0)');
     g.fillStyle = beam; g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, 34, -Math.PI / 2 - 0.45, -Math.PI / 2 + 0.45); g.fill();
     g.beginPath(); g.moveTo(0, -8); g.lineTo(5.5, 6); g.lineTo(0, 3); g.lineTo(-5.5, 6); g.closePath(); g.fillStyle = '#ff6a38'; g.strokeStyle = '#fff6f0'; g.lineWidth = 1.5; g.stroke(); g.fill();
+    g.restore();
+    // A compass needle in the corner: its coral half points north.
+    g.save(); g.translate(W - 17, 17);
+    g.fillStyle = 'rgb(8 44 104 / .8)'; g.beginPath(); g.arc(0, 0, 11, 0, 7); g.fill(); g.rotate(-heading);
+    for (const [tip, ink] of [[-8.5, '#ff6a38'], [8.5, '#fff6f0']]) { g.fillStyle = ink; g.beginPath(); g.moveTo(0, tip); g.lineTo(3.4, 0); g.lineTo(-3.4, 0); g.fill(); }
     g.restore();
   }
 }
