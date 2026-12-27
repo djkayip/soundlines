@@ -95,20 +95,23 @@ export class MeshBuilder {
 
   /**
    * Revolve [radius, y] rings, painted per ring, placed by `matrix`.
-   * `shape(theta, ring)` may return a radius multiplier for lobed forms.
+   * `shape(theta, ring)` may return a radius multiplier for lobed forms; `joint(ring)` the
+   * hinge of a ring, [pivot, tier, tilt, turn], where `turn` is a rotation about it at rest.
    */
-  lathe(rings, segments, matrix, { shape, tip = 0 } = {}) {
+  lathe(rings, segments, matrix, { shape, joint, tip = 0 } = {}) {
     const start = this.count, normalMatrix = new THREE.Matrix3().getNormalMatrix(matrix), row = segments + 1;
     for (let i = 0; i < rings.length; i++) {
       const [r, y, col, back] = rings[i];
       const a = rings[Math.max(0, i - 1)], b = rings[Math.min(rings.length - 1, i + 1)];
-      const nr = b[1] - a[1], ny = -(b[0] - a[0]);
+      const nr = b[1] - a[1], ny = -(b[0] - a[0]), [pivot, tier, tilt, turn] = joint?.(i) ?? [];
+      if (pivot) this.rock(pivot, tier, tilt);
       for (let s = 0; s <= segments; s++) {
         const th = (s / segments) * Math.PI * 2, c = Math.cos(th), sn = Math.sin(th), k = shape ? shape(th, i) : 1;
         P.set(c * r * k, y, sn * r * k).applyMatrix4(matrix);
         N.set(c * nr, ny, sn * nr);
         if (N.lengthSq() < 1e-10) N.set(0, 1, 0);
         N.applyMatrix3(normalMatrix).normalize();
+        if (turn) { P.sub(pivot).applyQuaternion(turn).add(pivot); N.applyQuaternion(turn); }
         this.vertex(P, N, col, back ?? col, th * 6, r * 14, tip);
       }
     }

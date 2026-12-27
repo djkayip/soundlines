@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLSL_GLOW } from '../atmosphere/GlowField.js';
 import { GLSL_MARKS } from './floraMarks.js';
+import { GLSL_ROCK } from './rock.js';
 import { mist } from '../atmosphere/mist.js';
 import { shared } from '../core/uniforms.js';
 
@@ -24,23 +25,18 @@ vec4 aGene;    // torsion, lean offset, phase, sway
 vec4 aMotion;  // twist, pulse, coil, sweep: how this species moves
 float aTempo;  // its own pace: a giant takes its time, a sapling is quick
 mat4 treeMatrix;
-mat3 rocked; float torsion; // worked out once for a vertex and its normal
+mat3 rocked; float torsion, high; // worked out once for a vertex and its normal; high = its height once rocked, 0 at the root, 1 at the crown
 vec4 treeData(float batch, int k){ return texelFetch(uTrees, ivec2(k, int(batch)), 0); }
 float now(){ return uTime * aTempo; }
 float windy(){ return .45 + .55 * min(uWind, 1.8); }
 vec3 floraTwist(vec3 p, float a){ float c = cos(a), s = sin(a); return vec3(c*p.x + s*p.z, p.y, c*p.z - s*p.x); }
-/** Hinged parts rock on two axes at once; each tier runs a little behind the one below. */
-mat3 floraRock(){
-  float tier = floor(aHinge.w), amp = fract(aHinge.w) * windy();
-  float a = amp * (sin(now() * .83 - tier * .62 + aGene.z) + .35 * sin(now() * 1.61 - tier * .9 + aGene.z * 2.3));
-  float b = amp * (.8 * cos(now() * .67 - tier * .5 + aGene.z * 1.4) + .3 * sin(now() * 1.27 + tier + aGene.z));
-  float ca = cos(a), sa = sin(a), cb = cos(b), sb = sin(b);
-  return mat3(cb, 0., -sb, sa * sb, ca, sa * cb, ca * sb, -sa, ca * cb);
-}
+/** Hinged parts rock on two axes at once; each tier runs a little behind the one below. */${GLSL_ROCK}
 /** Twist fixed by the genes, plus a torsion wave climbing the trunk. */
-float floraTorsion(){ return aGene.x * aFlex.x + aMotion.x * windy() * sin(now() * .8 - aFlex.x * 3.2 + aGene.z) * (.25 + .75 * aFlex.x); }
+float floraTorsion(){ return aGene.x * high + aMotion.x * windy() * sin(now() * .8 - high * 3.2 + aGene.z) * (.25 + .75 * high); }
+// After rocking, everything depends on where a point now is, not on where it was at rest: so
+// parts that rock clear of each other stay clear, however the tree bends, twists and breathes.
 vec3 floraDeform(vec3 p){
-  float h = aFlex.x, h2 = h * h, ph = aGene.z, air = windy();
+  float h = high, h2 = h * h, ph = aGene.z, air = windy();
   if (aHinge.w > .5) { // discs, stems and caps
     p = aHinge.xyz + rocked * (p - aHinge.xyz);
     p.y += h * 1.5 * sin(now() * .55 - h * 3.2 + ph * 1.7); // the stack breathes
@@ -70,7 +66,9 @@ vec3 floraDeform(vec3 p){
 const LOAD = /* glsl */`#include <batching_vertex>
   float treeId = getIndirectIndex(gl_DrawID); treeMatrix = batchingMatrix;
   aGene = treeData(treeId, 0); aMotion = treeData(treeId, 4); aTempo = treeData(treeId, 5).z;
-  torsion = floraTorsion(); if (aHinge.w > .5) rocked = floraRock();`;
+  high = aFlex.x;
+  if (aHinge.w > .5) { rocked = floraRock(); high *= max(0., (aHinge.y + (rocked * (position - aHinge.xyz)).y) / max(position.y, .01)); }
+  torsion = floraTorsion();`;
 
 const animate = (sh, trees) => {
   for (const k of ['uTime', 'uWind', 'uWindDir']) sh.uniforms[k] = shared[k];

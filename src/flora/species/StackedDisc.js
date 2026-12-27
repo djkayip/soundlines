@@ -2,6 +2,7 @@ import { Matrix4, Vector3, Quaternion } from 'three';
 import { TreeSpecies } from '../TreeSpecies.js';
 import { C } from '../../core/color.js';
 import { TAU, smoothstep, lerp, grade } from '../../core/math.js';
+import { slopes } from '../rock.js';
 
 const pal = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, C(v, 0.76)]));
 const PALETTES = [
@@ -46,8 +47,9 @@ export class StackedDisc extends TreeSpecies {
   }
 
   build(g, rng, detail, mb) {
-    const p = PALETTES[g.tint], seg = detail < 0.3 ? 12 : grade(16, 40, detail), gap = g.height / g.tiers;
-    const axis = new Vector3(), q = new Quaternion(), S = new Vector3(), at = new Vector3(0, 0, 0), M = new Matrix4();
+    const p = PALETTES[g.tint], seg = detail < 0.3 ? 12 : grade(16, 40, detail);
+    const tiers = Math.max(2, Math.min(g.tiers, Math.floor(g.height / (g.radius * 0.36)))), gap = g.height / tiers; // room to lean between broad dishes
+    const q = new Quaternion(), S = new Vector3(), M = new Matrix4();
     const heading = rng.next() * TAU;
 
     // Wide striped plate resting on the ground.
@@ -55,34 +57,90 @@ export class StackedDisc extends TreeSpecies {
     M.compose(new Vector3(0, 0.2, 0), q.identity(), S.set(base, base * 0.6, base));
     mb.lathe([[1, -0.12, p.under], [1, 0.02, p.rim], [0.86, 0.045, p.body], [0.85, 0.045, p.deep], [0.72, 0.06, p.deep], [0.71, 0.06, p.band], [0.5, 0.085, p.body], [0.3, 0.16, p.deep], [0.16, 0.3, p.body], [0.1, 0.5, p.body]], seg, M);
 
-    for (let i = 0; i < g.tiers; i++) {
-      const t = (i + 1) / g.tiers;
-      const from = at.clone(), ang = heading + i * 2.4;
-      at.set(Math.cos(ang) * g.wander * g.radius * t, gap * (i + 1) * rng.range(0.94, 1.04), Math.sin(ang) * g.wander * g.radius * t);
+    // First every joint and dish, then how far each may lean, then the mesh.
+    const dishes = [];
+    for (let i = 0; i < tiers; i++) {
+      const t = (i + 1) / tiers, ang = heading + i * 2.4;
+      const at = new Vector3(Math.cos(ang) * g.wander * g.radius * t, gap * (i + 1 + rng.range(-0.06, 0.04) * Math.min(i + 1, 3)), Math.sin(ang) * g.wander * g.radius * t);
       const big = i % 2 ? 1 : 1 - g.alternate;
       const R = g.radius * lerp(1, g.crown, t) * lerp(big, 1, 0.12) * rng.range(0.88, 1.14);
+      // The tilt grows with height so crowns gesture and bases stay grounded.
+      const a = heading + rng.range(-0.7, 0.7) + (rng.chance(0.25) ? Math.PI : 0), tilt = Math.min(STEEP, g.tilt * (0.35 + 0.9 * t) * rng.range(0.5, 1.25));
+      const thick = R * rng.range(0.85, 1.25);
+      dishes.push({ at, R, thick, tier: i + 1, amp: 0.13 + 0.15 * t, lean: [Math.cos(a) * tilt, Math.sin(a) * tilt], b1: rng.range(0.74, 0.86), db: rng.range(0.08, 0.2), b3: rng.range(0.3, 0.45) });
+    }
+    // A dish is never thicker than its storey.
+    dishes.forEach((d, i) => { d.thick = Math.min(d.thick, 1.7 * Math.min(d.at.y - (dishes[i - 1]?.at.y ?? 0), (dishes[i + 1]?.at.y ?? Infinity) - d.at.y)); });
+    this.#part(dishes, base);
 
-      // Hourglass stem from the previous tier.
-      const stem = at.clone().sub(from), len = stem.length(), w = g.waist * g.radius;
-      M.compose(from, q.setFromUnitVectors(new Vector3(0, 1, 0), stem.normalize()), S.set(1, len, 1));
-      mb.rock(from, i + 1); // stems breathe with the stack but do not tilt
-      mb.lathe([[w * 1.9, 0, p.deep], [w * 1.25, 0.16, p.body], [w * 0.72, 0.42, p.band], [w * 0.8, 0.6, p.body], [w * 1.5, 0.82, p.deep], [w * 2.4, 1, p.under]], grade(8, 16, detail), M);
+    dishes.forEach(({ at, R, thick, tier, amp, turn, b1, db, b3 }, i) => {
+      // Hourglass stem from the previous tier. Its ends lean with the dishes they join.
+      const below = dishes[i - 1], from = below?.at ?? new Vector3(), stem = at.clone().sub(from), len = stem.length(), w = g.waist * g.radius, still = new Quaternion();
+      const rise = new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), stem.normalize()), level = rise.clone().invert(), under = below ? Math.min(w * 1.9, below.R * 0.36) : w * 1.9, over = Math.min(w * 2.4, R * 0.4);
+      const rootward = (below?.turn ?? still).clone().multiply(level), crownward = turn.clone().multiply(level);
+      M.compose(from, rise, S.set(1, len, 1));
+      const foot = [1, 0.45], neck = [0, 0, 0, 0.12, 0.5, 1];
+      mb.lathe([[under, 0, p.deep], [Math.min(under, w * 1.25), 0.16, p.body], [w * 0.72, 0.42, p.band], [w * 0.8, 0.6, p.body], [Math.min(over, w * 1.5), 0.82, p.deep], [over, 1 - (0.02 * thick) / len, p.under]], grade(8, 16, detail), M, {
+        joint: (ring) => (ring < 2 ? [from, below?.tier ?? 1, (below?.amp ?? 0) * foot[ring], still.clone().slerp(rootward, foot[ring])] : [at, tier, amp * neck[ring], still.clone().slerp(crownward, neck[ring])]),
+      });
 
-      // Dish. The tilt grows with height so crowns gesture and bases stay grounded.
-      const a = heading + rng.range(-0.7, 0.7) + (rng.chance(0.25) ? Math.PI : 0);
-      axis.set(Math.cos(a), 0, Math.sin(a));
-      const tilt = g.tilt * (0.35 + 0.9 * t) * rng.range(0.5, 1.25);
-      M.compose(at, q.setFromAxisAngle(axis, tilt), S.set(R, R * rng.range(0.85, 1.25), R));
-      mb.rock(at, i + 1, 0.115 + 0.13 * t);
-      const b1 = rng.range(0.74, 0.86), b2 = b1 - rng.range(0.08, 0.2), b3 = rng.range(0.3, 0.45);
+      M.compose(at, turn, S.set(R, thick, R));
+      mb.rock(at, tier, amp);
+      const b2 = b1 - db;
       mb.lathe(detail < 0.3 ? [[0.1, -0.24, p.deep], [0.69, -0.069, p.under], [1, 0, p.rim], [b1, 0.05, p.body], [b2, 0.066, p.band], [b3, 0.1, p.deep], [0.13, 0.2, p.deep], [0, 0.22, p.band]] : [
         [0.1, -0.24, p.deep], [0.3, -0.15, p.under], [0.55, -0.095, p.body], [0.56, -0.094, p.band], [0.68, -0.07, p.band], [0.69, -0.069, p.under], [0.97, -0.025, p.under],
         [1, 0.0, p.rim], [0.975, 0.022, p.rim], [b1, 0.05, p.body], [b1 - 0.01, 0.05, p.band], [b2, 0.066, p.band], [b2 - 0.01, 0.066, p.body],
         [b3, 0.1, p.deep], [b3 - 0.08, 0.112, p.body], [0.17, 0.15, p.band], [0.13, 0.2, p.deep], [0.09, 0.215, p.body], [0, 0.22, p.band],
       ], seg, M);
-    }
+    });
     // Finial bead: rides on the top dish.
-    M.compose(at, q.identity(), S.setScalar(g.radius * 0.16));
+    const { at, turn } = dishes.at(-1);
+    M.compose(at, turn, S.setScalar(g.radius * 0.16));
     mb.lathe([[0.4, 0.6, p.deep], [1, 1.5, p.body], [0.8, 2.1, p.band], [0.3, 2.6, p.deep], [0.42, 3.4, p.body], [0, 3.8, p.band]], grade(8, 16, detail), M);
   }
+
+  /**
+   * Turns each dish from its wished-for lean and sway to ones at which it meets none of the three
+   * below it, however the stack rocks: as near the wish as there is room, else along with its neighbour.
+   */
+  #part(dishes, base) {
+    const level = new Vector3(0, 1, 0), wishes = dishes.map(({ lean, amp }) => ({ lean, amp }));
+    const ground = { at: new Vector3(0, 0.2, 0), R: base * 1.2, thick: base * 0.6, lean: [0, 0], amp: 0, slope: slopes(level, 0, 0) };
+    const pose = (d, lean, amp) => {
+      const tilt = Math.hypot(...lean);
+      d.turn = new Quaternion().setFromAxisAngle(new Vector3(lean[0] / (tilt || 1), 0, lean[1] / (tilt || 1)), tilt);
+      d.lean = lean; d.amp = amp; d.slope = slopes(level.clone().applyQuaternion(d.turn), d.tier, amp);
+    };
+    const clear = (lo, hi) => {
+      const dx = hi.at.x - lo.at.x, dy = hi.at.y - lo.at.y, dz = hi.at.z - lo.at.z, reach = Math.min(hi.R, lo.R + Math.hypot(dx, dz));
+      const thick = SPOTS.map((e) => upper((e * reach) / lo.R) * lo.thick + lower((e * reach) / hi.R) * hi.thick + 0.02 * dy);
+      for (let k = 0; k < lo.slope.length; k += 2) {
+        const sx = lo.slope[k], sz = lo.slope[k + 1], ax = hi.slope[k] - sx, az = hi.slope[k + 1] - sz, apart = Math.hypot(ax, az), steep = Math.hypot(sx, sz) + apart;
+        const long = Math.sqrt(1 + steep * steep), room = dy - (sx * dx + sz * dz);
+        // They come closest on the side where their slopes run together; a tilted dish reaches less far there.
+        const along = apart > 1e-6 ? Math.abs((sx + ax / 2) * ax + (sz + az / 2) * az) / apart : 0, far = reach / Math.sqrt(1 + along * along);
+        for (let n = 0; n < SPOTS.length; n++) if (room - apart * SPOTS[n] * far < thick[n] * long) return false;
+      }
+      return true;
+    };
+    for (let calm = 1; calm > 0.05; calm *= 0.8) {
+      const done = dishes.every((d, i) => {
+        const under = [dishes[i - 1] ?? ground, dishes[i - 2], dishes[i - 3]].filter(Boolean), like = under[0], wish = wishes[i];
+        const fits = (k) => { pose(d, [0, 1].map((n) => lerp(like.lean[n], wish.lean[n] * calm, k)), lerp(like.amp, wish.amp * calm, k)); return under.every((o) => clear(o, d)); };
+        if (fits(1)) return true;
+        let lo = 0, hi = 1;
+        for (let n = 0; n < 5; n++) { const mid = (lo + hi) / 2; if (fits(mid)) lo = mid; else hi = mid; }
+        return fits(lo);
+      });
+      if (done) return;
+    }
+    for (const d of dishes) pose(d, [0, 0], 0.01);
+  }
 }
+
+const STEEP = 0.62; // radians: the most a dish leans at rest
+const SPOTS = [0.12, 0.3, 0.5, 0.7, 0.85, 1]; // where between axis and rim two dishes are compared, as shares of the narrower one
+
+/** Outline of a dish above and below its joint, in thicknesses, at a share `r` of its radius. */
+const upper = (r) => (r > 1 ? 0 : r > 0.86 ? lerp(0.05, 0.01, (r - 0.86) / 0.14) : r > 0.45 ? lerp(0.105, 0.05, (r - 0.45) / 0.41) : r > 0.13 ? lerp(0.2, 0.105, (r - 0.13) / 0.32) : 0.22);
+const lower = (r) => (r > 1 ? 0 : r > 0.69 ? lerp(0.07, 0, (r - 0.69) / 0.31) : r > 0.3 ? lerp(0.15, 0.07, (r - 0.3) / 0.39) : 0.24);
