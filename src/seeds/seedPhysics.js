@@ -1,6 +1,6 @@
 import { Quaternion, Vector3 } from 'three';
 import { SEED_FORCES, WIND_DIR } from '../config.js';
-import { clamp, smoothstep } from '../core/math.js';
+import { clamp, lerp, smoothstep } from '../core/math.js';
 
 /**
  * How seeds move: not along drawn paths, but as bodies that forces act on. Nothing here knows how
@@ -9,7 +9,9 @@ import { clamp, smoothstep } from '../core/math.js';
  *
  * - Attraction: the visitor's craft is a magnet, its pole at the nose. The pull grows as one nears.
  * - Tether: a seed hangs at its place as on a soft spring. The pull stretches it; past `tether.holds` it comes loose.
- * - Swirl: a charge crossing a magnetic field is pushed sideways, so ways bend into coils of their own.
+ * - Swirl: the lines of its field do not run straight but wind across the land like a river, wide bends far off, short ones near by.
+ *   A loose seed is held in their trough, low over the ground, and swings through it by its own weight. Which way round and how wide is
+ *   settled as it tears loose (`chart`): so that it weaves between the trees and ruins that stand there, and not through them.
  * - Air: gusts push it, and a slender body slips along its length but is held across it, so it sails and swoops as leaves do.
  * - Ground, trees, the craft itself and other seeds push it off; the ground also stops it, by its full size.
  * Everything happens in the world. Nothing carries a seed along with the visitor or keeps it in view: that made it look like a picture laid over the screen.
@@ -17,14 +19,14 @@ import { clamp, smoothstep } from '../core/math.js';
  *   Once loose it spins about its length like a rugby ball in a long pass; being a gyroscope then, it answers a push sideways, and its axis draws small circles.
  */
 export const FORCES = { pull: 1, swirl: 1, drag: 1 }; // the visitor's sliders: shares of the values in SEED_FORCES
-const { pull: PULL, field: FIELD, swirl: SWIRL, lens: LENS, squeeze: SQUEEZE, grip: GRIP, haste: HASTE, roll: ROLL, gyre: GYRE, along: ALONG, across: ACROSS, tether: TETHER } = SEED_FORCES;
-const LOST = 170, CATCH = 7.5, STEP = 1 / 120; // CATCH: metres beside the nose at which a seed that is met still goes in
+const { pull: PULL, field: FIELD, haste: HASTE, bends: BENDS, sway: SWAY, hold: HOLD, calm: CALM, grip: GRIP, soar: SOAR, roll: ROLL, gyre: GYRE, along: ALONG, across: ACROSS, tether: TETHER } = SEED_FORCES;
+const LOST = 280, CATCH = 7.5, STEP = 1 / 120; // CATCH: metres beside the nose at which a seed that is met still goes in
 
-const to = new Vector3(), force = new Vector3(), rel = new Vector3(), blow = new Vector3(), tip = new Vector3(), torque = new Vector3(), v = new Vector3(), field = new Vector3(), turn = new Quaternion();
-const DOWN = new Vector3(0, -1, 0);
+const to = new Vector3(), force = new Vector3(), rel = new Vector3(), blow = new Vector3(), tip = new Vector3(), torque = new Vector3(), v = new Vector3(), field = new Vector3(), right = new Vector3(), turn = new Quaternion();
+const DOWN = new Vector3(0, -1, 0), UP = new Vector3(0, 1, 0);
 
 /** A seed as a body at rest. `charge` (-1 or 1) says which way round the field bends its way; `girth` how far it reaches from its middle, `ground` the height below it. */
-export const seedBody = (home, charge, spin, girth, ground) => ({ home, at: home.clone(), velocity: new Vector3(), facing: new Quaternion(), whirl: new Vector3(), charge, spin, girth, ground, loose: false, caught: false, free: 0, near: 0, age: 0, wait: 0, past: 0, trees: [] });
+export const seedBody = (home, charge, spin, girth, ground) => ({ home, at: home.clone(), velocity: new Vector3(), facing: new Quaternion(), whirl: new Vector3(), charge, spin, girth, ground, loose: false, caught: false, free: 0, near: 0, age: 0, wait: 0, past: 0, way: null, trees: [] });
 
 /** The wind at a place and time: a steady breeze with gusts some tens of metres wide that travel with it. */
 export function breeze(out, { x, y, z }, time, strength) {
@@ -50,10 +52,39 @@ export function stepSeeds(bodies, dt, craft, world) {
 const eye = new Vector3();
 export const NOSE = 3.6;              // metres from the eye to the pole
 
-function step(b, h, bodies, { ahead, up, going }, { wind, floor }, time) {
+/** How far to the side the trough of the field runs, at a distance from the craft. */
+function bend(way, off) {
+  const s = Math.min(1, off / way.from);
+  return way.beside * s * s + way.side * way.sway * (off / (1 + off / 400)) * smoothstep(8, 30, off) * Math.sin(Math.PI * way.bends * s ** 0.85);
+}
+
+/** Of the ways the field may wind, the one that weaves best through what stands between a seed and the craft. */
+function chart(b, off, speed, { ahead, span = 0.8 }, { floor, around }) {
+  const axis = ahead.clone(), side = new Vector3().crossVectors(axis, UP).normalize(), most = clamp(Math.round(off / (speed + 14) / 1.2), 1, BENDS), wide = Math.min(SWAY, 0.72 * span) * Math.min(2, FORCES.swirl);
+  const rel = v.subVectors(b.at, eye), beside = rel.dot(side), things = around?.({ x: (b.at.x + eye.x) / 2, z: (b.at.z + eye.z) / 2 }, off / 2 + 50) ?? [], own = speed / (speed + 14);
+  let best = null, least = Infinity;
+  for (const bends of [most, Math.max(1, most - 1)]) for (const share of [1, 0.75, 0.5, 0.25]) for (const turn of [b.charge, -b.charge]) {
+    const way = { axis, from: off, beside, side: turn, bends, sway: wide * share };
+    let cost = (1 - share) * 2.5 + (most - bends) * 1.2 + (turn === b.charge ? 0 : 0.3);
+    const passed = new Set();
+    for (let i = 1; i < 36 && cost < least; i++) {
+      const d = off * (1 - i / 36), out = bend(way, d), gone = (off - d) * own + d; // the craft comes to meet it, so all this happens nearer to the seed's place than to the visitor's
+      const x = eye.x + axis.x * gone + side.x * out, z = eye.z + axis.z * gone + side.z * out;
+      for (const t of things) { const far = Math.hypot(x - t.x, z - t.z) - t.r; if (far < 5) cost += 1; else if (far < 14) passed.add(t); }
+      if (i % 2 && floor(x, z, b.at.y + 4) > b.at.y + 5) cost += 1; // a wall or a hill
+    }
+    cost -= Math.min(4, passed.size) * 0.15; // to go close round things is what makes it weave
+    if (cost < least) { least = cost; best = way; }
+  }
+  best.last = bend(best, off);
+  return best;
+}
+
+function step(b, h, bodies, craft, world, time) {
+  const { ahead, up, going } = craft, { wind, floor } = world;
   const { at, velocity, whirl, facing } = b, speed = going.length();
   // The lines of the field bunch together before the nose: a seed far off is led to a point ahead, on the way the craft will come, and only then in to the pole.
-  const off = to.subVectors(at, eye).length(), past = to.dot(ahead), beside = Math.sqrt(Math.max(0, off * off - past * past)), lead = Math.min(100, 0.68 * Math.max(0, off - 9));
+  const off = to.subVectors(at, eye).length(), past = to.dot(ahead), beside = Math.sqrt(Math.max(0, off * off - past * past)), lead = (Math.max(0, off - 9) * speed) / (speed + 14); // where the two will meet, if it comes at 14 m/s
   if (b.loose && (Math.hypot(past - NOSE, beside) < 2.6 || (b.past > NOSE && past <= NOSE && past > -4 && beside < CATCH))) { b.caught = true; return; }
   b.past = past;
   to.copy(eye).addScaledVector(ahead, NOSE + lead).addScaledVector(up, -0.4); to.y = Math.max(to.y, b.ground + b.girth); to.sub(at);
@@ -63,15 +94,19 @@ function step(b, h, bodies, { ahead, up, going }, { wind, floor }, time) {
   if (b.loose) b.age += h;
 
   const pull = PULL * FORCES.pull * near * (1 + 0.1 * b.age);
-  force.copy(to).multiplyScalar(pull);
-  // Swirl: across both the seed's movement and the field of a magnet that points ahead.
-  field.copy(to).multiplyScalar(3 * to.dot(ahead)).sub(ahead);
-  force.addScaledVector(v.crossVectors(velocity, field), SWIRL * FORCES.swirl * b.charge * Math.sqrt(near) * (b.loose ? 1 : 0.3) * smoothstep(1, 9, d));
-  // Where the lines crowd together, close to the craft, they work as a lens: they draw it in to the line of flight, and hold it from slipping out sideways.
-  if (b.loose && past > 0) {
-    const crowd = smoothstep(GRIP + speed, 8, off);
-    force.addScaledVector(v.copy(velocity).addScaledVector(ahead, -velocity.dot(ahead)), -SQUEEZE * crowd);
-    v.subVectors(at, eye).addScaledVector(ahead, -past); force.addScaledVector(v, (-LENS * FORCES.pull * crowd * Math.min(beside, 20)) / Math.max(beside, 1e-3));
+  if (!b.loose || past < 0) force.copy(to).multiplyScalar(pull);
+  else { // along the field: on to where the two will meet, and across it: into the trough of its winding lines
+    const { way } = b, out = bend(way, off), low = b.ground + b.girth + 0.8, s = Math.min(1, off / way.from);
+    way.axis.lerp(ahead, 1 - Math.exp(-h * lerp(7, 0.4, smoothstep(12, 110, off)))).normalize(); // when the visitor turns, the far end of the field follows late
+    right.crossVectors(way.axis, UP).normalize(); v.subVectors(at, eye);
+    const along = v.dot(way.axis), line = eye.y + way.axis.y * along;
+    // It comes down from up high in the wide bends, skims the ground in the last, and goes in from below.
+    const height = lerp(line - 0.4, lerp(Math.max(low, line - 4.5), low + SOAR * smoothstep(0.2, 0.8, s), smoothstep(25, 70 + Math.abs(eye.y - low), off)), smoothstep(5, 14, off));
+    force.copy(way.axis).multiplyScalar((-pull * clamp((along - NOSE - lead) / 8, -1, 1)) / (1 + speed / 60));
+    const firm = b.free * Math.min(1.5, FORCES.pull), x = out - v.dot(right), rate = (out - way.last) / h + going.dot(right); way.last = out;
+    field.copy(right).multiplyScalar(HOLD * x + CALM * (rate - velocity.dot(right)));
+    field.y += 0.6 * HOLD * (height - at.y) - 0.8 * CALM * velocity.y;
+    force.addScaledVector(field, firm * Math.min(1, GRIP / (field.length() + 1e-6)));
   }
 
   // Air. It is the air of the valley, at rest but for the wind: the craft does not carry it along, nor the seed with it.
@@ -84,16 +119,16 @@ function step(b, h, bodies, { ahead, up, going }, { wind, floor }, time) {
     v.subVectors(b.home, at); const stretch = v.length();
     if (stretch > 1e-4) force.addScaledVector(v, Math.min(TETHER.spring * stretch, TETHER.most) / stretch);
     if (stretch > TETHER.holds && pull > 2.5 && !b.wait && past > 0) { // it snaps, and flings the seed up and to one side, as a pass is thrown; the field then bends that way round to the craft
-      b.loose = true; b.age = 0;
-      const lift = 0.45 + 0.35 * Math.sin(b.spin * 40), fling = TETHER.recoil * Math.min(1.5, 0.4 + 0.6 * FORCES.swirl);
-      velocity.addScaledVector(v.crossVectors(to, up).normalize(), b.charge * fling * Math.sqrt(1 - lift * lift)).addScaledVector(up, fling * lift);
+      b.loose = true; b.age = 0; b.way = chart(b, off, speed, craft, world);
+      const fling = TETHER.recoil * Math.min(1.5, 0.4 + 0.6 * FORCES.swirl), first = bend(b.way, off * 0.9) > b.way.beside ? 1 : -1;
+      velocity.addScaledVector(v.crossVectors(ahead, UP).normalize(), first * fling).addScaledVector(up, fling * 0.4);
     }
   } else {
     if (off > LOST + speed * 1.4 || (past < -8 && speed > 12)) { b.loose = false; b.wait = 3; } // flown past, or left behind: it drifts home
     for (const t of b.trees) {
       if (off < 50 && Math.hypot(eye.x - t.x, eye.z - t.z) < t.r + 12) continue; // the visitor is at the foot of this one: it must be able to follow
       const x = at.x - t.x, z = at.z - t.z, r = Math.hypot(x, z) || 1e-3, room = t.r + 8;
-      if (r < room && at.y < t.top) { const k = (75 * (1 - r / room)) / r; force.x += (x - z * b.charge) * k; force.z += (z + x * b.charge) * k; } // off, and round it
+      if (r < room && at.y < t.top) { const k = (75 * (1 - r / room)) / r, hand = Math.sign(x * velocity.z - z * velocity.x) || 1; force.x += (x - z * hand) * k; force.z += (z + x * hand) * k; } // off, and round it
       if (r < t.r + 1 && at.y < t.top) { const out = Math.min(t.r + 1 - r, 30 * h) / r; at.x += x * out; at.z += z * out; } // never through it
     }
     if (past < 3 && past > -14 && beside < 9 && beside > 1e-3) { v.subVectors(at, eye).addScaledVector(ahead, -past); force.addScaledVector(v, (70 * (1 - beside / 9)) / beside); } // coming from behind it goes round the craft
@@ -109,7 +144,7 @@ function step(b, h, bodies, { ahead, up, going }, { wind, floor }, time) {
   // Turning, about the middle.
   torque.set(0, 0, 0);
   if (flow > 0.2) torque.addScaledVector(v.crossVectors(tip, rel).divideScalar(flow), (b.loose ? 1.5 : 0.09) * Math.min(flow, 60) * clamp(FORCES.drag, 0.3, 2));
-  torque.addScaledVector(v.crossVectors(tip, to), 9 * near * FORCES.pull);
+  torque.addScaledVector(v.crossVectors(tip, to), (b.loose ? 3 : 9) * near * FORCES.pull); // once loose it is its way through the air that turns it
   torque.addScaledVector(v.crossVectors(tip, DOWN), 3.2 * (1 - b.free));
   const spin = whirl.dot(tip); v.copy(whirl).addScaledVector(tip, -spin); // what of its turning is not about its length
   torque.addScaledVector(field.crossVectors(v, tip), -GYRE * spin).addScaledVector(v, -1.7 - b.free);

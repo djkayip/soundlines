@@ -110,8 +110,8 @@ export class SeedSystem extends THREE.Group {
     camera.matrixWorld.extractBasis(eye.right, eye.up, eye.ahead); eye.ahead.negate(); eye.span = 1 / camera.projectionMatrix.elements[0];
     frustum.setFromProjectionMatrix(view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     if (dt > 0) {
-      for (const { state, body } of this.list) if (state === 'attracting' && (body.look = (body.look ?? 0) - dt) <= 0) { body.look = 0.5; body.trees = this.#around(body.at); }
-      stepSeeds(this.list.filter((s) => s.state !== 'collected').map((s) => s.body), dt, { from: eye.from, eye: eye.position, ahead: eye.ahead, up: eye.up, going }, { time, wind: shared.uWind.value, floor: this.surface });
+      for (const { state, body } of this.list) if (state === 'attracting' && (body.look = (body.look ?? 0) - dt) <= 0) { body.look = 0.5; body.trees = this.around(body.at, 90); }
+      stepSeeds(this.list.filter((s) => s.state !== 'collected').map((s) => s.body), dt, { from: eye.from, eye: eye.position, ahead: eye.ahead, up: eye.up, going, span: eye.span }, { time, around: this.around, wind: shared.uWind.value, floor: this.surface });
     }
     pole.copy(eye.position).addScaledVector(eye.ahead, NOSE);
     motes.begin();
@@ -152,8 +152,8 @@ export class SeedSystem extends THREE.Group {
     motes.end();
   }
 
-  /** Trees a loose seed has to go round. */
-  #around({ x, z }) { return this.trees.filter((t) => Math.hypot(t.position.x - x, t.position.z - z) < t.foot + 90).map((t) => ({ x: t.position.x, z: t.position.z, r: t.foot, top: t.position.y + t.height })); }
+  /** Trees a loose seed has to go round, within so many metres of a place. */
+  around = ({ x, z }, reach) => { return this.trees.filter((t) => Math.hypot(t.position.x - x, t.position.z - z) < t.foot + reach).map((t) => ({ x: t.position.x, z: t.position.z, r: t.foot, top: t.position.y + t.height })); }
 
   #gather(s) {
     const { eye } = this;

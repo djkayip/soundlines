@@ -36,9 +36,9 @@ export const SEEDS = { count: 36, home: 7 };
 
 /** What moves the seeds (`seedPhysics.js`), for a mass of 1: metres and seconds. */
 export const SEED_FORCES = {
-  pull: 24, field: 40, haste: 1,             // the visitor's magnet: m/s² at its pole, metres at which half of that is left, and metres more for each m/s one flies
-  swirl: 1.6,                                // rad/s by which its field bends a way, near the pole
-  lens: 6, squeeze: 3, grip: 25,             // close by, its lines crowd together: 1/s² by which they draw a seed in to the line of flight, 1/s by which they slow what slips out sideways, and metres from which they do (one second of flight more)
+  pull: 24, field: 50, haste: 1.5,           // the visitor's magnet: m/s² at its pole, metres at which half of that is left, and metres more for each m/s one flies
+  // The lines of its field wind like a river: how many bends at most, how wide (a share of the distance), and how firmly a seed is held in their trough: 1/s² and 1/s, m/s² at most.
+  bends: 3, sway: 0.27, hold: 16, calm: 7, grip: 240, soar: 17, // and metres above the ground at which it takes the first bend
   along: 0.16, across: 0.8,                  // 1/s by which air slows a seed, moving along its length and across it
   roll: 13, gyre: 0.35,                      // rad/s about its length once loose, like a well-thrown rugby ball, and how strongly that steadies it (its two moments of inertia)
   breeze: 2, gust: 6,                        // m/s
