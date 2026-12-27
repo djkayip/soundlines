@@ -1,14 +1,15 @@
 import * as THREE from 'three';
 
-const BLADES = 5, THREADS = 7;
+const BLADES = 5, THREADS = 7, HOOPS = [[0.8, 0.026], [0.62, 0.02]], SIDES = 30; // hoops: radius, half thickness
 
 /**
  * A seed as a small piece of sculpture, about one unit tall: five folded facets stand twisted
  * round a luminous core without touching it, and taut straight threads fan out above, each
- * with a point of light at its end. aPart = (light of its own, paleness, how far it folds back in flight).
+ * with a point of light at its end. Two hoops of many straight pieces turn about it like the rings
+ * of a gyroscope. aPart = (light of its own, paleness or -1 for deep colour, 1 for threads), aHoop = 0, or 1 and 2 for the hoops.
  */
 export function seedGeometry() {
-  const pos = [], nor = [], part = [], A = new THREE.Vector3(), B = new THREE.Vector3();
+  const pos = [], nor = [], part = [], hoop = [], A = new THREE.Vector3(), B = new THREE.Vector3();
   const at = (angle, r, y) => new THREE.Vector3(Math.cos(angle) * r, y, Math.sin(angle) * r);
   const face = (p, q, r, lights, pale, fold = [0, 0, 0]) => {
     const n = A.subVectors(q, p).cross(B.subVectors(r, p)).normalize();
@@ -30,9 +31,18 @@ export function seedGeometry() {
     face(root.clone().setY(0.186), end, root.clone().setY(0.214), [0.35, 0.7, 0.35], 0.7, [0, 1, 0]);
     gem(end, 0.02, 0.042, 1, 1);
   }
+  while (hoop.length < pos.length / 3) hoop.push(0);
+  HOOPS.forEach(([radius, thick], h) => {
+    const edge = (i, k) => { const a = (i / SIDES) * Math.PI * 2, b = (k / 3) * Math.PI * 2, n = new THREE.Vector3(Math.cos(a) * Math.cos(b), Math.sin(b), Math.sin(a) * Math.cos(b)); return { n, p: at(a, radius, 0).addScaledVector(n, thick) }; };
+    for (let i = 0; i < SIDES; i++) for (let k = 0; k < 3; k++) {
+      const a = edge(i, k), b = edge(i + 1, k), c = edge(i + 1, k + 1), d = edge(i, k + 1);
+      for (const v of [a, b, c, a, c, d]) { pos.push(v.p.x, v.p.y, v.p.z); nor.push(v.n.x, v.n.y, v.n.z); part.push(0.5, h ? -1 : 1, 0); hoop.push(h + 1); }
+    }
+  });
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
   g.setAttribute('aPart', new THREE.Float32BufferAttribute(part, 3));
+  g.setAttribute('aHoop', new THREE.Float32BufferAttribute(hoop, 1));
   return g;
 }

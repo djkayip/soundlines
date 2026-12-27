@@ -1,34 +1,34 @@
 import { Vector3 } from 'three';
 import { clamp, smoothstep } from '../core/math.js';
 
-const a = new Vector3(), b = new Vector3(), c = new Vector3(), d = new Vector3();
+const r = new Vector3(), side = new Vector3(), rise = new Vector3(), UP = new Vector3(0, 1, 0);
 
-/** Share of the way covered after a share `u` of the time: it lifts off slowly, drifts, and is drawn in at the end. */
-export const drawnIn = (u) => u * u * (2 - u);
+/** Share of the pull that has done its work after a share `u` of the time: hardly any at first, then ever more, as a magnet takes hold of iron. */
+export const pulled = (u) => u ** 2.7;
 
 /**
- * Where a seed is on its way to the visitor. It floats in as a grain of the flocks on the wind
- * does (`stream` in WindStreams.js): on two slow waves of different length, one across and one up
- * and down, while winding round them, wide at first, close at a waist, wide again. The waves are
- * as broad as the view has room for at that distance, so it stays in sight on a narrow phone too.
- * The end is wherever the visitor is now, and the start is taken along by degrees, so it arrives
- * at any speed. It depends only on `u` and on the visitor, never on how many frames there were.
+ * Where a seed is on its way to the visitor. It is drawn as by a magnet: it lets go of its place
+ * slowly and comes faster and faster, on one wide bow through the space between, like a line of a
+ * magnetic field, with a slight counter-swing. All this happens in the world, not on the screen:
+ * at first it stays where it is while the visitor moves on, so that it is seen to have depth.
+ * The bow always closes in front of the eye, wherever the visitor has gone or turned meanwhile.
+ * It depends only on `u` and on the visitor, never on how many frames there were.
  * @param {Vector3} out
- * @param {{from:Vector3, eye:Vector3, hand:number, phase:number}} trip  start, where the visitor was then, which way round it goes; `phase` says where in the wave it starts
+ * @param {{from:Vector3, eye:Vector3, going:Vector3, phase:number}} trip  start; where the visitor was then, and how far one would have flown by the end; which way the bow leans
  * @param {number} u  0 at the start, 1 on arrival
- * @param {{position:Vector3, right:Vector3, up:Vector3, ahead:Vector3, span:number}} eye  the visitor now; `span`: half the width of the view one metre ahead
+ * @param {{position:Vector3, up:Vector3, ahead:Vector3, span:number}} eye  the visitor now; `span`: half the width of the view one metre ahead
  */
-export function seedFlight(out, { from, eye: was, hand, phase }, u, eye) {
+export function seedFlight(out, { from, eye: was, going, phase }, u, eye) {
   u = clamp(u);
-  const e = drawnIn(u), k = 1 - e, wide = Math.min(1, from.distanceTo(was) / 40);
-  a.subVectors(eye.position, was).multiplyScalar(smoothstep(0, 0.4, u)).add(from);
-  b.copy(a); b.y += 7 * wide;
-  d.copy(eye.position).addScaledVector(eye.ahead, 3).addScaledVector(eye.up, -0.15);
-  c.copy(d).addScaledVector(eye.ahead, 14 * wide).addScaledVector(eye.up, 2.5 * wide);
-  out.copy(a).multiplyScalar(k * k * k).addScaledVector(b, 3 * k * k * e).addScaledVector(c, 3 * k * e * e).addScaledVector(d, e * e * e);
-  const depth = b.subVectors(out, eye.position).dot(eye.ahead), before = (depth + Math.sqrt(depth * depth + 16)) / 2;
-  const within = (most, room) => (most * room) / (most + room), across = within(16, before * eye.span * 0.95), high = within(10, before * 0.46);
-  const swell = Math.sin(Math.PI * u) ** 1.3, turn = phase + hand * u * -9, r = 0.03 + 0.25 * Math.abs(u - 0.46) ** 1.25;
-  const x = Math.sin(phase + hand * u * 7) + Math.cos(turn) * r, y = Math.cos(phase + hand * u * 5.7) * 0.9 + Math.sin(turn) * r;
-  return out.addScaledVector(eye.right, x * across * swell).addScaledVector(eye.up, y * high * swell);
+  const e = pulled(u), far = r.subVectors(from, was).length() || 1, own = Math.min(1, (0.42 * far) / (0.148 * going.length() + 1e-3));
+  r.multiplyScalar(1 - e).addScaledVector(going, -own * u * (1 - u) ** 2); // from the visitor to the seed; the second term keeps it at rest in the world at first
+  const away = r.length(), turn = smoothstep(0.1, 0.85, u);
+  if (away > 1e-4) r.divideScalar(away).lerp(eye.ahead, turn);
+  side.crossVectors(r, UP); if (side.lengthSq() < 1e-4) side.copy(eye.right);
+  side.normalize(); rise.crossVectors(side, r).normalize();
+  if (r.lengthSq() < 0.05) r.addScaledVector(side, 0.3); // it comes from straight behind: round one side
+  r.normalize().multiplyScalar(away);
+  const wide = away * Math.min(0.42, eye.span * 0.72), bow = Math.sin(Math.PI * u ** 0.85), back = Math.sin(2 * Math.PI * u) * 0.3;
+  out.copy(eye.position).add(r).addScaledVector(eye.ahead, 3 * e).addScaledVector(eye.up, -0.15 * e);
+  return out.addScaledVector(side, wide * (Math.cos(phase) * bow - Math.sin(phase) * back)).addScaledVector(rise, wide * 0.75 * (Math.sin(phase) * bow + Math.cos(phase) * back));
 }

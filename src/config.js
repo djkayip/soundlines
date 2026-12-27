@@ -32,7 +32,7 @@ export const WIND_DIR = [0.93, -0.36]; // xz, blows west -> east-north-east
 export const FOG_DENSITY = 0.00046;
 
 /** Seeds waiting beside trees: how many, how many of them near the start, from how far they come, and seconds they take. */
-export const SEEDS = { count: 36, home: 7, reach: 55, flight: 3.4 };
+export const SEEDS = { count: 36, home: 7, reach: 55, flight: 2.6 };
 
 /** Ruins: which buildings survive as monuments, and how far apart they stand. */
 export const RUINS = {
