@@ -72,7 +72,7 @@ building can be followed from new to remnant. Ruins are recut in the background,
 - `src/atmosphere/GlowField` lets the trees light the land at night. Each tree adds a pool of its colour,
   at its current brightness, to a small map that ground, ridges, ruins and plants sample. One draw call.
 - `src/seeds/SeedSystem` sets 36 seeds hovering beside trees, each in its parent's colour and carrying its genome.
-  Fly within 55 m and a seed rises, spirals in and is gathered; the number at the top counts them, and
+  Fly within 55 m and a seed floats in, weaving like the flocks on the wind, and is gathered; the number at the top counts them, and
   the map shows those still waiting. With none in sight the nearest shows at the map's rim.
 - `src/camera/FlightController` is the flight model, with no DOM or rendering in it. It runs in fixed
   small steps, so it handles the same at any frame rate. The nose sits on a spring (`FLIGHT.spring`,
