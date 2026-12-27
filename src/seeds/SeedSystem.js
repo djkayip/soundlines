@@ -16,7 +16,7 @@ const FAR = 2400;               // metres beyond which a seed is lost in the haz
 const BEAM = { tall: 95, from: 60, to: 1700 };          // the thread of light above a waiting seed: its height, and from how far to how far it shows
 const SPARKS = Math.round(120 * quality.streaks), RIPPLE = 1.7; // sparks when a seed is taken in, and seconds the light takes to run out to the edge of the view
 const GOLDEN = 2.39996;
-const NEEDLE = { pull: 70, drag: 8 }, SWAY = 2.6; // how a seed turns into its way, and how much more the sideways part of it counts
+const NEEDLE = { pull: 62, drag: 5 }, SWAY = 2.6; // how a seed turns into its way, and how much more the sideways part of it counts
 
 /**
  * Seeds hovering beside the trees that bore them. Come near one and it swings
@@ -155,16 +155,16 @@ export class SeedSystem extends THREE.Group {
   #attract(s, i) {
     const { eye } = this;
     s.state = 'attracting';
-    s.trip = this.#clearest({ from: s.position.clone(), eye: eye.position.clone(), going: going.clone().multiplyScalar(SEEDS.flight), phase: s.phase, age: 0, way: new THREE.Vector3(), facing: s.turn.clone(), whirl: new THREE.Vector3() });
+    s.trip = this.#clearest({ from: s.position.clone(), eye: eye.position.clone(), going: going.clone().multiplyScalar(SEEDS.flight), phase: s.phase, hand: 1, turns: 0.8 + 0.3 * ((s.phase * 1.618) % 1), age: 0, way: new THREE.Vector3(), facing: s.turn.clone(), whirl: new THREE.Vector3() });
     this.onLeave?.(i);
   }
 
-  /** Of bows leaning eight ways: the one that trees hide least from a visitor who flies on as now, and that stays within the view. */
+  /** Of coils begun at five points and wound either way: the one that trees hide least from a visitor who flies on as now, and that stays within the view. */
   #clearest(trip) {
     const { eye } = this, near = this.trees.filter((t) => t.sphere.center.distanceTo(eye.position) < t.sphere.radius + 110), here = eye.position.clone();
     let best = null;
-    for (let i = 0; i < 8; i++) {
-      const way = { ...trip, phase: trip.phase + i * 0.785 };
+    for (let i = 0; i < 10; i++) {
+      const way = { ...trip, phase: trip.phase + (i >> 1) * 1.257, hand: (i & 1) === (trip.phase > 3.1 ? 1 : 0) ? 1 : -1 };
       let cost = i * 0.02;
       for (let u = 0.1; u < 0.96; u += 0.06) {
         eye.position.copy(here).addScaledVector(going, u * SEEDS.flight); this.#place(point, way, u);
@@ -193,8 +193,9 @@ export class SeedSystem extends THREE.Group {
 
   /**
    * Turns the long axis of a seed into its way, tip first, as a needle on a spring: it lags in a
-   * bend, swings past and settles, and the pull on it sets in gently. What is seen of the bend is sideways to the line of sight, so
-   * that part counts for more; or it would only ever point at the visitor.
+   * bend, swings past and settles, and the pull on it sets in gently. What is seen of the bend is
+   * sideways to the line of sight, so that part counts for more; or it would only ever point at
+   * the visitor.
    */
   #steer(trip, at, dt) {
     const { facing, whirl } = trip, pull = NEEDLE.pull * smoothstep(0, 0.45, trip.age / SEEDS.flight), steps = Math.ceil(dt * 120), h = dt / steps;
