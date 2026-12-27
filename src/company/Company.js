@@ -176,6 +176,10 @@ export class Company extends THREE.Group {
       aLife.array.set([o.phase, o.track.boost, o.gift, o.there], n * 4); n++;
       motes.put(at, 3.4 + 2 * o.gift, o.gift > 0.05 ? o.tone : LIGHTS[o.slot], o.there * (0.45 * Math.max(0.5 * night, smoothstep(120, 600, away)) + 0.4 * o.gift) * smoothstep(8, 30, away)); // from afar a point of light in its colour
     }
+    if (!this.ready) { // drawn once, as nothing, behind the opening picture: its shaders made ready only when somebody comes stopped the picture and cost 400 MB
+      this.ready = true; craft.setMatrixAt(0, matrix.makeScale(0, 0, 0)); n = Math.max(n, 1);
+      wakes.put(Wakes.memory(), p, 0, LIGHTS[0], 0.02); motes.put(goal.copy(p).setY(-1e4), 0.01, LIGHTS[0], 0.02);
+    }
     craft.count = n; craft.visible = n > 0;
     if (n) for (const a of [craft.instanceMatrix, aHull, aLight, aGift, aLife]) a.needsUpdate = true;
     wakes.end(); motes.end();
