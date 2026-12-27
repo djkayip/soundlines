@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { FOG_DENSITY } from './config.js';
-import { smoothstep } from './core/math.js';
+import { clamp, smoothstep } from './core/math.js';
 import { quality } from './core/quality.js';
 import { shared } from './core/uniforms.js';
 import { HeightField } from './terrain/HeightField.js';
@@ -17,6 +17,7 @@ import { RingClouds } from './atmosphere/RingClouds.js';
 import { WindStreams } from './atmosphere/WindStreams.js';
 import { Creatures } from './atmosphere/Creatures.js';
 import { SeedSystem } from './seeds/SeedSystem.js';
+import { Company } from './company/Company.js';
 
 const SHADOW_HALF = 200;
 
@@ -32,6 +33,7 @@ export class World {
     this.scene.add(still(this.terrain), still(this.lines));
     this.visibility = new Map();
     this.gathered = new Set(); // ids of the seeds collected in this visit, in whichever world
+    this.harvest = 0;          // and how many: new ones grow back while others are here
     this.time = 0;
 
     this.sun = new THREE.DirectionalLight(0xffffff, 1); // the moon too, after dark
@@ -43,6 +45,10 @@ export class World {
     this.scene.add(this.sun, this.sun.target, hemisphere);
     this.glow = new GlowField();
     this.cycle = new DayCycle({ light: this.sun, hemisphere, fog: this.scene.fog });
+    this.company = new Company(this); // other visitors
+    this.company.onMove = (slot, at, strength) => { if (!this.poolsStale) this.glow.move(this.treePools + this.seeds.list.length + slot, at.x, at.z, strength); };
+    this.cycle.common = () => this.company.hour;
+    this.scene.add(still(this.company));
   }
 
   /**
@@ -91,7 +97,8 @@ export class World {
     this.creatures = new Creatures(seed, this.field, (x, z) => this.surfaceAt(x, z, 1e4));
     this.seeds = new SeedSystem({ seed, trees: this.forest.trees, field: this.field, ruins: this.ruins, gathered: this.gathered, surface: (x, z, y) => this.surfaceAt(x, z, y) });
     this.seeds.onMove = (i, at, strength) => { if (!this.poolsStale) this.glow.move(this.treePools + i, at.x, at.z, strength); }; // its light goes with it
-    this.seeds.onCollect = (s) => this.onCollect?.(s);
+    this.seeds.onCollect = (s, i) => { this.harvest++; this.company.gathered(i); this.onCollect?.(s); };
+    this.company.adopt(this.seeds);
     this.scene.add(this.sky, this.forest, this.undergrowth, this.rocks, this.rings, this.wind, this.creatures, this.seeds);
     for (const layer of [this.sky, this.forest, this.undergrowth, this.rocks, this.rings, this.wind, this.creatures, this.seeds]) still(layer);
     for (const [layer, on] of this.visibility) this.setLayer(layer, on);
@@ -101,20 +108,21 @@ export class World {
   castLight(renderer) {
     const beat = this.beat = (this.beat ?? -1) + 1;
     renderer.shadowMap.needsUpdate = true;
-    if (this.poolsStale) { const trees = this.forest.pools(); this.treePools = trees.length; const seeds = this.seeds.pools(); this.glow.setPools([...trees, ...seeds]); this.glow.loosen(trees.length, seeds.length); this.poolsStale = false; } else if (beat % quality.glowEvery) return;
+    if (this.poolsStale) { const trees = this.forest.pools(); this.treePools = trees.length; const loose = [...this.seeds.pools(), ...this.company.pools()]; this.glow.setPools([...trees, ...loose]); this.glow.loosen(trees.length, loose.length); this.poolsStale = false; } else if (beat % quality.glowEvery) return;
     this.glow.render(renderer);
   }
 
   setLayer(layer, on) {
     this.visibility.set(layer, on);
-    const target = { ...this.lines.kinds, mountains: this.terrain.mountains, undergrowth: this.undergrowth, rings: this.rings, wind: this.wind, creatures: this.creatures, seeds: this.seeds }[layer];
+    const target = { ...this.lines.kinds, mountains: this.terrain.mountains, undergrowth: this.undergrowth, rings: this.rings, wind: this.wind, creatures: this.creatures, seeds: this.seeds, company: this.company }[layer];
     if (layer === 'ruins') { this.ruins.visible = this.undergrowth.terraces.visible = on; this.forest.setVisible('ruins', on); } else if (target) target.visible = on; else this.forest.setVisible(layer, on);
   }
 
-  /** @param {number} elapsed  real seconds since the last frame; `dt` is capped for animation */
-  update(dt, camera, elapsed = dt) {
+  /** @param {number} elapsed  real seconds since the last frame; `dt` is capped for animation  @param {number} boost  how far in turbo the visitor is, 0..1 */
+  update(dt, camera, elapsed = dt, boost = 0) {
     camera.updateMatrixWorld(); // the layers below choose what to draw from it
-    this.time += dt;
+    const all = this.company.time, gap = all === null ? dt : all - this.time; // gliders and trees move alike for everyone
+    this.time += Math.abs(gap) > 1.5 && dt > 0 ? gap : clamp(gap, dt * 0.7, dt * 1.3);
     this.cycle.update(elapsed);
     this.rings.material.emissive.copy(this.cycle.ring);
     shared.uTime.value = this.time;
@@ -122,7 +130,9 @@ export class World {
     this.rings.update(this.time, camera);
     this.wind.update(dt, camera);
     this.creatures.update(this.time, camera);
+    this.company.lead(dt);
     this.seeds.update(dt, this.time, camera);
+    this.company.update(dt, camera, boost);
 
     // Thin the haze with altitude so the valley stays saturated from the air.
     const height = camera.position.y - this.field.heightAt(camera.position.x, camera.position.z);

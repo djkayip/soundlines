@@ -63,7 +63,8 @@ async function start() {
   // Flight is the front door; a link to a point on a route opens the flythrough, and reduced motion a still view.
   const asked = params.get('mode'), linked = params.has('route') || params.has('d');
   const mode = ['fly', 'cinematic', 'orbit'].includes(asked) ? asked : linked ? 'cinematic' : matchMedia('(prefers-reduced-motion: reduce)').matches ? 'orbit' : 'fly';
-  if (mode !== 'cinematic' && !linked) rig.takeOff(world.landmarks());
+  if (params.get('perf') !== 'test') await world.company.join();
+  if (mode !== 'cinematic' && !linked) { rig.takeOff(world.landmarks()); world.company.makeRoom(camera, (x, z) => world.surfaceAt(x, z)); }
   hud.setMode(mode);
   document.body.classList.toggle('bare', params.get('hud') === '0');
 
@@ -72,7 +73,7 @@ async function start() {
   const readout = params.get('perf') === '1' ? new Readout() : null; // ?perf=1: frame rate and what is being drawn
   const frame = (dt, elapsed = dt) => {
     renderer.info.reset();
-    rig.update(dt); world.update(dt, camera, elapsed); streaks.update(dt, rig.motion, camera.aspect);
+    rig.update(dt); world.update(dt, camera, elapsed, rig.motion.boost); streaks.update(dt, rig.motion, camera.aspect);
     world.castLight(renderer);
     post.render(world.time, rig.fade, rig.motion.boost); hud.update(camera);
   };

@@ -101,10 +101,11 @@ export class MiniMap {
     const now = performance.now(), was = this.drawn, aim = this.wide ? WIDE : NEAR, still = Math.abs(aim / this.span - 1) < 0.002;
     const c = this.canvas, dpr = Math.min(devicePixelRatio, 2), w = Math.round(W * dpr), h = Math.round(H * dpr), resized = c.width !== w || c.height !== h;
     const seeds = (this.seeds?.() ?? []).filter((s) => s.state !== 'collected');
+    const others = this.others?.() ?? [];
     const moved = Math.hypot(p.x - was.x, p.z - was.z) * (W / this.span) + Math.abs(Math.sin((heading - was.heading) / 2)) * W;
     if (now - was.at < 28 || (still && !resized && moved < 0.4 && was.sheet === this.sharp && was.seeds === seeds.length && (!was.pulse || now - was.at < 60))) return; // seeds pulse, fifteen times a second
     this.span = still ? aim : aim + (this.span - aim) * Math.exp(-Math.min(0.1, (now - was.at) / 1000) * 4.5);
-    this.drawn = { x: p.x, z: p.z, heading, at: now, sheet: this.sharp, seeds: seeds.length, pulse: seeds.length > 0 };
+    this.drawn = { x: p.x, z: p.z, heading, at: now, sheet: this.sharp, seeds: seeds.length, pulse: seeds.length + others.length > 0 };
     if (resized) { c.width = w; c.height = h; }
 
     const f = (this.span - NEAR) / (WIDE - NEAR), mid = { x: p.x + (FLY.cx - p.x) * f, z: p.z + (FLY.cz - p.z) * f };
@@ -131,11 +132,15 @@ export class MiniMap {
     }
     { const [x, y] = at(this.summit); g.beginPath(); g.moveTo(x, y - 5); g.lineTo(x + 5, y + 4); g.lineTo(x - 5, y + 4); g.fill(); label(x, y, 9, this.summit.name); }
     this.#sow(g, seeds, at, W, H, now);
+    for (const o of others) { // whoever is beyond the map shows at its rim
+      const [x, y] = at(o), t = Math.min(1, (W / 2 - 10) / Math.abs(x - W / 2 || 1), (H / 2 - 10) / Math.abs(y - H / 2 || 1));
+      g.save(); g.translate(W / 2 + (x - W / 2) * t, H / 2 + (y - H / 2) * t); g.rotate(o.heading - heading); arrow(g, t < 1 ? 0.62 : 0.85, o.color); g.restore();
+    }
     // The visitor, always facing up the map.
     g.save(); g.translate(...at(p));
     const beam = g.createRadialGradient(0, 0, 2, 0, 0, 34); beam.addColorStop(0, 'rgb(255 106 56 / .6)'); beam.addColorStop(1, 'rgb(255 106 56 / 0)');
     g.fillStyle = beam; g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, 34, -Math.PI / 2 - 0.45, -Math.PI / 2 + 0.45); g.fill();
-    g.beginPath(); g.moveTo(0, -8); g.lineTo(5.5, 6); g.lineTo(0, 3); g.lineTo(-5.5, 6); g.closePath(); g.fillStyle = '#ff6a38'; g.strokeStyle = '#fff6f0'; g.lineWidth = 1.5; g.stroke(); g.fill();
+    arrow(g, 1, this.own ?? '#ff6a38');
     g.restore();
     // A compass needle in the corner: its coral half points north.
     g.save(); g.translate(W - 17, 17);
@@ -143,6 +148,11 @@ export class MiniMap {
     for (const [tip, ink] of [[-8.5, '#ff6a38'], [8.5, '#fff6f0']]) { g.fillStyle = ink; g.beginPath(); g.moveTo(0, tip); g.lineTo(3.4, 0); g.lineTo(-3.4, 0); g.fill(); }
     g.restore();
   }
+}
+
+function arrow(g, size, color) {
+  g.scale(size, size); g.beginPath(); g.moveTo(0, -8); g.lineTo(5.5, 6); g.lineTo(0, 3); g.lineTo(-5.5, 6); g.closePath();
+  g.lineJoin = 'round'; g.strokeStyle = 'rgb(8 44 104 / .8)'; g.lineWidth = 3.6; g.stroke(); g.strokeStyle = '#fff6f0'; g.lineWidth = 1.7; g.stroke(); g.fillStyle = color; g.fill();
 }
 
 /** Water is drawn as a fine wave along a pale band, so that nobody takes it for a road. */

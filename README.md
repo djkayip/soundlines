@@ -30,6 +30,7 @@ It starts in flight, 5 m above a road by Wonheung station, facing Bukhansan (in 
 URL options: `?seed=77`, `?ruins=3` (ruin seed), `?size=8` (building threshold in percent),
 `?style=inverted|cluster|shell`, `?collapse=60&erosion=65&burial=45&overgrowth=75` (state of the ruins, 0 to 100; these are the defaults),
 `?time=18.3` (hold the clock at that hour), `?mode=fly|cinematic|orbit`, `?route=1&d=900` (start point of the flythrough), `?hud=0` (clean frame for captures),
+`?room=friends` (a valley of your own to meet in), `?alone=1` (no other visitors),
 `?perf=1` (frame rate, script time and triangles on screen), `?perf=test` (about a minute of measurements: which part costs this device how much, with the margin of error), `?quality=phone|full` (a touch device gets `phone`: coarser forms far away, fewer pixels, held at an even 30 fps if it cannot reach 60).
 
 ## Shaping the ruins
@@ -79,6 +80,25 @@ building can be followed from new to remnant. Ruins are recut in the background,
   small steps, so it handles the same at any frame rate. The nose sits on a spring (`FLIGHT.spring`,
   `damping`, `give`): let go of up or down and it swings back once, just past the line, and rests.
 - `src/core/color.js` authors palette colours as they should look on screen, inverted through ACES.
+
+## Visitors together
+
+Everyone on the site shares one valley. The others are whale-shaped craft, each in its own colour, and are arrows
+on the map; when somebody takes in a seed, all see it. Up to 24 meet in one valley, further visitors in the next.
+
+A site of plain files cannot pass messages on, so this takes a small relay (`server/`). `npm run dev` brings its own.
+For the web it runs on Cloudflare's free plan:
+
+```bash
+cd server
+npx wrangler login
+npx wrangler deploy
+```
+
+Put the address it prints into `RELAY` in `src/config.js`, with `wss://` in front and `/together` at the end, and publish.
+`ORIGINS` in `server/wrangler.toml` lists the sites that may use it. While `RELAY` is empty, everyone flies alone.
+
+The relay passes on positions, colours and which seeds are gone. It asks for no names and stores no personal data.
 
 ## Adding a species
 

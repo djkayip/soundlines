@@ -5,6 +5,7 @@ import { DECAY, DECAY_PRESETS } from '../ruins/decay.js';
 import { FORCES } from '../seeds/seedPhysics.js';
 import { MiniMap } from './MiniMap.js';
 import { SeedCounter } from './SeedCounter.js';
+import { CompanyList } from './CompanyList.js';
 import { DAY_SECONDS, PRESETS } from '../atmosphere/DayCycle.js';
 
 const MODES = { fly: 'Flight', cinematic: 'Cinematic', orbit: 'Orbit' }; // menu order, and keys 1 to 3
@@ -16,7 +17,7 @@ const HINTS = {
   fly: 'Drag to steer, scroll for throttle, Q and E to sink and rise, Shift to slow down',
 };
 const FORCE_NAMES = { pull: ['Attraction', 'How strongly your craft draws the seeds'], swirl: ['Swirl', 'How far its field bends their way'], drag: ['Air drag', 'How firmly the air holds and turns them'] };
-const LAYERS = [['ruins', 'Ruins'], ['road', 'Roads'], ['rail', 'Metro'], ['water', 'Streams'], ['mountains', 'Ridges'], ['undergrowth', 'Undergrowth'], ['wind', 'Wind streams'], ['creatures', 'Gliders'], ['seeds', 'Seeds'], ['rings', 'Ring clouds']];
+const LAYERS = [['ruins', 'Ruins'], ['road', 'Roads'], ['rail', 'Metro'], ['water', 'Streams'], ['mountains', 'Ridges'], ['undergrowth', 'Undergrowth'], ['wind', 'Wind streams'], ['creatures', 'Gliders'], ['seeds', 'Seeds'], ['company', 'Visitors'], ['rings', 'Ring clouds']];
 
 export class HUD {
   constructor({ world, rig, dataset, onSeed, onWind, onRuins }) {
@@ -62,9 +63,13 @@ export class HUD {
     this.keys.innerHTML = touch ? '<span>Drag to steer, second finger for <kbd class="space">Turbo<i></i></kbd></span>' : '<span><kbd>WASD</kbd> or <kbd>Arrows</kbd> to fly</span><span><kbd class="space">Space<i></i></kbd> Turbo</span>';
     this.map = new MiniMap(dataset);
     this.map.seeds = () => (world.seeds.visible ? world.seeds.list : []);
-    this.seeds = new SeedCounter(world.gathered.size);
-    world.onCollect = (seed) => this.seeds.gather(world.gathered.size, seed.color);
-    document.body.append(this.el, this.place, this.keys, this.map.el, this.seeds.el);
+    this.seeds = new SeedCounter(world.harvest);
+    world.onCollect = (seed) => this.seeds.gather(world.harvest, seed.color);
+    const { company } = world;
+    this.company = new CompanyList(); this.map.others = () => (company.visible ? company.crowd : []);
+    company.onChange = () => { this.company.show(company.colours); this.map.own = company.colours[0]; }; company.onChange();
+    company.onGift = (whose, color) => this.company.gather(whose.color, color);
+    document.body.append(this.el, this.place, this.keys, this.map.el, this.seeds.el, this.company.el);
 
     const $ = (s) => this.el.querySelector(s);
     this.fps = $('.fps'); this.seedInput = $('#seed'); this.hint = $('.hint');
@@ -94,11 +99,11 @@ export class HUD {
     // Time of day. Scrubbing holds the clock; letting go hands it back to the cycle if that was running.
     const { cycle } = world;
     this.cycle = cycle; this.hour = $('[name=hour]'); this.clock = $('.clock'); this.play = $('.play'); this.scrubbing = false;
-    this.play.onclick = () => { cycle.playing = !cycle.playing; cycle.target = null; };
-    this.hour.oninput = () => { this.scrubbing = cycle.held = true; cycle.seek(+this.hour.value); };
+    this.play.onclick = () => { cycle.playing = !cycle.playing; cycle.target = null; cycle.own = false; }; // running again, it goes with the hour all share
+    this.hour.oninput = () => { this.scrubbing = cycle.held = cycle.own = true; cycle.seek(+this.hour.value); };
     const release = () => { this.scrubbing = cycle.held = false; };
     this.hour.onchange = release; this.hour.addEventListener('pointerup', release); this.hour.addEventListener('pointercancel', release); this.hour.addEventListener('blur', release);
-    this.el.querySelectorAll('[data-hour]').forEach((b) => { b.onclick = () => cycle.seek(PRESETS[b.dataset.hour], true); });
+    this.el.querySelectorAll('[data-hour]').forEach((b) => { b.onclick = () => { cycle.own = true; cycle.seek(PRESETS[b.dataset.hour], true); }; });
 
     // Dragging only previews the number; the ruins are recut once, on release, while the old ones stay up.
     this.size = $('[name=size]'); this.ruinSeed = $('#ruin-seed'); this.decay = [...this.el.querySelectorAll('[data-decay]')];

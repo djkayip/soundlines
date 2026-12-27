@@ -80,6 +80,7 @@ export class DayCycle {
   constructor({ light, hemisphere, fog }) {
     this.light = light; this.hemisphere = hemisphere; this.fog = fog;
     this.hour = PRESETS.day; this.playing = true; this.target = null;
+    this.common = null; this.own = false; // the hour all visitors share, if there are any: () => hour; and whether this visitor has gone their own way
     this.held = false; // true while the panel's slider is being dragged
     this.lightDir = new Vector3();
     this.ring = new Color(); this.glow = 0; this.night = 0;
@@ -102,7 +103,11 @@ export class DayCycle {
     if (this.target !== null) {
       const gap = ((this.target - this.hour + HOURS * 1.5) % HOURS) - HOURS / 2;
       if (Math.abs(gap) < 0.02) { this.hour = this.target; this.target = null; } else this.hour += gap * (1 - Math.exp(-2.6 * dt));
-    } else if (this.playing && !this.held) this.hour += dt * RATE;
+    } else if (this.playing && !this.held) {
+      this.hour += dt * RATE;
+      const all = this.own ? null : this.common?.() ?? null;
+      if (all !== null) this.hour += (((all - this.hour + HOURS * 1.5) % HOURS) - HOURS / 2) * (1 - Math.exp(-1.6 * dt));
+    }
     this.hour = ((this.hour % HOURS) + HOURS) % HOURS;
     this.apply();
   }

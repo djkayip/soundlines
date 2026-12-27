@@ -118,7 +118,9 @@ export class Ruins extends THREE.Group {
     }
     const grid = (data) => ({ x0, z0, step: GRID, nx, nz, data }), fine = this.detail >= 1;
     const bulk = Math.min(1.28, Math.max(1, (genome.L * genome.H / 6000) ** 0.25)); // the largest are cut a little coarser, or they alone would fill the memory
-    return { genome, decay: this.decay, ground: grid(ground), room: grid(room), voxel: (fine ? 1.5 * bulk : 2.2) * (genome.style === 'shell' ? 0.86 : 1), tolerance: fine ? 0.12 : 0.2, ...(fine ? {} : { steps: [1.5, 2.2, 4.5, 9] }) };
+    const slim = genome.style === 'shell' ? 0.86 : 1, rough = { voxel: 2.2 * slim, tolerance: 0.2 };
+    // Trees and seeds are planted round what is measured, so that is done alike on every device: everyone must share one valley.
+    return { genome, decay: this.decay, ground: grid(ground), room: grid(room), ...(fine ? { voxel: 1.5 * bulk * slim, tolerance: 0.12, survey: rough } : { ...rough, steps: [1.5, 2.2, 4.5, 9] }) };
   }
 
   /** Level to build at: the mean of the ground below. */

@@ -212,16 +212,20 @@ export class MeshBuilder {
     return idx;
   }
 
-  /** The index holds the full mesh first, then lighter drawings of it; `levels` tells where each begins and how far it strays. */
-  build() {
-    let top = 1e-3;
-    for (let i = 1; i < this.pos.length; i += 3) top = Math.max(top, this.pos[i]);
-    const flex = new Float32Array(this.count * 2);
-    let radius = 0;
+  /** How large it is, without making a mesh of it. */
+  measure() {
+    let height = 1e-3, radius = 0;
     for (let i = 0; i < this.count; i++) {
-      flex[i * 2] = Math.max(0, this.pos[i * 3 + 1] / top); flex[i * 2 + 1] = this.tip[i];
+      height = Math.max(height, this.pos[i * 3 + 1]);
       radius = Math.max(radius, Math.hypot(this.pos[i * 3], this.pos[i * 3 + 2]) * (this.hinges[i * 4 + 3] === PRESSED ? 1 + this.hinges[i * 4] : 1)); // at its widest
     }
+    return { points: this.pos, hinges: this.hinges, height, radius };
+  }
+
+  /** The index holds the full mesh first, then lighter drawings of it; `levels` tells where each begins and how far it strays. */
+  build() {
+    const { height: top, radius } = this.measure(), flex = new Float32Array(this.count * 2);
+    for (let i = 0; i < this.count; i++) { flex[i * 2] = Math.max(0, this.pos[i * 3 + 1] / top); flex[i * 2 + 1] = this.tip[i]; }
     const g = new THREE.BufferGeometry();
     const set = (name, arr, size) => g.setAttribute(name, new THREE.Float32BufferAttribute(arr, size));
     set('position', this.pos, 3); set('normal', this.nor, 3); set('aFront', this.front, 3); set('aBack', this.back, 3);

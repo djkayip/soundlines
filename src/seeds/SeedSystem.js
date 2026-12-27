@@ -48,7 +48,7 @@ export class SeedSystem extends THREE.Group {
     this.pods = new THREE.InstancedMesh(g, podMaterial(), n);
     this.pods.instanceMatrix.setUsage(THREE.DynamicDrawUsage); this.pods.frustumCulled = false; this.pods.count = 0;
     this.pods.castShadow = this.pods.receiveShadow = true; this.pods.customDepthMaterial = podShadow();
-    this.motes = new Motes(n * 2 + 420);
+    this.motes = new Motes(n * 2 + 900);
     this.sparks = []; // those in the air: { age, life, space, at, way, size, tone }
     this.eye = { position: new THREE.Vector3(), from: new THREE.Vector3(), right: new THREE.Vector3(), up: new THREE.Vector3(), ahead: new THREE.Vector3(), span: 1 };
     this.add(this.pods, this.motes);
@@ -110,8 +110,8 @@ export class SeedSystem extends THREE.Group {
     camera.matrixWorld.extractBasis(eye.right, eye.up, eye.ahead); eye.ahead.negate(); eye.span = 1 / camera.projectionMatrix.elements[0];
     frustum.setFromProjectionMatrix(view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     if (dt > 0) {
-      for (const { state, body } of this.list) if (state === 'attracting' && (body.look = (body.look ?? 0) - dt) <= 0) { body.look = 0.5; body.trees = this.around(body.at, 90); }
-      stepSeeds(this.list.filter((s) => s.state !== 'collected').map((s) => s.body), dt, { from: eye.from, eye: eye.position, ahead: eye.ahead, up: eye.up, going, span: eye.span }, { time, around: this.around, wind: shared.uWind.value, floor: this.surface });
+      for (const { state, body } of this.list) if (state === 'attracting' && !body.led && (body.look = (body.look ?? 0) - dt) <= 0) { body.look = 0.5; body.trees = this.around(body.at, 90); }
+      stepSeeds(this.list.filter((s) => s.state !== 'collected' && !s.body.led).map((s) => s.body), dt, { from: eye.from, eye: eye.position, ahead: eye.ahead, up: eye.up, going, span: eye.span }, { time, around: this.around, wind: shared.uWind.value, floor: this.surface });
     }
     pole.copy(eye.position).addScaledVector(eye.ahead, NOSE);
     motes.begin();
@@ -119,12 +119,14 @@ export class SeedSystem extends THREE.Group {
     let n = 0;
     this.list.forEach((s, i) => {
       if (s.state === 'collected') return;
-      const { body } = s, away = s.position.distanceTo(eye.position), close = s.position.distanceTo(pole);
+      const { body } = s, away = s.position.distanceTo(eye.position), close = body.led ? body.close : s.position.distanceTo(pole); // led: on its way to another visitor (src/company/)
       if (body.loose !== (s.state === 'attracting')) { // it has torn loose, or was left behind and drifts home
         s.state = body.loose ? 'attracting' : 'idle'; body.look = 0;
+        if (!body.led && !body.taken) (body.loose ? this.onLoose : this.onHome)?.(i);
       }
-      if (body.caught) { this.onMove?.(i, s.position, 0); this.#gather(s); return; }
-      const size = s.size * clamp((close - 0.5) / 7) ** 0.6, calm = 1 - body.free; // it keeps its size, so it looms as it comes, and is taken in only at the last
+      if (body.caught) { this.onMove?.(i, s.position, 0); this.#gather(s, i); return; }
+      if (s.sprout < 1) s.sprout = Math.min(1, s.sprout + dt / 5);
+      const size = s.size * smoothstep(0, 1, s.sprout ?? 1) * clamp((close - 0.5) / 7) ** 0.6, calm = 1 - body.free; // it keeps its size, so it looms as it comes, and is taken in only at the last
       const light = lerp(0.8 + 0.25 * Math.sin((time / s.breath) * 6.283 + s.phase), 1.7, body.free * smoothstep(0.1, 1, body.near));
       const thread = calm * smoothstep(BEAM.from, BEAM.from + 90, away) * smoothstep(BEAM.to, BEAM.to * 0.7, away);
       if (thread > 0.01) motes.put(point.copy(s.position).setY(s.position.y + s.size * 0.8), 0.12, s.tone, thread * lerp(1, 0.6, night), BEAM.tall * (0.2 + 0.8 * calm));
@@ -155,17 +157,36 @@ export class SeedSystem extends THREE.Group {
   /** Trees a loose seed has to go round, within so many metres of a place. */
   around = ({ x, z }, reach) => { return this.trees.filter((t) => Math.hypot(t.position.x - x, t.position.z - z) < t.foot + reach).map((t) => ({ x: t.position.x, z: t.position.z, r: t.foot, top: t.position.y + t.height })); }
 
-  #gather(s) {
-    const { eye } = this;
-    s.state = 'collected'; this.gathered.add(s.id);
+  #gather(s, i) {
+    s.state = 'collected'; this.gathered.add(s.id); this.#burst(s, this.eye, going);
+    const c = tint.set(s.color).convertLinearToSRGB(); shared.uRipple.value.set(c.r, c.g, c.b, 0);
+    this.onCollect?.(s, i);
+  }
+
+  /** Another visitor has taken it in: the same bloom of sparks, before their craft. */
+  taken(i, { at, facing, velocity }) {
+    const s = this.list[i], right = new THREE.Vector3(1, 0, 0).applyQuaternion(facing), up = new THREE.Vector3(0, 1, 0).applyQuaternion(facing), ahead = new THREE.Vector3(0, 0, -1).applyQuaternion(facing);
+    if (s.state === 'collected') return;
+    s.position.copy(at).addScaledVector(ahead, NOSE); this.#burst(s, { right, up, ahead }, velocity); this.vanish(i);
+  }
+
+  /** It is not there: someone has gathered it, perhaps before one came. */
+  vanish(i) { const s = this.list[i]; if (!s || s.state === 'collected') return; s.state = 'collected'; this.onMove?.(i, s.originPos, 0); }
+
+  /** A new one swells where one was gathered. */
+  grow(i) {
+    const s = this.list[i], o = s?.body; if (!s || s.state !== 'collected') return;
+    s.body = seedBody(s.originPos, o.charge, o.spin, o.girth, this.field.heightAt(s.originPos.x, s.originPos.z)); s.position = s.body.at;
+    s.state = 'idle'; s.sprout = 0; this.gathered.delete(s.id); this.onMove?.(i, s.originPos, 0.5);
+  }
+
+  #burst(s, eye, going) {
     // Sparks set out in the order of a sunflower's florets.
     for (let k = 0; k < SPARKS; k++) {
       const a = k * GOLDEN, r = Math.sqrt((k + 0.5) / SPARKS), f = (k * 0.618) % 1;
       const way = new THREE.Vector3().addScaledVector(eye.right, Math.cos(a) * r * 7).addScaledVector(eye.up, Math.sin(a) * r * 5).addScaledVector(eye.ahead, 4 + 9 * f).addScaledVector(going, 0.55 + 0.25 * f); // thrown ahead, into the world, where one flies through them
       this.sparks.push({ age: -0.1 * r, life: 0.9 + 0.8 * f, at: s.position.clone(), way, size: 0.03 + 0.07 * ((k * 0.382) % 1), tone: k % 4 ? s.tone : PEARL });
     }
-    const c = tint.set(s.color).convertLinearToSRGB(); shared.uRipple.value.set(c.r, c.g, c.b, 0);
-    this.onCollect?.(s);
   }
 
   dispose() { this.pods.geometry.dispose(); this.pods.material.dispose(); this.pods.dispose(); this.motes.dispose(); }

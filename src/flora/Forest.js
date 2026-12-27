@@ -26,6 +26,7 @@ const STATURE = {
   giant: { tall: [250, 440], slim: 0.8, detail: 1.45, age: 0.8 },
   colossus: { tall: [580, 860], slim: 0.6, detail: 1.8, age: 1 },
 };
+const PLAIN = 0.45; // detail at which a tree's room is measured, whatever it is drawn at: that of a phone, for which it costs nothing
 const MARKED = [9, 38]; // height in metres at which the drawn marks of floraMarks.js begin, and are at full strength
 const COUNT = { grown: 1080, outer: 240, sapling: 2600 };
 const GREAT = 0.1;            // share of the trees in the valley that have grown great
@@ -192,11 +193,15 @@ export class Forest extends THREE.Group {
     }
   }
 
-  /** Cut one tree's mesh, as fine as its stature needs. */
+  /**
+   * Cut one tree's mesh, as fine as its stature needs. How much room it takes is measured on the same
+   * plain cut everywhere: where one fits decides where all others stand, and everyone must share one valley.
+   */
   #grow({ species, genome, stage }) {
-    const mb = new MeshBuilder();
-    species.build(genome.genes, genome.rng(1), Math.max(0.1, STATURE[stage].detail * (stage === 'sapling' ? 1 : this.detail)), mb);
-    return mb.build();
+    const cut = (detail) => { const mb = new MeshBuilder(); species.build(genome.genes, genome.rng(1), Math.max(0.1, detail), mb); return mb; };
+    const full = STATURE[stage].detail, plain = stage === 'sapling' ? 1 : PLAIN, drawn = stage === 'sapling' ? 1 : this.detail, geometry = cut(full * drawn).build();
+    geometry.userData.form = drawn !== plain ? cut(full * plain).measure() : { points: geometry.attributes.position.array, hinges: geometry.attributes.aHinge.array, height: geometry.userData.height, radius: geometry.userData.radius };
+    return geometry;
   }
 
   /**
@@ -267,14 +272,14 @@ export class Forest extends THREE.Group {
 
   /** Fit a tree onto the terrain; false if it would block a track. */
   #settle(tree, archetype, geometry) {
-    const { genes: g } = tree.genome, { site } = tree, sp = tree.species, f = this.field, a = archetype.genes, height = geometry.userData.height;
+    const { genes: g } = tree.genome, { site } = tree, sp = tree.species, f = this.field, a = archetype.genes, { height, radius } = geometry.userData.form;
     // Carry over the height difference the archetype could not express.
     const upright = g.stretch * clamp(g.height && a.height ? g.height / a.height : 1, 0.75, 1.3);
     const slim = STATURE[tree.stage].slim ?? 1;
-    if (tree.tall) tree.size = tree.tall / Math.max(height * upright, geometry.userData.radius * slim * 1.25) / g.size;
+    if (tree.tall) tree.size = tree.tall / Math.max(height * upright, radius * slim * 1.25) / g.size;
     const sy = g.size * tree.size * upright, size = g.size * tree.size * slim, rng = tree.genome.rng(2), small = tree.stage === 'sapling';
     // Only what is low enough to stand in the way counts, so a crown may arch over a track.
-    const margin = small ? 7 : sp.id === 'helical' ? 10 : 17, feet = lowPoints(geometry, size, HEADROOM / sy, small ? 3 : 7);
+    const margin = small ? 7 : sp.id === 'helical' ? 10 : 17, feet = lowPoints(geometry.userData.form, size, HEADROOM / sy, small ? 3 : 7);
     const clear = (yaw) => {
       const c = Math.cos(yaw), s = Math.sin(yaw);
       return feet.every(([lx, lz]) => { const px = site.x + lx * c + lz * s, pz = site.z - lx * s + lz * c; return f.distToTrack(px, pz) >= margin && f.distToWater(px, pz) >= (small ? 5 : 12); });
@@ -284,7 +289,7 @@ export class Forest extends THREE.Group {
       while (!clear(tree.yaw)) { if (++tries > (sp.windAligned ? 1 : 7)) return false; tree.yaw += sp.windAligned ? rng.bell() * 0.4 : 0.9; }
     }
 
-    if (!tree.inRuin && this.ruins.roofed(site.x, site.z, height * sy * 0.95, geometry.userData.radius * size * 0.6)) return false; // it would grow into a ruin's overhang
+    if (!tree.inRuin && this.ruins.roofed(site.x, site.z, height * sy * 0.95, radius * size * 0.6)) return false; // it would grow into a ruin's overhang
 
     // Lean the root plane a little into the slope; arcades follow the road's pitch.
     const [gx, gz] = site.gradient, k = sp.arcade ? 1 : tree.size > 2 ? 0 : 0.35;
@@ -302,7 +307,7 @@ export class Forest extends THREE.Group {
     tree.gene = [g.torsion, g.lean * height, rng.range(0, 6.28), sp.shading.sway];
     const w = clamp(g.warmth, -1, 1), v = rng.range(0.93, 1.07);
     tree.tint = [v, v * (1 + 0.13 * w), v * (1 - 0.08 * w), g.pallor];
-    tree.sphere = new THREE.Sphere(tree.position.clone().setY(tree.position.y + tree.height / 2), Math.hypot(geometry.userData.radius * size, tree.height / 2) * 1.15 + 4 * Math.min(1, size));
+    tree.sphere = new THREE.Sphere(tree.position.clone().setY(tree.position.y + tree.height / 2), Math.hypot(radius * size, tree.height / 2) * 1.15 + 4 * Math.min(1, size));
     return true;
   }
 
@@ -329,8 +334,8 @@ export const signature = ({ species: sp, genome }) => (sp.id === 'disc' ? DISC_T
 const poolColor = (tree) => { const c = C(signature(tree), 0.7); for (const k of ['r', 'g', 'b']) c[k] = Math.max(0, c[k]); return c; };
 
 /** Where a tree of this scale meets the first metres of air: points in its own plan, `step` metres apart at most. */
-function lowPoints(geometry, size, below, step) {
-  const p = geometry.attributes.position.array, hinge = geometry.attributes.aHinge.array, seen = new Map();
+function lowPoints({ points: p, hinges: hinge }, size, below, step) {
+  const seen = new Map();
   for (let i = 0; i < p.length; i += 3) {
     const h = (i / 3) * 4, sinks = hinge[h + 3] === PRESSED; // such a body comes lower and wider than it stands at rest
     if (p[i + 1] * (sinks ? 1 - hinge[h + 1] : 1) >= below) continue;

@@ -1,0 +1,15 @@
+# The relay on Cloudflare's free plan. From this folder: npx wrangler login, then npx wrangler deploy
+name = "soundlines-relay"
+main = "worker.js"
+compatibility_date = "2026-10-01"
+
+[vars]
+ORIGINS = "https://djkayip.github.io" # sites whose visitors may connect, with a space between them
+
+[[durable_objects.bindings]]
+name = "VALLEY"
+class_name = "Valley"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Valley"]

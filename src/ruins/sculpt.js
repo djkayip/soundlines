@@ -61,8 +61,19 @@ const sampler = ({ x0, z0, step, nx, nz, data }) => (x, z) => {
   return (data[k] * (1 - a) + data[k + 1] * a) * (1 - b) + (data[k + nx] * (1 - a) + data[k + nx + 1] * a) * b;
 };
 
-/** @param {{genome, decay, ground, room, voxel:number, tolerance:number, steps?:number[]}} job  `steps`: cells of the coarser drawings, in voxels; `ground` and `room` are height grids in the ruin's frame */
+/**
+ * @param {{genome, decay, ground, room, voxel:number, tolerance:number, steps?:number[], survey?:{voxel:number, tolerance:number}}} job
+ *   `steps`: cells of the coarser drawings, in voxels; `ground` and `room` are height grids in the ruin's frame;
+ *   `survey`: how finely the surface is measured for the rest of the world, if not as finely as it is drawn
+ */
 export function sculpt(job) {
+  const { f, cells, tris, lie } = cut(job), rough = job.survey && cut({ ...job, ...job.survey });
+  const mesh = withLevels(finish(f, cells, tris), job.voxel, job.steps);
+  mesh.points = rough ? touch(rough.cells, rough.tris, lie) : touch(cells, tris, lie);
+  return mesh;
+}
+
+function cut(job) {
   const { genome: g, decay } = job, lie = sampler(job.ground), room = sampler(job.room), f = assemble(g, decay, { lie, room }, job.voxel);
   const spread = 12 + 0.55 * decay.collapse * g.H + decay.burial * 40, G = job.ground;
   const lowest = G.data.reduce((a, b) => Math.min(a, b), Infinity);
@@ -71,7 +82,7 @@ export function sculpt(job) {
     max: [Math.min(G.x0 + (G.nx - 1) * G.step, Math.max(f.box.max[0], g.L / 2 + spread)) + 1, f.box.max[1] + 2, Math.min(G.z0 + (G.nz - 1) * G.step, Math.max(f.box.max[2], g.W / 2 + spread)) + 1],
   };
   const { cells, tris } = contour(f, box, job);
-  return withLevels(finish(f, cells, standing(cells, tris, lie, job.voxel), lie), job.voxel, job.steps);
+  return { f, cells, tris: standing(cells, tris, lie, job.voxel), lie };
 }
 
 /** Drop what hangs in the air after a collapse, and what the ground hides anyway. */
@@ -88,19 +99,27 @@ function standing(cells, tris, lie, voxel) {
   return out;
 }
 
+/** What the rest of the world bumps into: points on the surface, a few units apart. */
+function touch(cells, tris, lie) {
+  const points = [];
+  for (let t = 0; t < tris.length; t += 3) {
+    const [a, b, c] = [0, 1, 2].map((k) => cells[tris[t + k]].p), ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+    const long = Math.sqrt(Math.max(ux * ux + uy * uy + uz * uz, vx * vx + vy * vy + vz * vz)), s = Math.max(1, Math.ceil(long / 4));
+    for (let i = 0; i < s; i++) for (let j = 0; i + j < s; j++) { const u = (i + 0.33) / s, v = (j + 0.33) / s, y = a[1] + uy * u + vy * v, x = a[0] + ux * u + vx * v, z = a[2] + uz * u + vz * v; if (y > lie(x, z) - 0.2) points.push(x, y, z); }
+  }
+  return new Float32Array(points);
+}
+
 /** Normals creased at real edges, occlusion read from the field, and what each face is made of. */
-function finish(f, cells, tris, lie) {
+function finish(f, cells, tris) {
   const n = tris.length / 3, face = new Float32Array(n * 3), kinds = new Uint8Array(n), around = new Map(), paint = {}, near = bricks(f);
-  const points = [], earth = cells.map(({ p }) => f.paint(p[0], p[1], p[2], near(p), paint).earth);
+  const earth = cells.map(({ p }) => f.paint(p[0], p[1], p[2], near(p), paint).earth);
   for (let t = 0; t < n; t++) {
     const [a, b, c] = [0, 1, 2].map((k) => cells[tris[t * 3 + k]].p), ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
     face[t * 3] = uy * vz - uz * vy; face[t * 3 + 1] = uz * vx - ux * vz; face[t * 3 + 2] = ux * vy - uy * vx; // length = twice the area
     const m = [0, 1, 2].map((i) => (a[i] + b[i] + c[i]) / 3);
     kinds[t] = Math.min(earth[tris[t * 3]], earth[tris[t * 3 + 1]], earth[tris[t * 3 + 2]]) > 0.8 ? KIND.earth : f.paint(m[0], m[1], m[2], near(m), paint).kind;
     for (let k = 0; k < 3; k++) { const v = tris[t * 3 + k]; around.has(v) ? around.get(v).push(t) : around.set(v, [t]); }
-    // What the rest of the world bumps into: points on the surface, a few units apart.
-    const long = Math.sqrt(Math.max(ux * ux + uy * uy + uz * uz, vx * vx + vy * vy + vz * vz)), s = Math.max(1, Math.ceil(long / 4));
-    for (let i = 0; i < s; i++) for (let j = 0; i + j < s; j++) { const u = (i + 0.33) / s, v = (j + 0.33) / s, y = a[1] + uy * u + vy * v, x = a[0] + ux * u + vx * v, z = a[2] + uz * u + vz * v; if (y > lie(x, z) - 0.2) points.push(x, y, z); }
   }
   const position = [], normal = [], stone = [], index = new Uint32Array(tris.length), CREASE = 0.8;
   for (const [v, list] of around) {
@@ -126,7 +145,7 @@ function finish(f, cells, tris, lie) {
       for (const t of o.tris) for (let k = 0; k < 3; k++) if (tris[t * 3 + k] === v) index[t * 3 + k] = id;
     }
   }
-  return { position: new Float32Array(position), normal: new Int8Array(normal), stone: new Uint8Array(stone), index, points: new Float32Array(points) };
+  return { position: new Float32Array(position), normal: new Int8Array(normal), stone: new Uint8Array(stone), index };
 }
 
 /** Short lists of operations, one per 9-unit brick of space, for the many lookups made after meshing. */
