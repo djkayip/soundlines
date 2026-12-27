@@ -20,7 +20,8 @@ import { clamp, lerp, smoothstep } from '../core/math.js';
  */
 export const FORCES = { pull: 1, swirl: 1, drag: 1 }; // the visitor's sliders: shares of the values in SEED_FORCES
 const { pull: PULL, field: FIELD, haste: HASTE, bends: BENDS, sway: SWAY, hold: HOLD, calm: CALM, grip: GRIP, soar: SOAR, roll: ROLL, gyre: GYRE, along: ALONG, across: ACROSS, tether: TETHER } = SEED_FORCES;
-const LOST = 280, CATCH = 7.5, STEP = 1 / 120; // CATCH: metres beside the nose at which a seed that is met still goes in
+const LOST = 280, CATCH = 7.5, STEP = 1 / 120;
+const straight = (speed) => 18 + 0.4 * speed; // metres before the craft at which the bends are over: about half a second of flight // CATCH: metres beside the nose at which a seed that is met still goes in
 
 const to = new Vector3(), force = new Vector3(), rel = new Vector3(), blow = new Vector3(), tip = new Vector3(), torque = new Vector3(), v = new Vector3(), field = new Vector3(), right = new Vector3(), turn = new Quaternion();
 const DOWN = new Vector3(0, -1, 0), UP = new Vector3(0, 1, 0);
@@ -54,8 +55,8 @@ export const NOSE = 3.6;              // metres from the eye to the pole
 
 /** How far to the side the trough of the field runs, at a distance from the craft. */
 function bend(way, off) {
-  const s = Math.min(1, off / way.from);
-  return way.beside * s * s + way.side * way.sway * (off / (1 + off / 400)) * smoothstep(8, 30, off) * Math.sin(Math.PI * way.bends * s ** 0.85);
+  const s = clamp((off - way.straight) / Math.max(way.from - way.straight, 1)); // the bends are over a little before the craft: the last stretch is straight ahead of it
+  return way.beside * s * s + way.side * way.sway * (off / (1 + off / 400)) * smoothstep(way.straight, way.straight * 1.8, off) * Math.sin(Math.PI * way.bends * s ** 0.85);
 }
 
 /** Of the ways the field may wind, the one that weaves best through what stands between a seed and the craft. */
@@ -64,13 +65,13 @@ function chart(b, off, speed, { ahead, span = 0.8 }, { floor, around }) {
   const rel = v.subVectors(b.at, eye), beside = rel.dot(side), things = around?.({ x: (b.at.x + eye.x) / 2, z: (b.at.z + eye.z) / 2 }, off / 2 + 50) ?? [], own = speed / (speed + 14);
   let best = null, least = Infinity;
   for (const bends of [most, Math.max(1, most - 1)]) for (const share of [1, 0.75, 0.5, 0.25]) for (const turn of [b.charge, -b.charge]) {
-    const way = { axis, from: off, beside, side: turn, bends, sway: wide * share };
+    const way = { axis, from: off, straight: straight(speed), beside, side: turn, bends, sway: wide * share };
     let cost = (1 - share) * 2.5 + (most - bends) * 1.2 + (turn === b.charge ? 0 : 0.3);
     const passed = new Set();
     for (let i = 1; i < 36 && cost < least; i++) {
       const d = off * (1 - i / 36), out = bend(way, d), gone = (off - d) * own + d; // the craft comes to meet it, so all this happens nearer to the seed's place than to the visitor's
       const x = eye.x + axis.x * gone + side.x * out, z = eye.z + axis.z * gone + side.z * out;
-      for (const t of things) { const far = Math.hypot(x - t.x, z - t.z) - t.r; if (far < 5) cost += 1; else if (far < 14) passed.add(t); }
+      for (const t of things) { const far = Math.hypot(x - t.x, z - t.z) - t.r; if (far < 5) cost += d < way.straight * 3 ? 3 : 1; else if (far < 14) passed.add(t); }
       if (i % 2 && floor(x, z, b.at.y + 4) > b.at.y + 5) cost += 1; // a wall or a hill
     }
     cost -= Math.min(4, passed.size) * 0.15; // to go close round things is what makes it weave
@@ -96,17 +97,20 @@ function step(b, h, bodies, craft, world, time) {
   const pull = PULL * FORCES.pull * near * (1 + 0.1 * b.age);
   if (!b.loose || past < 0) force.copy(to).multiplyScalar(pull);
   else { // along the field: on to where the two will meet, and across it: into the trough of its winding lines
-    const { way } = b, out = bend(way, off), low = b.ground + b.girth + 0.8, s = Math.min(1, off / way.from);
-    way.axis.lerp(ahead, 1 - Math.exp(-h * lerp(7, 0.4, smoothstep(12, 110, off)))).normalize(); // when the visitor turns, the far end of the field follows late
+    const { way } = b, low = b.ground + b.girth + 0.8, s = Math.min(1, off / way.from);
+    way.straight += (straight(speed) - way.straight) * Math.min(1, 2 * h);
+    const close = smoothstep(way.straight * 2.2, way.straight * 0.9, off); // near by the field is stiff, and points exactly where the visitor looks: whichever way a seed came, it goes in at the middle of the view
+    field.copy(way.axis); way.axis.lerp(ahead, 1 - Math.exp(-h * lerp(0.4, 12, close))).normalize(); // when the visitor turns, the far end of the field follows late
+    const swing = field.subVectors(way.axis, field).multiplyScalar(close / h), hold = HOLD * (1 + 4 * close), calm = CALM * (1 + 1.6 * close), out = bend(way, off);
     right.crossVectors(way.axis, UP).normalize(); v.subVectors(at, eye);
     const along = v.dot(way.axis), line = eye.y + way.axis.y * along;
-    // It comes down from up high in the wide bends, skims the ground in the last, and goes in from below.
-    const height = lerp(line - 0.4, lerp(Math.max(low, line - 4.5), low + SOAR * smoothstep(0.2, 0.8, s), smoothstep(25, 70 + Math.abs(eye.y - low), off)), smoothstep(5, 14, off));
+    // It comes down from up high in the wide bends, skims the ground in the last, and rises to the middle of the view.
+    const height = lerp(line, lerp(Math.max(low, line - 4.5), low + SOAR * smoothstep(0.2, 0.8, s), smoothstep(25, 70 + Math.abs(eye.y - low), off)), smoothstep(way.straight, way.straight * 2, off));
     force.copy(way.axis).multiplyScalar((-pull * clamp((along - NOSE - lead) / 8, -1, 1)) / (1 + speed / 60));
-    const firm = b.free * Math.min(1.5, FORCES.pull), x = out - v.dot(right), rate = (out - way.last) / h + going.dot(right); way.last = out;
-    field.copy(right).multiplyScalar(HOLD * x + CALM * (rate - velocity.dot(right)));
-    field.y += 0.6 * HOLD * (height - at.y) - 0.8 * CALM * velocity.y;
-    force.addScaledVector(field, firm * Math.min(1, GRIP / (field.length() + 1e-6)));
+    const firm = b.free * Math.min(1.5, FORCES.pull), x = out - v.dot(right), rate = (out - way.last) / h + going.dot(right) + swing.dot(right) * along, climb = close * (going.y + swing.y * along); way.last = out;
+    field.copy(right).multiplyScalar(hold * x + calm * (rate - velocity.dot(right)));
+    field.y += lerp(0.6, 1, close) * hold * (height - at.y) + calm * (climb - velocity.y);
+    force.addScaledVector(field, firm * Math.min(1, (GRIP * (1 + 2 * close)) / (field.length() + 1e-6)));
   }
 
   // Air. It is the air of the valley, at rest but for the wind: the craft does not carry it along, nor the seed with it.
@@ -128,7 +132,7 @@ function step(b, h, bodies, craft, world, time) {
     for (const t of b.trees) {
       if (off < 50 && Math.hypot(eye.x - t.x, eye.z - t.z) < t.r + 12) continue; // the visitor is at the foot of this one: it must be able to follow
       const x = at.x - t.x, z = at.z - t.z, r = Math.hypot(x, z) || 1e-3, room = t.r + 8;
-      if (r < room && at.y < t.top) { const k = (75 * (1 - r / room)) / r, hand = Math.sign(x * velocity.z - z * velocity.x) || 1; force.x += (x - z * hand) * k; force.z += (z + x * hand) * k; } // off, and round it
+      if (r < room && at.y < t.top) { const k = (75 * (1 - 0.85 * smoothstep(b.way.straight * 2.2, b.way.straight * 0.9, off)) * (1 - r / room)) / r, hand = Math.sign(x * velocity.z - z * velocity.x) || 1; force.x += (x - z * hand) * k; force.z += (z + x * hand) * k; } // off, and round it; near the craft its field is the stronger
       if (r < t.r + 1 && at.y < t.top) { const out = Math.min(t.r + 1 - r, 30 * h) / r; at.x += x * out; at.z += z * out; } // never through it
     }
     if (past < 3 && past > -14 && beside < 9 && beside > 1e-3) { v.subVectors(at, eye).addScaledVector(ahead, -past); force.addScaledVector(v, (70 * (1 - beside / 9)) / beside); } // coming from behind it goes round the craft
@@ -136,10 +140,10 @@ function step(b, h, bodies, craft, world, time) {
   }
   // The ground: a cushion of air under it, and then the ground itself, which nothing of the seed ever enters.
   if (b.loose || b.free > 0.02 || velocity.lengthSq() > 30) b.ground = Math.max(floor(at.x, at.z, at.y + 4), floor(at.x + velocity.x * 0.15, at.z + velocity.z * 0.15, at.y + 4));
-  const room = at.y - b.ground - b.girth;
-  if (room < 3) { force.y += 9 * (3 - Math.max(room, 0)); if (velocity.y < 0) force.y -= velocity.y * 2; }
+  const girth = b.loose ? b.girth * clamp((off - NOSE) / 7, 0.1) : b.girth, room = at.y - b.ground - girth; // it is taken in as it nears the pole, and needs less room
+  if (room < 3 && !(b.loose && off < 40)) { force.y += 9 * (3 - Math.max(room, 0)); if (velocity.y < 0) force.y -= velocity.y * 2; }
   velocity.addScaledVector(force, h); at.addScaledVector(velocity, h);
-  if (at.y < b.ground + b.girth) { at.y = b.ground + b.girth; if (velocity.y < 0) { whirl.addScaledVector(v.set(velocity.z, 0, -velocity.x), 0.05); velocity.y *= -0.35; velocity.x *= 0.97; velocity.z *= 0.97; } } // it bounces, and the touch sets it rolling
+  if (at.y < b.ground + girth) { at.y = b.ground + girth; if (velocity.y < 0) { whirl.addScaledVector(v.set(velocity.z, 0, -velocity.x), 0.05); velocity.y *= -0.35; velocity.x *= 0.97; velocity.z *= 0.97; } } // it bounces, and the touch sets it rolling
 
   // Turning, about the middle.
   torque.set(0, 0, 0);
