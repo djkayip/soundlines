@@ -14,10 +14,11 @@ import { clamp, smoothstep } from '../core/math.js';
  * - Ground, trees, the craft itself and other seeds push it off; the ground also stops it, by its full size.
  * Everything happens in the world. Nothing carries a seed along with the visitor or keeps it in view: that made it look like a picture laid over the screen.
  * - Turning: it has inertia. The air turns its tip into the wind of its own movement, the field pulls the tip to the pole, and it swings past both.
+ *   Once loose it spins about its length like a rugby ball in a long pass; being a gyroscope then, it answers a push sideways, and its axis draws small circles.
  */
 export const FORCES = { pull: 1, swirl: 1, drag: 1 }; // the visitor's sliders: shares of the values in SEED_FORCES
-const { pull: PULL, field: FIELD, swirl: SWIRL, squeeze: SQUEEZE, along: ALONG, across: ACROSS, tether: TETHER } = SEED_FORCES;
-const LOST = 90, CATCH = 7.5, STEP = 1 / 120; // CATCH: metres beside the nose at which a seed that is met still goes in
+const { pull: PULL, field: FIELD, swirl: SWIRL, lens: LENS, squeeze: SQUEEZE, grip: GRIP, haste: HASTE, roll: ROLL, gyre: GYRE, along: ALONG, across: ACROSS, tether: TETHER } = SEED_FORCES;
+const LOST = 170, CATCH = 7.5, STEP = 1 / 120; // CATCH: metres beside the nose at which a seed that is met still goes in
 
 const to = new Vector3(), force = new Vector3(), rel = new Vector3(), blow = new Vector3(), tip = new Vector3(), torque = new Vector3(), v = new Vector3(), field = new Vector3(), turn = new Quaternion();
 const DOWN = new Vector3(0, -1, 0);
@@ -52,12 +53,12 @@ export const NOSE = 3.6;              // metres from the eye to the pole
 function step(b, h, bodies, { ahead, up, going }, { wind, floor }, time) {
   const { at, velocity, whirl, facing } = b, speed = going.length();
   // The lines of the field bunch together before the nose: a seed far off is led to a point ahead, on the way the craft will come, and only then in to the pole.
-  const off = to.subVectors(at, eye).length(), past = to.dot(ahead), beside = Math.sqrt(Math.max(0, off * off - past * past)), lead = Math.min(60, 0.68 * Math.max(0, off - 9));
+  const off = to.subVectors(at, eye).length(), past = to.dot(ahead), beside = Math.sqrt(Math.max(0, off * off - past * past)), lead = Math.min(100, 0.68 * Math.max(0, off - 9));
   if (b.loose && (Math.hypot(past - NOSE, beside) < 2.6 || (b.past > NOSE && past <= NOSE && past > -4 && beside < CATCH))) { b.caught = true; return; }
   b.past = past;
   to.copy(eye).addScaledVector(ahead, NOSE + lead).addScaledVector(up, -0.4); to.y = Math.max(to.y, b.ground + b.girth); to.sub(at);
   const d = to.length() || 1e-3; to.divideScalar(d);
-  const reach = FIELD + Math.min(90, speed * 0.6) * smoothstep(-30, 5, past), near = b.near = 1 / (1 + (Math.max(d, off - 8) / reach) ** 2); // the faster the craft, the farther its field, though not behind it
+  const reach = FIELD + Math.min(110, speed * HASTE) * smoothstep(-30, 5, past), near = b.near = 1 / (1 + (Math.max(d, off - 8) / reach) ** 2); // the faster the craft, the farther its field, though not behind it
   b.free += ((b.loose ? 1 : 0) - b.free) * Math.min(1, h * 2.5); b.wait = Math.max(0, b.wait - h);
   if (b.loose) b.age += h;
 
@@ -66,8 +67,12 @@ function step(b, h, bodies, { ahead, up, going }, { wind, floor }, time) {
   // Swirl: across both the seed's movement and the field of a magnet that points ahead.
   field.copy(to).multiplyScalar(3 * to.dot(ahead)).sub(ahead);
   force.addScaledVector(v.crossVectors(velocity, field), SWIRL * FORCES.swirl * b.charge * Math.sqrt(near) * (b.loose ? 1 : 0.3) * smoothstep(1, 9, d));
-  // Where the lines crowd together, close to the craft, they hold it from slipping out sideways.
-  if (b.loose) force.addScaledVector(v.copy(velocity).addScaledVector(ahead, -velocity.dot(ahead)), -SQUEEZE * smoothstep(34, 8, off));
+  // Where the lines crowd together, close to the craft, they work as a lens: they draw it in to the line of flight, and hold it from slipping out sideways.
+  if (b.loose && past > 0) {
+    const crowd = smoothstep(GRIP + speed, 8, off);
+    force.addScaledVector(v.copy(velocity).addScaledVector(ahead, -velocity.dot(ahead)), -SQUEEZE * crowd);
+    v.subVectors(at, eye).addScaledVector(ahead, -past); force.addScaledVector(v, (-LENS * FORCES.pull * crowd * Math.min(beside, 20)) / Math.max(beside, 1e-3));
+  }
 
   // Air. It is the air of the valley, at rest but for the wind: the craft does not carry it along, nor the seed with it.
   rel.subVectors(velocity, breeze(blow, at, time, wind)); const flow = rel.length();
@@ -78,12 +83,18 @@ function step(b, h, bodies, { ahead, up, going }, { wind, floor }, time) {
   if (!b.loose) { // the tether
     v.subVectors(b.home, at); const stretch = v.length();
     if (stretch > 1e-4) force.addScaledVector(v, Math.min(TETHER.spring * stretch, TETHER.most) / stretch);
-    if (stretch > TETHER.holds && pull > 4 && !b.wait && past > 0) { b.loose = true; b.age = 0; }
+    if (stretch > TETHER.holds && pull > 2.5 && !b.wait && past > 0) { // it snaps, and flings the seed up and to one side, as a pass is thrown; the field then bends that way round to the craft
+      b.loose = true; b.age = 0;
+      const lift = 0.45 + 0.35 * Math.sin(b.spin * 40), fling = TETHER.recoil * Math.min(1.5, 0.4 + 0.6 * FORCES.swirl);
+      velocity.addScaledVector(v.crossVectors(to, up).normalize(), b.charge * fling * Math.sqrt(1 - lift * lift)).addScaledVector(up, fling * lift);
+    }
   } else {
     if (off > LOST + speed * 1.4 || (past < -8 && speed > 12)) { b.loose = false; b.wait = 3; } // flown past, or left behind: it drifts home
     for (const t of b.trees) {
+      if (off < 50 && Math.hypot(eye.x - t.x, eye.z - t.z) < t.r + 12) continue; // the visitor is at the foot of this one: it must be able to follow
       const x = at.x - t.x, z = at.z - t.z, r = Math.hypot(x, z) || 1e-3, room = t.r + 8;
       if (r < room && at.y < t.top) { const k = (75 * (1 - r / room)) / r; force.x += (x - z * b.charge) * k; force.z += (z + x * b.charge) * k; } // off, and round it
+      if (r < t.r + 1 && at.y < t.top) { const out = Math.min(t.r + 1 - r, 30 * h) / r; at.x += x * out; at.z += z * out; } // never through it
     }
     if (past < 3 && past > -14 && beside < 9 && beside > 1e-3) { v.subVectors(at, eye).addScaledVector(ahead, -past); force.addScaledVector(v, (70 * (1 - beside / 9)) / beside); } // coming from behind it goes round the craft
     for (const o of bodies) if (o !== b && o.loose) { v.subVectors(at, o.at); const r = v.length() || 1e-3; if (r < 10) force.addScaledVector(v, (14 * (1 - r / 10)) / r); }
@@ -97,11 +108,12 @@ function step(b, h, bodies, { ahead, up, going }, { wind, floor }, time) {
 
   // Turning, about the middle.
   torque.set(0, 0, 0);
-  if (flow > 0.2) torque.addScaledVector(v.crossVectors(tip, rel).divideScalar(flow), 0.75 * Math.min(flow, 60) * (b.loose ? 1 : 0.12) * clamp(FORCES.drag, 0.3, 2));
+  if (flow > 0.2) torque.addScaledVector(v.crossVectors(tip, rel).divideScalar(flow), (b.loose ? 1.5 : 0.09) * Math.min(flow, 60) * clamp(FORCES.drag, 0.3, 2));
   torque.addScaledVector(v.crossVectors(tip, to), 9 * near * FORCES.pull);
   torque.addScaledVector(v.crossVectors(tip, DOWN), 3.2 * (1 - b.free));
-  whirl.addScaledVector(torque, h).multiplyScalar(Math.exp(-1.7 * h));
-  whirl.addScaledVector(tip, (b.spin * (1 + Math.min(flow, 40) * 0.25) - whirl.dot(tip)) * Math.min(1, 2 * h)); // the twisted facets make it spin about its length, as fast as the air streams past
+  const spin = whirl.dot(tip); v.copy(whirl).addScaledVector(tip, -spin); // what of its turning is not about its length
+  torque.addScaledVector(field.crossVectors(v, tip), -GYRE * spin).addScaledVector(v, -1.7 - b.free);
+  whirl.addScaledVector(torque, h).addScaledVector(tip, (Math.sign(b.spin) * ROLL * b.free * (0.55 + 0.45 * Math.min(1, flow / 14)) + b.spin * (1 - b.free) - spin) * Math.min(1, 2.2 * h)); // the twisted facets set it spinning as the air streams past
   const w = whirl.length();
   if (w > 1e-5) facing.premultiply(turn.setFromAxisAngle(v.copy(whirl).divideScalar(w), w * h)).normalize();
 }

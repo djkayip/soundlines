@@ -74,7 +74,7 @@ export class SeedSystem extends THREE.Group {
       const id = `${seed}-${i}`, color = signature(t), tone = C(color, 0.8), peak = Math.max(tone.r, tone.g, tone.b);
       for (const k of ['r', 'g', 'b']) tone[k] = Math.max(tone[k], peak * 0.04);
       tone.multiplyScalar(Math.min(1, 0.34 / (tone.r * 0.25 + tone.g * 0.6 + tone.b * 0.15))); // pale ones must not dazzle
-      const phase = rng.next() * 6.283, size = rng.range(5, 6.4), spin = rng.range(0.25, 0.5) * rng.sign(), body = seedBody(at, phase > 3.1 ? 1 : -1, spin, size * 0.56, this.field.heightAt(at.x, at.z));
+      const phase = rng.next() * 6.283, size = rng.range(5, 6.4), spin = rng.range(0.25, 0.5) * rng.sign(), body = seedBody(at, phase > 3.1 ? 1 : -1, spin, size * 0.6, this.field.heightAt(at.x, at.z));
       return {
         id, speciesId: t.species.id, color, parent: { seed: t.genome.seed, genes: t.genome.genes, x: t.site.x, z: t.site.z }, originPos: at, position: body.at, body,
         state: this.gathered.has(id) ? 'collected' : 'idle',
@@ -177,18 +177,19 @@ const going = new THREE.Vector3(), pole = new THREE.Vector3(), point = new THREE
 const stir = (shader) => shader
   .replace('#include <common>', `#include <common>
     attribute vec3 aPart, aTone, aLife; attribute float aHoop; uniform float uTime; varying vec3 vTone, vPart, vLocal; // life: phase, how far folded for the journey, light
-    // The hoops turn about axes of their own, always crossing each other; on the journey they draw in close round the body.
+    // The hoops turn about axes of their own, always crossing each other; on the journey they close round its waist as two belts, a little askew, so that its spin is seen.
     vec3 gimbal(vec3 p){
-      float a = uTime * .42 + aLife.x + aHoop * 2.1 + aLife.y * (aHoop * 2. - 3.) * 5., b = (1.15 + .35 * sin(uTime * .3 + aLife.x * 2.)) * (aHoop * 2. - 3.) + aLife.y * 2.4;
+      float hand = aHoop * 2. - 3., open = 1. - smoothstep(0., .5, aLife.y), a = mix(.16 * hand, mod(uTime * .42 + aLife.x + aHoop * 2.1 + 3.14159, 6.28319) - 3.14159, open), b = mix(.1, (1.15 + .35 * sin(uTime * .3 + aLife.x * 2.)) * hand, open);
       p.xy = mat2(cos(b), sin(b), -sin(b), cos(b)) * p.xy; p.yz = mat2(cos(a), sin(a), -sin(a), cos(a)) * p.yz; return p; }`)
   .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\n if (aHoop > .5) objectNormal = gimbal(objectNormal);')
   .replace('#include <begin_vertex>', `#include <begin_vertex>
     vLocal = position * length(instanceMatrix[0].xyz);
-    if (aHoop > .5) transformed = gimbal(transformed * (1. - mix(.42, .3, aHoop - 1.) * smoothstep(0., .5, aLife.y)));
+    if (aHoop > .5) { float shut = smoothstep(0., .5, aLife.y); transformed = gimbal(transformed * (1. - mix(.6, .52, aHoop - 1.) * shut)); transformed.y += ((aHoop - 1.5) * .26 - .06) * shut; }
     else {
       float shell = step(aPart.z, .5) * step(aPart.x, .9);
       transformed.xz *= 1. + shell * (.13 * sin(uTime * 1.1 + aLife.x) - .16 * aLife.y); // the facets breathe, and close for the journey
       transformed.xz *= 1. - aPart.z * .1 * sin(uTime * .9 + aLife.x + position.x * 9.);
+      transformed.y *= 1. + .16 * smoothstep(0., .5, aLife.y); // and it draws itself out
       transformed = mix(transformed, vec3(0., .1, 0.), aPart.z * smoothstep(0., .6, aLife.y)); // the threads are drawn in
     }
     vTone = aTone; vPart = vec3(aPart.xy, aLife.z);`);
