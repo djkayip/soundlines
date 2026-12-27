@@ -284,6 +284,8 @@ export class Forest extends THREE.Group {
       while (!clear(tree.yaw)) { if (++tries > (sp.windAligned ? 1 : 7)) return false; tree.yaw += sp.windAligned ? rng.bell() * 0.4 : 0.9; }
     }
 
+    if (!tree.inRuin && this.ruins.roofed(site.x, site.z, height * sy * 0.95, geometry.userData.radius * size * 0.6)) return false; // it would grow into a ruin's overhang
+
     // Lean the root plane a little into the slope; arcades follow the road's pitch.
     const [gx, gz] = site.gradient, k = sp.arcade ? 1 : tree.size > 2 ? 0 : 0.35;
     const up = new THREE.Vector3(-gx * k, 1, -gz * k).normalize();

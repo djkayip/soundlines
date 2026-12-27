@@ -91,7 +91,7 @@ export function createRuinMaterial({ erosion, overgrowth }) {
         }
         if (px < .09) vary += (slNoise(vec2(u, v) * 7.) - .5) * .12 * seen(.15, px); // grit, for whoever comes close
 
-        vec3 deep = diffuseColor.rgb * vec3(.56, .55, .64), bare = diffuseColor.rgb * vec3(.86, .66, .58) * .9;
+        vec3 deep = diffuseColor.rgb * vec3(.56, .55, .64), bare = diffuseColor.rgb * vec3(.8, .7, .665) * .9;
         vec3 body = mix(diffuseColor.rgb, deep, tone);
         body = mix(body, bare, raw * .8);
         // Long weather: rain draws dark tongues down the walls, dust pales whatever lies level.

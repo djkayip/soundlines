@@ -28,7 +28,7 @@ npm run dev
 It starts in flight, 5 m above a road by Wonheung station, facing Bukhansan (in orbit, if the system asks for reduced motion). You ride a craft 7 to 8 m long, at about 147 km/h, or 540 in turbo; the Speed slider goes up to three times that. In flight, dragging works as a stick, the wheel is the throttle, and a second finger is the turbo.
 
 URL options: `?seed=77`, `?ruins=3` (ruin seed), `?size=8` (building threshold in percent),
-`?style=ziggurat|cluster|shell`, `?collapse=89&erosion=100&burial=84&overgrowth=100` (state of the ruins, 0 to 100; these are the defaults),
+`?style=inverted|cluster|shell`, `?collapse=60&erosion=65&burial=45&overgrowth=75` (state of the ruins, 0 to 100; these are the defaults),
 `?time=18.3` (hold the clock at that hour), `?mode=fly|cinematic|orbit`, `?route=1&d=900` (start point of the flythrough), `?hud=0` (clean frame for captures),
 `?perf=1` (frame rate, script time and triangles on screen), `?perf=test` (about a minute of measurements: which part costs this device how much, with the margin of error), `?quality=phone|full` (a touch device gets `phone`: coarser forms far away, fewer pixels, held at an even 30 fps if it cannot reach 60).
 
@@ -39,8 +39,8 @@ building can be followed from new to remnant. Ruins are recut in the background,
 
 | Control | Effect |
 | --- | --- |
-| Mixed, Ziggurat, Cluster, Shell | One style everywhere, or the one that suits each building's proportions |
-| Fresh, Worn, Ancient, Remnant | Presets for the four sliders below; Remnant is where the world starts |
+| Mixed, Inverted, Cluster, Shell | One style everywhere, or the one that suits each building's proportions |
+| Fresh, Worn, Ancient, Remnant | Presets for the four sliders below; Ancient is where the world starts, Remnant is far more ruined |
 | Collapse | How much has come down: the crown, chambers and skin, first on each ruin's weak side, and the rubble below |
 | Erosion | Rounded edges, washed-out walls, fallen facing stone, rain streaks |
 | Burial | How far a ruin has sunk and tilted, and how high the ground has drifted against it |
@@ -59,7 +59,7 @@ building can be followed from new to remnant. Ruins are recut in the background,
   or the panel), then `Ruins` stands the most prominent ones apart from each other and clear of the
   soundlines. A site may shift by up to 64 m to find open ground; sizes are close to the real buildings.
 - `src/ruins/sculpt` turns a building into a ruin. A seed made of the building id and the ruin seed gives
-  a genome; one of three forms in `src/ruins/forms` (after the ziggurat of Ur, Brutalist cluster towers and
+  a genome; one of three forms in `src/ruins/forms` (a pyramid standing on its point, Brutalist cluster towers and
   the Harbin Opera House) describes it as solids and voids; `decay` breaks, wears and buries it; `contour`
   meshes the result with crisp edges and few triangles on flat walls. This runs in a pool of workers.
   Trees and shards then root in its crevices and terraces.

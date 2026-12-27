@@ -2,23 +2,23 @@ import { RNG, hashSeed } from '../core/prng.js';
 import { contour } from './contour.js';
 import { breakDown, fateOf, gather, holesOf } from './decay.js';
 import { cluster } from './forms/cluster.js';
+import { FOOT, inverted } from './forms/inverted.js';
 import { shell } from './forms/shell.js';
-import { ziggurat } from './forms/ziggurat.js';
 import { Field, KIND, plinth } from './solids.js';
 
 /*
  * From a genome to a mesh. Plain data in, typed arrays out: runs in a worker or inline.
  */
 
-export const STYLES = ['ziggurat', 'cluster', 'shell'];
-const FORMS = { ziggurat: [ziggurat, KIND.brick], cluster: [cluster, KIND.panel], shell: [shell, KIND.tile] };
+export const STYLES = ['inverted', 'cluster', 'shell'];
+const FORMS = { inverted: [inverted, KIND.brick], cluster: [cluster, KIND.panel], shell: [shell, KIND.tile] };
 const FRESH = { collapse: 0, erosion: 0, burial: 0, overgrowth: 0 };
 
 /** The numbers one ruin is grown from. Decay is not among them: it never changes the design. */
 export function ruinGenome(site, ruinSeed, salt, style) {
   const seed = hashSeed(ruinSeed, site.id, salt, style), rng = new RNG(seed), a = rng.range(0, Math.PI * 2);
   return {
-    seed, style, L: site.length, W: site.width, H: site.height * { ziggurat: 0.92, cluster: 1.22, shell: 1 }[style],
+    seed, style, L: site.length, W: site.width, H: site.height * { inverted: 1.12, cluster: 1.22, shell: 1 }[style],
     hand: rng.sign(), weak: [Math.cos(a), Math.sin(a)], tilt: rng.range(0.02, 0.09), lean: rng.next() * Math.PI * 2,
     deep: 60, outline: site.outline, shade: rng.range(-1, 1),
   };
@@ -27,7 +27,7 @@ export function ruinGenome(site, ruinSeed, salt, style) {
 /** How well a style suits a site: tall for its plan, broad and heavy, or long and low. */
 export function suits(site, style) {
   const slim = site.width / site.length;
-  return { ziggurat: 0.55 + 0.7 * (1 - site.tower) * Math.min(1, slim * 1.7), cluster: 0.45 + 0.9 * site.tower, shell: 0.6 + 0.4 * (1 - slim) }[style];
+  return { inverted: 0.55 + 0.7 * (1 - site.tower) * Math.min(1, slim * 1.7), cluster: 0.45 + 0.9 * site.tower, shell: 0.6 + 0.4 * (1 - slim) }[style];
 }
 
 /** The mass as a field, before any mesh: `lay` describes the ground it stands on. */
@@ -41,13 +41,13 @@ export function assemble(genome, decay = FRESH, lay = null, voxel = 1.5) {
   f.add(plinth(ring, 0, 2.6, 0.22), { tone: 0.3 });
   f.grow([[-g.L * 0.5 - 2, 0, -g.W * 0.5 - 2], [g.L * 0.5 + 2, 3, g.W * 0.5 + 2]]);
   breakDown(f, g, decay);
-  f.weather(decay.erosion, { ziggurat: 1, cluster: 0.35, shell: 0 }[g.style]);
+  f.weather(decay.erosion, { inverted: 0.5, cluster: 0.35, shell: 0 }[g.style]);
   if (lay) gather(f, g, decay, new RNG(g.seed ^ 0x7e11), { ...lay, edge: edgeOf(g) });
   return f;
 }
 
-/** Rough distance from the walls in plan: an ellipse-cornered box around the mass. */
-const edgeOf = (g) => (x, z) => { const a = g.L * 0.4, b = g.W * 0.38, qx = Math.abs(x) - a, qz = Math.abs(z) - b; return Math.hypot(Math.max(qx, 0), Math.max(qz, 0)) + Math.min(Math.max(qx, qz), 0); };
+/** Rough distance in plan from the walls where they meet the ground: an ellipse-cornered box. */
+const edgeOf = (g) => (x, z) => { const under = g.style === 'inverted' ? FOOT * 1.5 : 0, a = g.L * (under || 0.4), b = g.W * (under || 0.38), qx = Math.abs(x) - a, qz = Math.abs(z) - b; return Math.hypot(Math.max(qx, 0), Math.max(qz, 0)) + Math.min(Math.max(qx, qz), 0); };
 
 /** Where the finished building meets the lowest `reach` units of air: enough to keep tracks clear of it. */
 export function stance(f, heights, step = 8) {
@@ -71,15 +71,15 @@ export function sculpt(job) {
     max: [Math.min(G.x0 + (G.nx - 1) * G.step, Math.max(f.box.max[0], g.L / 2 + spread)) + 1, f.box.max[1] + 2, Math.min(G.z0 + (G.nz - 1) * G.step, Math.max(f.box.max[2], g.W / 2 + spread)) + 1],
   };
   const { cells, tris } = contour(f, box, job);
-  return withLevels(finish(f, cells, standing(cells, tris, lie), lie), job.voxel, job.steps);
+  return withLevels(finish(f, cells, standing(cells, tris, lie, job.voxel), lie), job.voxel, job.steps);
 }
 
 /** Drop what hangs in the air after a collapse, and what the ground hides anyway. */
-function standing(cells, tris, lie) {
+function standing(cells, tris, lie, voxel) {
   const parent = cells.map((_, i) => i), find = (i) => { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i; };
   for (let i = 0; i < tris.length; i += 3) { const a = find(tris[i]); parent[find(tris[i + 1])] = a; parent[find(tris[i + 2])] = a; }
   const rooted = new Uint8Array(cells.length), above = cells.map(({ p }) => p[1] - lie(p[0], p[2]));
-  above.forEach((h, i) => { if (h < 0.3) rooted[find(i)] = 1; });
+  above.forEach((h, i) => { if (h - cells[i].size * voxel * 0.5 < 0.3) rooted[find(i)] = 1; }); // a plain wall may be one large cell from the ground up
   const out = [];
   for (let i = 0; i < tris.length; i += 3) {
     const [a, b, c] = [tris[i], tris[i + 1], tris[i + 2]];

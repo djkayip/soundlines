@@ -16,8 +16,8 @@ const HEADROOM = 11;        // least gap under a wing that can be flown through
 const OVERHEAD = 24;        // masonry may pass over a line only above this height
 const ATTEMPTS = 2;         // designs tried per style before the next style gets its turn
 const GRID = 6;             // spacing of the ground samples handed to the sculptor
-const STONE = {             // sun-baked clay, cool cast mineral, pearl
-  ziggurat: ['#edcba8', '#e8bd9f', '#ead2b4'], cluster: ['#ccd2dc', '#c3cad6', '#d6d3d6'], shell: ['#f3ece6', '#e9edf1', '#f1e4dc'],
+const STONE = {             // ash-grey stone, cool cast mineral, pearl
+  inverted: ['#ccc9c6', '#c1bfbf', '#d0cdc7'], cluster: ['#ccd2dc', '#c3cad6', '#d6d3d6'], shell: ['#f3ece6', '#e9edf1', '#f1e4dc'],
 };
 
 /**
@@ -117,7 +117,8 @@ export class Ruins extends THREE.Group {
       room[j * nx + i] = Math.max(0, Math.min(f.distToTrack(p.x, p.z), f.distToWater(p.x, p.z)) - LINE_MARGIN + 2);
     }
     const grid = (data) => ({ x0, z0, step: GRID, nx, nz, data }), fine = this.detail >= 1;
-    return { genome, decay: this.decay, ground: grid(ground), room: grid(room), voxel: (fine ? 1.5 : 2.2) * (genome.style === 'shell' ? 0.86 : 1), tolerance: fine ? 0.09 : 0.2, ...(fine ? {} : { steps: [1.5, 2.2, 4.5, 9] }) };
+    const bulk = Math.min(1.28, Math.max(1, (genome.L * genome.H / 6000) ** 0.25)); // the largest are cut a little coarser, or they alone would fill the memory
+    return { genome, decay: this.decay, ground: grid(ground), room: grid(room), voxel: (fine ? 1.5 * bulk : 2.2) * (genome.style === 'shell' ? 0.86 : 1), tolerance: fine ? 0.12 : 0.2, ...(fine ? {} : { steps: [1.5, 2.2, 4.5, 9] }) };
   }
 
   /** Level to build at: the mean of the ground below. */
@@ -171,6 +172,14 @@ export class Ruins extends THREE.Group {
     const f = this.field, hit = (px, pz) => { const k = this.#index(px, pz), g = f.heightAt(px, pz); return this.top[k] > g + 0.4 && this.low[k] < g + 9; };
     if (hit(x, z)) return true;
     if (margin) for (let a = 0; a < 8; a++) if (hit(x + Math.cos(a * 0.785) * margin, z + Math.sin(a * 0.785) * margin)) return true;
+    return false;
+  }
+
+  /** Masonry overhead that something `tall` standing here, `wide` across its crown, would grow into. */
+  roofed(x, z, tall, wide) {
+    const f = this.field, hit = (px, pz) => { const k = this.#index(px, pz), gap = this.low[k] - f.heightAt(px, pz); return gap >= 9 && gap < tall; };
+    if (hit(x, z)) return true;
+    for (let a = 0; a < 8; a++) if (hit(x + Math.cos(a * 0.785) * wide, z + Math.sin(a * 0.785) * wide)) return true;
     return false;
   }
 

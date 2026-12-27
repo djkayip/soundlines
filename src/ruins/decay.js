@@ -9,12 +9,12 @@ import { block, frame, hash3, KIND, noise3 } from './solids.js';
  *
  * With all three at zero the building stands as it was made.
  */
-export const DECAY = { collapse: 0.89, erosion: 1, burial: 0.84, overgrowth: 1 };
+export const DECAY = { collapse: 0.6, erosion: 0.65, burial: 0.45, overgrowth: 0.75 };
 export const DECAY_PRESETS = {
   Fresh: { collapse: 0, erosion: 0.08, burial: 0.05, overgrowth: 0.1 },
   Worn: { collapse: 0.25, erosion: 0.35, burial: 0.15, overgrowth: 0.35 },
-  Ancient: { collapse: 0.55, erosion: 0.5, burial: 0.3, overgrowth: 0.5 },
-  Remnant: { ...DECAY },
+  Ancient: { ...DECAY },
+  Remnant: { collapse: 0.89, erosion: 1, burial: 0.84, overgrowth: 1 },
 };
 
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
@@ -46,11 +46,11 @@ export const holesOf = (g, decay) => (f, skin, h) => {
 export function breakDown(f, g, decay) {
   const { collapse: c } = decay, { style, H, L, seed } = g;
   if (c < 0.03) return;
-  const weak = weakness(g), o = (seed % 211) * 0.37, q = style === 'ziggurat' ? 2.6 : style === 'cluster' ? 4.2 : 1.2, wide = Math.max(24, H * (style === 'cluster' ? 0.6 : 0.42));
-  const depth = { ziggurat: 1, cluster: 0.95, shell: 0.5 }[style], crown = style === 'shell' ? 1.12 : 1.14;
+  const weak = weakness(g), o = (seed % 211) * 0.37, q = style === 'inverted' ? 2.6 : style === 'cluster' ? 4.2 : 1.2, wide = Math.max(24, H * (style === 'cluster' ? 0.6 : 0.42));
+  const depth = { inverted: 0.85, cluster: 0.95, shell: 0.5 }[style], crown = style === 'shell' ? 1.12 : 1.14;
   const line = (x, z) => {
     const n = noise3(x / wide + o, 0.5, z / wide) * 0.68 + noise3(x / (wide * 0.36), 4.5, z / (wide * 0.36) + o) * 0.32;
-    return H * (crown - depth * c * (0.26 + 0.84 * weak(x, z)) + (n - 0.5) * c * (style === 'ziggurat' ? 0.62 : 0.52));
+    return H * (crown - depth * c * (0.26 + 0.84 * weak(x, z)) + (n - 0.5) * c * (style === 'inverted' ? 0.62 : 0.52));
   };
   f.cut((x, y, z) => {
     const l = line(x, z);
@@ -74,7 +74,7 @@ export function breakDown(f, g, decay) {
  */
 export function gather(f, g, decay, rng, { lie, room, edge }) {
   const { collapse: c, burial: b, erosion: e } = decay, { H, L, W, style, seed } = g, weak = weakness(g), o = (seed % 173) * 0.41;
-  const heap = c * H * (style === 'shell' ? 0.17 : 0.27) + e * 1.6;
+  const heap = c * H * { inverted: 0.2, cluster: 0.27, shell: 0.17 }[style] + e * 1.6;
   // Drifts bank against the weather side and flow out into the valley floor.
   const drift = (x, z) => (b > 0.02 ? Math.min(b * H * 0.2 * (0.25 + 1.3 * noise3(x / 34 + 8, 3.5, z / 34 + o)) * (1.1 - 0.6 * weak(x, z)) - Math.max(0, edge(x, z)) * 0.36, room(x, z) * 0.45) : 0) - 1;
   if (heap > 1) {
@@ -86,12 +86,12 @@ export function gather(f, g, decay, rng, { lie, room, edge }) {
     };
     f.add((x, y, z) => { const t = lie(x, z) + talus(x, z); return y - t > 9 || y - t < -14 ? (y - t) / 2 : (y - t) / 1.7; }, { core: 1, kind: KIND.rubble, tone: 0.3 });
     // Fallen blocks, the largest nearest the wall. They lie in the fan of the collapse, never on a track.
-    const count = Math.round((5 + 30 * c) * Math.min(1.3, (L + W) / 190)), hollow = style === 'cluster' ? 3 : 0;
+    const count = Math.round((5 + 30 * c) * Math.min(1.3, (L + W) / 190)), hollow = style === 'cluster' ? 3 : 0, rim = style === 'inverted' ? L * 0.14 : 0; // what breaks off a widening mass lands well away from its foot
     const heading = Math.atan2(g.weak[1] * L, g.weak[0] * W);
     for (let i = 0, tries = 0; i < count && tries < count * 4; tries++) {
       const a = heading + rng.bell() * 1.75, u = rng.next(), size = i < hollow ? rng.range(7, 10.5) : rng.range(1.6, 5.4) * (1 - 0.45 * u) * (style === 'shell' ? 0.8 : 1), spin = rng.range(0, TAU), tip = rng.range(-0.5, 0.5), rake = [rng.range(-0.3, 0.3), rng.range(-0.3, 0.3)], ratio = [rng.range(0.7, 1.5), rng.range(0.5, 0.8), rng.range(0.6, 1)];
       const ca = Math.cos(a), sa = Math.sin(a); let r = 0;
-      while (edge(ca * r, sa * r) < size * 0.6 + u * u * (8 + H * 0.4 * c) && r < 300) r += 3;
+      while (edge(ca * r, sa * r) < size * 0.6 + rim * u + u * u * (8 + H * 0.4 * c) && r < 300) r += 3;
       const x = ca * r, z = sa * r;
       if (room(x, z) < size * 1.6 + 2) continue;
       i++;
