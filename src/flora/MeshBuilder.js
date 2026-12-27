@@ -2,6 +2,7 @@ import * as THREE from 'three';
 
 const T = new THREE.Vector3(), N = new THREE.Vector3(), W = new THREE.Vector3(), P = new THREE.Vector3();
 const RIGID = [0, 0, 0, 0];
+export const PRESSED = 0.25; // in the place of a tier, which starts at 1
 
 /** How far the lighter drawings of a tree may stray from its full mesh, as shares of its size. */
 const STRAY = [1 / 420, 1 / 150, 1 / 60, 1 / 26];
@@ -11,7 +12,8 @@ const SOLID = 0.88; // no sheet may lose more of its area than this leaves, or d
  * Accumulates coloured sheets, lathes and strings into one BufferGeometry with the
  * attributes the flora shader needs: aFront/aBack colours for the two sides of a
  * surface, aSt brush coordinates, aFlex = (height 0..1, tip flexibility 0..1) and
- * aHinge = (pivot xyz, tier + tilt in radians) for parts that rock on a joint.
+ * aHinge = (pivot xyz, tier + tilt in radians) for parts that rock on a joint, or
+ * (swelling, sinking, winding, PRESSED) for a body that sinks into itself.
  */
 export class MeshBuilder {
   constructor() {
@@ -21,6 +23,9 @@ export class MeshBuilder {
   }
   /** Everything added next rocks about `pivot`; tier 1 and up also breathes. Call with no arguments to stop. */
   rock(pivot, tier, tilt = 0) { this.hinge = pivot ? [pivot.x, pivot.y, pivot.z, tier + tilt] : RIGID; }
+
+  /** Sheets added next sink and swell: `row(i)` gives the swelling of row i (share of its radius), the share of height lost and the radians wound up. */
+  press(row) { this.pressed = row ?? null; if (!row) this.hinge = RIGID; }
 
   get count() { return this.pos.length / 3; }
 
@@ -57,6 +62,7 @@ export class MeshBuilder {
       W.copy(widthDir(i, u)).multiplyScalar(flip);
       N.crossVectors(T, W).normalize();
       const w = width(u) / 2;
+      if (this.pressed) this.hinge = [...this.pressed(i), PRESSED];
       const end = o.slant ? o.slant * Math.pow(Math.abs(u * 2 - 1), 3) : 0;
       for (let k = 0; k <= across; k++) {
         const v = (k / across) * 2 - 1, vv = v * flip;
@@ -197,7 +203,7 @@ export class MeshBuilder {
     let radius = 0;
     for (let i = 0; i < this.count; i++) {
       flex[i * 2] = Math.max(0, this.pos[i * 3 + 1] / top); flex[i * 2 + 1] = this.tip[i];
-      radius = Math.max(radius, Math.hypot(this.pos[i * 3], this.pos[i * 3 + 2]));
+      radius = Math.max(radius, Math.hypot(this.pos[i * 3], this.pos[i * 3 + 2]) * (this.hinges[i * 4 + 3] === PRESSED ? 1 + this.hinges[i * 4] : 1)); // at its widest
     }
     const g = new THREE.BufferGeometry();
     const set = (name, arr, size) => g.setAttribute(name, new THREE.Float32BufferAttribute(arr, size));

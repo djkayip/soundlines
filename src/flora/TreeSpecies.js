@@ -19,7 +19,7 @@
  *   suitability(site)             0..1, where it likes to grow
  *   adapt(genes, site, rng)       terrain response
  *   build(genes, rng, detail, mb) write geometry into a MeshBuilder; 1 suits a full-grown tree, giants ask for more
- *   motion                        how it moves: twist, pulse, coil, sweep (see floraMaterial.js)
+ *   motion                        how it moves: twist, pulse, coil, sweep (see floraMaterial.js), or parts set by mb.rock and mb.press
  *
  * Every species inherits the instance genes below, applied continuously per tree.
  */

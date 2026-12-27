@@ -8,7 +8,7 @@ import { addLevels, drawList, sealed } from '../core/drawList.js';
 import { CORE, START, SUMMIT, WIND_DIR, WORLD } from '../config.js';
 import { lonLatToWorld } from '../data/projection.js';
 import { TreeGenome } from './TreeGenome.js';
-import { MeshBuilder } from './MeshBuilder.js';
+import { MeshBuilder, PRESSED } from './MeshBuilder.js';
 import { TREE_TEXELS, createFloraMaterial, createFloraDepthMaterial } from './floraMaterial.js';
 import { createSpecies } from './species/index.js';
 
@@ -328,7 +328,11 @@ const poolColor = ({ species: sp, genome }) => { const c = C(sp.id === 'disc' ? 
 
 /** Where a tree of this scale meets the first metres of air: points in its own plan, `step` metres apart at most. */
 function lowPoints(geometry, size, below, step) {
-  const p = geometry.attributes.position.array, seen = new Map();
-  for (let i = 0; i < p.length; i += 3) if (p[i + 1] < below) { const x = Math.round((p[i] * size) / step), z = Math.round((p[i + 2] * size) / step); seen.set(x * 65536 + z, [x * step, z * step]); }
+  const p = geometry.attributes.position.array, hinge = geometry.attributes.aHinge.array, seen = new Map();
+  for (let i = 0; i < p.length; i += 3) {
+    const h = (i / 3) * 4, sinks = hinge[h + 3] === PRESSED; // such a body comes lower and wider than it stands at rest
+    if (p[i + 1] * (sinks ? 1 - hinge[h + 1] : 1) >= below) continue;
+    const wide = size * (sinks ? 1 + hinge[h] : 1), x = Math.round((p[i] * wide) / step), z = Math.round((p[i + 2] * wide) / step); seen.set(x * 65536 + z, [x * step, z * step]);
+  }
   return [...seen.values()];
 }

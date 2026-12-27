@@ -27,6 +27,7 @@ float aTempo;  // its own pace: a giant takes its time, a sapling is quick
 mat4 treeMatrix;
 mat3 rocked; float torsion, high; // worked out once for a vertex and its normal; high = its height once rocked, 0 at the root, 1 at the crown
 vec4 treeData(float batch, int k){ return texelFetch(uTrees, ivec2(k, int(batch)), 0); }
+float squeeze, sunk; // how far a pressed body has sunk here, 0 to 1, and what is left of its height
 float now(){ return uTime * aTempo; }
 float windy(){ return .45 + .55 * min(uWind, 1.8); }
 vec3 floraTwist(vec3 p, float a){ float c = cos(a), s = sin(a); return vec3(c*p.x + s*p.z, p.y, c*p.z - s*p.x); }
@@ -35,8 +36,12 @@ vec3 floraTwist(vec3 p, float a){ float c = cos(a), s = sin(a); return vec3(c*p.
 float floraTorsion(){ return aGene.x * high + aMotion.x * windy() * sin(now() * .8 - high * 3.2 + aGene.z) * (.25 + .75 * high); }
 // After rocking, everything depends on where a point now is, not on where it was at rest: so
 // parts that rock clear of each other stay clear, however the tree bends, twists and breathes.
+/** Sinking climbs the body a little behind the root. x: how far it has got at height h; y: the sum of that from the root up, so no part ever parts from the next. */
+vec2 floraPress(float h){ float a = now() * .95 + aGene.z; return vec2(.5 + .5 * sin(a - h * 1.5), .5 * h + (cos(a - h * 1.5) - cos(a)) / 3.); }
+bool isPressed(){ return aHinge.w > .1 && aHinge.w < .5; }
 vec3 floraDeform(vec3 p){
   float h = high, h2 = h * h, ph = aGene.z, air = windy();
+  if (isPressed()) { p.xz *= 1. + aHinge.x * squeeze; p.y *= sunk; }
   if (aHinge.w > .5) { // discs, stems and caps
     p = aHinge.xyz + rocked * (p - aHinge.xyz);
     p.y += h * 1.5 * sin(now() * .55 - h * 3.2 + ph * 1.7); // the stack breathes
@@ -68,7 +73,8 @@ const LOAD = /* glsl */`#include <batching_vertex>
   aGene = treeData(treeId, 0); aMotion = treeData(treeId, 4); aTempo = treeData(treeId, 5).z;
   high = aFlex.x;
   if (aHinge.w > .5) { rocked = floraRock(); high *= max(0., (aHinge.y + (rocked * (position - aHinge.xyz)).y) / max(position.y, .01)); }
-  torsion = floraTorsion();`;
+  torsion = floraTorsion(); squeeze = 0.; sunk = 1.;
+  if (isPressed()) { vec2 pressed = floraPress(high); squeeze = pressed.x; torsion += aHinge.z * pressed.y; sunk = 1. - aHinge.y * (high > .001 ? pressed.y / high : squeeze); }`;
 
 const animate = (sh, trees) => {
   for (const k of ['uTime', 'uWind', 'uWindDir']) sh.uniforms[k] = shared[k];

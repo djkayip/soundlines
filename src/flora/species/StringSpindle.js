@@ -5,10 +5,13 @@ import { TAU, smoothstep, plateau, lerp } from '../../core/math.js';
 
 const STRING = gradient([[0, '#3576cc'], [0.5, '#74aeea'], [1, '#d6e9fb']], 0.76);
 
-/** Supporting species: strung hyperboloids, a harp grown on the foothills. */
+const PRESS = 0.36; // share of its height it gives up when it sinks
+const WIND = 1.1;   // radians the crown winds up meanwhile
+
+/** Supporting species: strung lanterns, a harp grown on the foothills. It sinks and swells, winding up as it does. */
 export class StringSpindle extends TreeSpecies {
   id = 'spindle'; label = 'String spindle'; swatch = '#6f92e6'; share = 0.32; archetypes = 8;
-  motion = { twist: 0.42, pulse: 0.05 };
+  motion = { twist: 0.22 }; // on top of the sinking and swelling, `press` in MeshBuilder
   shading = { sway: 1.1, streak: 0, glow: 0.5, night: 1.25 };
 
   constructor() {
@@ -26,18 +29,42 @@ export class StringSpindle extends TreeSpecies {
     return smoothstep(40, 80, s.track) * smoothstep(0.1, 0.6, s.grove) * plateau(13, 44, 265, 570, s.elevation) * (1 - s.slope * 0.7) * (s.mountain ? 0.8 : 1);
   }
 
+  /**
+   * Every string is one unbroken thread from under the ground to the tip, over a form that
+   * swells and gathers without a corner. Half of them wind one way and half the other, slowly
+   * over the swellings and fast round the waists, as a taut thread would.
+   */
   build(g, rng, detail, mb) {
-    const n = Math.round(g.strings * lerp(0.5, 1, detail)), w = Math.max(0.12, lerp(0.5, 0.26, detail)), rings = [];
+    const n = Math.round(g.strings * lerp(0.5, 1, Math.min(1, detail))), wide = Math.max(0.12, lerp(0.5, 0.26, detail)), R = g.radius, knots = [];
     for (let i = 0; i <= g.cells; i++) {
-      const t = i / g.cells, r = i === g.cells ? 0.05 : i === 0 ? 0.35 : (i % 2 ? 1 : 0.24) * (1 + g.swell * Math.sin(t * 5 + 1) * 0.5) * (1 - t * 0.35);
-      rings.push([r * g.radius, g.height * Math.pow(t, 0.9), rng.range(0, TAU)]);
+      const t = i / g.cells, r = i === g.cells ? 0.03 : i === 0 ? 0.4 : (i % 2 ? 1 : 0.24) * (1 + g.swell * Math.sin(t * 5 + 1) * 0.5) * (1 - t * 0.35);
+      knots.push({ r: r * R, y: g.height * Math.pow(t, 0.9), gain: 0 });
     }
-    const cols = [0, 0.33, 0.66, 1].map((t) => [STRING(t * 0.7), STRING(t * 0.7 + 0.2)]);
-    for (let i = 0; i < g.cells; i++) for (const dir of [-1, 1]) for (let s = 0; s < n; s++) {
-      const [r0, y0] = rings[i], [r1, y1] = rings[i + 1], a = (s / n) * TAU, b = a + dir * g.shear;
-      const p = new Vector3(Math.cos(a) * r0, y0, Math.sin(a) * r0), q = new Vector3(Math.cos(b) * r1, y1, Math.sin(b) * r1);
-      const m = (a + b) / 2, side = new Vector3(-Math.sin(m), 0, Math.cos(m)), c = cols[(s + i) % 4];
-      mb.ribbon([p, q], () => side, () => w, () => c);
+    // The threads do not stretch: as the plant sinks, each swelling is pushed out by the length they have to spare.
+    for (let i = 1; i < g.cells; i += 2) {
+      const k = knots[i]; let out = 0;
+      for (const o of [knots[i - 1], knots[i + 1]]) { const rise = Math.abs(k.y - o.y), d = k.r - o.r; out += (o.r + Math.sqrt(d * d + rise * rise * (1 - (1 - PRESS) ** 2))) / 2; }
+      k.gain = Math.min(0.95, Math.max(0.2, out / k.r - 1));
     }
+    const per = Math.max(5, Math.round(lerp(5, 9, detail))), fine = 6, rows = [{ y: -0.035 * g.height, r: knots[0].r, gain: 0, turn: 0 }];
+    let turn = 0;
+    for (let i = 0; i < g.cells; i++) {
+      const a = knots[i], b = knots[i + 1], at = (q) => { const e = q * q * (3 - 2 * q); return { y: lerp(a.y, b.y, q), r: lerp(a.r, b.r, e), gain: lerp(a.gain, b.gain, e) }; };
+      const pull = (q) => 1 / (at(q).r / R + 0.3), steps = per * fine; let sum = 0;
+      for (let s = 0; s < steps; s++) sum += pull((s + 0.5) / steps);
+      for (let s = 0; s < steps; s++) { if (s % fine === 0) rows.push({ ...at(s / steps), turn }); turn += (g.shear * pull((s + 0.5) / steps)) / sum; }
+    }
+    rows.push({ ...knots[g.cells], turn });
+
+    const tones = [0, 0.33, 0.66, 1], up = new Vector3();
+    for (const way of [-1, 1]) for (let s = 0; s < n; s++) {
+      const start = ((s + (way > 0 ? 0.5 : 0)) / n) * TAU, out = rows.map((k) => new Vector3(Math.cos(start + way * k.turn), 0, Math.sin(start + way * k.turn)));
+      const points = rows.map((k, i) => out[i].clone().multiplyScalar(Math.max(0.01, k.r + (way > 0 ? 0.05 : -0.05))).setY(k.y));
+      const side = points.map((p, i) => up.subVectors(points[Math.min(i + 1, points.length - 1)], points[Math.max(i - 1, 0)]).cross(out[i]).normalize().clone());
+      const tone = tones[s % 4] * 0.62, thin = (u) => { const k = rows[Math.round(u * (rows.length - 1))]; return wide * lerp(0.5, 1, Math.min(1, k.r / R)); };
+      mb.press((i) => [rows[i].gain, PRESS, WIND]);
+      mb.ribbon(points, (i) => side[i], thin, (u) => [STRING(tone + 0.3 * u), STRING(tone + 0.3 * u + 0.16)], { outward: (i) => out[i] });
+    }
+    mb.press();
   }
 }
