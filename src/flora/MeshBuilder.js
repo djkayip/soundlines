@@ -129,15 +129,32 @@ export class MeshBuilder {
     return this;
   }
 
+  /** How far point `p` lies from the straight run between `u` and `v`, and how far along it. */
+  #aside(P, p, u, v) {
+    const dx = P[v] - P[u], dy = P[v + 1] - P[u + 1], dz = P[v + 2] - P[u + 2], ex = P[p] - P[u], ey = P[p + 1] - P[u + 1], ez = P[p + 2] - P[u + 2];
+    const t = Math.min(1, Math.max(0, (ex * dx + ey * dy + ez * dz) / (dx * dx + dy * dy + dz * dz + 1e-12)));
+    return [Math.hypot(ex - dx * t, ey - dy * t, ez - dz * t), t];
+  }
+
+  /** Where every point is once a pressed body has sunk and wound up as far as it goes: lines straight at rest are bent by then. */
+  #sink(top) {
+    const { pos: P, hinges: K } = this;
+    if (!K.some((v, i) => i % 4 === 3 && v === PRESSED)) return null;
+    const out = P.slice();
+    for (let i = 0; i < this.count; i++) if (K[i * 4 + 3] === PRESSED) {
+      const x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2], a = (K[i * 4 + 2] * Math.max(0, y)) / top, k = 1 + K[i * 4], c = Math.cos(a) * k, s = Math.sin(a) * k;
+      out[i * 3] = c * x + s * z; out[i * 3 + 1] = y * (1 - K[i * 4 + 1]); out[i * 3 + 2] = c * z - s * x;
+    }
+    return out;
+  }
+
   /** The farthest any point between lines `a` and `b` of a sheet lies from the straight run between them, in shape or in paint. */
   #bulge(at, a, b, across) {
-    const { pos: P, front: F } = this;
+    const { pos: P, front: F, sunk: D } = this;
     let worst = 0, where = -1;
     for (let i = a + 1; i < b; i++) for (const k of across) {
       const p = at(i, k) * 3, u = at(a, k) * 3, v = at(b, k) * 3;
-      const dx = P[v] - P[u], dy = P[v + 1] - P[u + 1], dz = P[v + 2] - P[u + 2], ex = P[p] - P[u], ey = P[p + 1] - P[u + 1], ez = P[p + 2] - P[u + 2];
-      const t = Math.min(1, Math.max(0, (ex * dx + ey * dy + ez * dz) / (dx * dx + dy * dy + dz * dz + 1e-12)));
-      const off = Math.hypot(ex - dx * t, ey - dy * t, ez - dz * t);
+      const [gap, t] = this.#aside(P, p, u, v), off = D ? Math.max(gap, this.#aside(D, p, u, v)[0]) : gap;
       // Paint goes wrong as far as the next line on either side: a stripe is lost with either of its edges.
       const o = at(i - 1, k) * 3, q = at(i + 1, k) * 3, reach = Math.max(Math.hypot(P[p] - P[o], P[p + 1] - P[o + 1], P[p + 2] - P[o + 2]), Math.hypot(P[p] - P[q], P[p + 1] - P[q + 1], P[p + 2] - P[q + 2]));
       let tone = 0;
@@ -209,6 +226,7 @@ export class MeshBuilder {
     const set = (name, arr, size) => g.setAttribute(name, new THREE.Float32BufferAttribute(arr, size));
     set('position', this.pos, 3); set('normal', this.nor, 3); set('aFront', this.front, 3); set('aBack', this.back, 3);
     set('aSt', this.st, 2); set('aFlex', flex, 2); set('aHinge', this.hinges, 4);
+    this.sunk = this.#sink(top);
     const levels = [{ start: 0, count: this.idx.length, stray: 0 }], index = [this.idx], size = Math.max(top, radius);
     for (const share of STRAY) {
       const idx = this.#lighter(size * share), last = levels.at(-1);
