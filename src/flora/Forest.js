@@ -227,6 +227,7 @@ export class Forest extends THREE.Group {
     chosen.forEach((ti, c) => {
       const { genome } = trees[ti], geometry = this.#grow(trees[ti]);
       const mine = trees.filter((t, i) => owner[i] === c && this.#settle(t, genome, geometry));
+      delete geometry.userData.form; // needed no more, and large
       if (!mine.length) { geometry.dispose(); return; }
       for (const t of mine) { t.form = forms.length; t.layer = sp.layer ?? sp.id; }
       forms.push(geometry);
@@ -240,7 +241,7 @@ export class Forest extends THREE.Group {
   #assemble(forms) {
     const { trees } = this, sum = (f) => forms.reduce((n, g) => n + f(g), 0), data = new Float32Array(trees.length * TREE_TEXELS * 4);
     this.mesh = new THREE.BatchedMesh(trees.length, sum((g) => g.attributes.position.count), sum((g) => g.index.count), this.material);
-    const cuts = forms.map((g) => addLevels(this.mesh, g));
+    const cuts = forms.map((g) => { delete g.userData.form; return addLevels(this.mesh, g); });
     trees.forEach((t) => {
       t.id = this.mesh.addInstance(cuts[t.form].geometryId); t.levels = cuts[t.form].levels; t.shown = this.#shown(t);
       this.mesh.setMatrixAt(t.id, t.matrix);

@@ -85,6 +85,7 @@ building can be followed from new to remnant. Ruins are recut in the background,
 
 Everyone on the site shares one valley. The others are whale-shaped craft, each in its own colour, and are arrows
 on the map; when somebody takes in a seed, all see it. Up to 24 meet in one valley, further visitors in the next.
+All see the same trees, ruins and seeds, so seed and ruin settings are fixed there (`ONE_WORLD` in `config.js`); with `?alone=1` they are yours to change.
 
 A site of plain files cannot pass messages on, so this takes a small relay (`server/`). `npm run dev` brings its own.
 For the web it runs on Cloudflare's free plan:

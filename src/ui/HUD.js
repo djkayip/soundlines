@@ -20,7 +20,7 @@ const FORCE_NAMES = { pull: ['Attraction', 'How strongly your craft draws the se
 const LAYERS = [['ruins', 'Ruins'], ['road', 'Roads'], ['rail', 'Metro'], ['water', 'Streams'], ['mountains', 'Ridges'], ['undergrowth', 'Undergrowth'], ['wind', 'Wind streams'], ['creatures', 'Gliders'], ['seeds', 'Seeds'], ['company', 'Visitors'], ['rings', 'Ring clouds']];
 
 export class HUD {
-  constructor({ world, rig, dataset, onSeed, onWind, onRuins }) {
+  constructor({ world, rig, dataset, fixed, onSeed, onWind, onRuins }) {
     this.world = world; this.rig = rig;
     const species = world.forest.species.filter((s) => !s.layer);
     const src = dataset.provenance;
@@ -41,7 +41,8 @@ export class HUD {
         <label class="row">Speed<input type="range" name="speed" min="0" max="3" step="0.05" value="1"></label>
         <label class="check"><input type="checkbox" name="invert">Inverted pitch (${touch ? 'drag up' : 'W'} noses down)</label>
         <form class="row seed"><label for="seed">Seed</label><input id="seed" inputmode="numeric" autocomplete="off"><button type="button" data-new title="Key R">New</button></form>
-        <fieldset><legend>Ruins</legend>
+        ${fixed ? '<p class="note">Everyone here shares one world, so its seed and ruins are fixed.</p>' : ''}
+        <fieldset class="ruins"><legend>Ruins</legend>
           <label class="row">Building size<input type="range" name="size" min="${RUINS.thresholdRange[0] * 100}" max="${RUINS.thresholdRange[1] * 100}" step="1"><output class="size"></output></label>
           <p class="note ruin-note"></p>
           <div class="presets styles" role="group" aria-label="Ruin style">${Object.entries(STYLE_NAMES).map(([k, l]) => `<button type="button" data-style="${k}">${l}</button>`).join('')}</div>
@@ -68,7 +69,7 @@ export class HUD {
     const { company } = world;
     this.company = new CompanyList(); this.map.others = () => (company.visible ? company.crowd : []);
     company.onChange = () => { this.company.show(company.colours); this.map.own = company.colours[0]; }; company.onChange();
-    company.onGift = (whose, color) => this.company.gather(whose.color, color);
+    company.onGift = (whose, color) => { this.company.gather(whose.color, color); this.map.mark(whose.track.at, color); };
     document.body.append(this.el, this.place, this.keys, this.map.el, this.seeds.el, this.company.el);
 
     const $ = (s) => this.el.querySelector(s);
@@ -122,7 +123,7 @@ export class HUD {
     this.el.querySelectorAll('[data-style]').forEach((b) => { b.onclick = () => { this.#press('style', b.dataset.style); recut({ style: b.dataset.style }); }; });
     const reruin = (seed) => { this.ruinSeed.value = seed; recut({ seed }); };
     $('.ruin-seed').onsubmit = (e) => { e.preventDefault(); reruin((parseInt(this.ruinSeed.value, 10) || 0) >>> 0); this.ruinSeed.blur(); };
-    const newRuins = () => reruin(Math.floor(Math.random() * 1e6));
+    const newRuins = () => !fixed && reruin(Math.floor(Math.random() * 1e6));
     $('[data-new-ruins]').onclick = newRuins;
 
     // After a click, hand the keyboard back to the aircraft. Tab focus is left alone.
@@ -130,7 +131,7 @@ export class HUD {
     this.el.addEventListener('pointerup', () => setTimeout(() => { const f = document.activeElement; if (this.el.contains(f) && !/numeric/.test(f.inputMode)) f.blur(); }));
     const reseed = (s) => { onSeed(s); this.syncSeed(); };
     $('.seed:not(.ruin-seed)').onsubmit = (e) => { e.preventDefault(); reseed(parseInt(this.seedInput.value, 10) || 0); this.seedInput.blur(); };
-    const random = () => reseed(Math.floor(Math.random() * 1e6));
+    const random = () => !fixed && reseed(Math.floor(Math.random() * 1e6));
     $('[data-new]').onclick = random;
     addEventListener('keydown', (e) => {
       if (/numeric/.test(e.target.inputMode) || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
@@ -144,6 +145,7 @@ export class HUD {
     });
     this.#showDecay({ ...DECAY, ...world.ruins.decay }); this.#press('style', world.ruins.style);
     this.setMode(rig.mode); this.syncSeed();
+    if (fixed) { $('fieldset.ruins').disabled = true; for (const el of $('.seed:not(.ruin-seed)').elements) el.disabled = true; }
     this.frames = 0; this.since = performance.now();
   }
 

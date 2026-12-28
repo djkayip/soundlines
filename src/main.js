@@ -5,12 +5,13 @@ import { CameraRig } from './camera/CameraRig.js';
 import { PostFX } from './post/PostFX.js';
 import { TurboStreaks } from './post/TurboStreaks.js';
 import { HUD } from './ui/HUD.js';
-import { RUINS } from './config.js';
+import { ONE_WORLD, RUINS } from './config.js';
 import { DECAY } from './ruins/decay.js';
 import { STYLES } from './ruins/sculpt.js';
 import { shared } from './core/uniforms.js';
 import { quality } from './core/quality.js';
 import { Pace } from './core/Pace.js';
+import { drawOnce } from './core/drawOnce.js';
 import { Readout } from './ui/Readout.js';
 
 const params = new URLSearchParams(location.search);
@@ -33,15 +34,16 @@ async function start() {
   await step('Raising ridges');
   const world = new World(dataset);
   await step('Uncovering ruins');
+  const fixed = ONE_WORLD && !!world.company.link.url && params.get('perf') !== 'test'; // everyone in the same world: what would shape another is left aside
   const num = (key, fallback) => (Number.isFinite(parseFloat(params.get(key))) ? parseFloat(params.get(key)) : fallback);
-  const decay = Object.fromEntries(Object.entries(DECAY).map(([k, v]) => [k, Math.min(1, Math.max(0, num(k, v * 100) / 100))])); // ?collapse=0..100 and so on
+  const decay = Object.fromEntries(Object.entries(DECAY).map(([k, v]) => [k, fixed ? v : Math.min(1, Math.max(0, num(k, v * 100) / 100))])); // ?collapse=0..100 and so on
   await world.raiseRuins(
-    { threshold: num('size', RUINS.threshold * 100) / 100, seed: num('ruins', 1) >>> 0, style: STYLES.includes(params.get('style')) ? params.get('style') : 'mixed', decay },
+    fixed ? { threshold: RUINS.threshold, seed: 1, style: 'mixed', decay } : { threshold: num('size', RUINS.threshold * 100) / 100, seed: num('ruins', 1) >>> 0, style: STYLES.includes(params.get('style')) ? params.get('style') : 'mixed', decay },
     (n, of) => { stage.textContent = `Uncovering ruins, ${n} of ${of}`; },
   );
   if (params.has('time')) { world.cycle.seek(num('time', 11)); world.cycle.playing = false; } // a fixed hour for captures
   await step('Growing trees');
-  world.regenerate(num('seed', 5179) >>> 0);
+  world.regenerate(fixed ? 5179 : num('seed', 5179) >>> 0);
   await step('Tuning the lines');
 
   const rig = new CameraRig(camera, renderer.domElement, world.field, (x, z, y) => world.surfaceAt(x, z, y), (x, z, y) => world.soffitAt(x, z, y));
@@ -59,7 +61,7 @@ async function start() {
   };
   addEventListener('resize', resize); resize();
 
-  const hud = new HUD({ world, rig, dataset, onSeed: (s) => world.regenerate(s >>> 0), onRuins: async (o, onProgress) => { const done = await world.raiseRuins(o, onProgress); if (done) world.regenerate(); return done; }, onWind: (w) => { shared.uWind.value = w; } });
+  const hud = new HUD({ world, rig, dataset, fixed, onSeed: (s) => world.regenerate(s >>> 0), onRuins: async (o, onProgress) => { const done = await world.raiseRuins(o, onProgress); if (done) world.regenerate(); return done; }, onWind: (w) => { shared.uWind.value = w; } });
   // Flight is the front door; a link to a point on a route opens the flythrough, and reduced motion a still view.
   const asked = params.get('mode'), linked = params.has('route') || params.has('d');
   const mode = ['fly', 'cinematic', 'orbit'].includes(asked) ? asked : linked ? 'cinematic' : matchMedia('(prefers-reduced-motion: reduce)').matches ? 'orbit' : 'fly';
@@ -84,6 +86,10 @@ async function start() {
     return;
   }
   const gl = renderer.getContext(), pixel = new Uint8Array(4);
+  // The first picture sends the whole world to the graphics chip. Anything new drawn before that has settled made it keep 400 MB twice.
+  const settle = () => { gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel); return new Promise((r) => setTimeout(r, 300)); };
+  frame(0); await settle();
+  drawOnce(world.scene, () => { world.castLight(renderer); post.render(world.time, 0, 1); }); await settle();
   await pace.measure(() => { frame(0); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel); });
   let last = performance.now();
   renderer.setAnimationLoop((now) => {

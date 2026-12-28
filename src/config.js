@@ -37,6 +37,9 @@ export const FOG_DENSITY = 0.00046;
  */
 export const RELAY = 'wss://soundlines-relay.unfamiliar-senses-counter.workers.dev/together';
 
+/** Whoever is on the relay sees the same forest, ruins and seeds: none can grow others for themselves. With `?alone=1` one still can. */
+export const ONE_WORLD = true;
+
 /** Seeds waiting beside trees: how many, and how many of them near the start. */
 export const SEEDS = { count: 36, home: 7 };
 

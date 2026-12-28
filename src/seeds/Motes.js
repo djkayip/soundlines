@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GLSL_HAZE } from '../atmosphere/mist.js';
 import { shared } from '../core/uniforms.js';
 
-/** Soft halos, fine diamond sparks and taut upright threads of light, listed anew each frame and drawn in one call. */
+/** Soft halos, fine diamond sparks, taut upright threads of light and hoops that run outward (`tall` below 0), listed anew each frame and drawn in one call. */
 export class Motes extends THREE.Mesh {
   constructor(room) {
     const g = new THREE.InstancedBufferGeometry(), list = (n) => new THREE.InstancedBufferAttribute(new Float32Array(room * n), n).setUsage(THREE.DynamicDrawUsage);
@@ -19,10 +19,10 @@ export class Motes extends THREE.Mesh {
           vec4 p = viewMatrix * vec4(aSpot.xyz, 1.); float away = max(-p.z, .01), r = abs(aSpot.w);
           vSpark = step(aSpot.w, 0.);
           float least = away * mix(.0058, .0016, vSpark), shown = max(r, least); // from afar a seed stays a point of light
-          p.xyz *= 1. + (1. - vSpark) * r * .3 / away; // a halo stands behind its seed, whose edges stay crisp
+          p.xyz *= 1. + (1. - vSpark) * step(0., aTall) * r * .3 / away; // a halo stands behind its seed, whose edges stay crisp
           p.xy += position.xy * shown; vQ = position.xy;
           vInk = aInk; vInk.a *= mix(1., r / shown, .5) * smoothstep(1.1, 2.2, away) * (1. - .85 * hazeAt(uFogDensity, away, aSpot.y));
-          vTall = step(.01, aTall);
+          vTall = step(.01, aTall) * (1. + step(.25, r)) - step(aTall, -.01); // 1 a seed's thread, 2 a craft's, in its full colour; -1 a hoop
           if (vTall > .5) { // a thread as tall as aTall, never thinner than can be seen
             float t = position.y * .5 + .5; p = viewMatrix * vec4(aSpot.xyz + vec3(0., aTall * t, 0.), 1.); away = max(-p.z, .01);
             float w = max(r, away * .0027); p.x += position.x * w; vQ = vec2(position.x, t);
@@ -34,16 +34,17 @@ export class Motes extends THREE.Mesh {
         uniform float uGlow, uTime; varying vec2 vQ; varying vec4 vInk; varying float vSpark, vTall;
         void main(){
           float d = length(vQ), soft = max(1. - d, 0.), a, pale = 0.;
-          if (vTall > .5) { // pale at the foot, where trees and ground lie behind it, in the seed's colour above, against the sky; beads of light climb it
+          if (vTall < -.5) { float w = max(.03, 1.6 * fwidth(d)); a = 1.5 * (1. - smoothstep(w * .45, w, abs(d - 1. + w))); }
+          else if (vTall > .5) { // pale at the foot, where trees and ground lie behind it, in the seed's colour above, against the sky; beads of light climb it
             float climb = fract(vQ.y * 2.5 - uTime * .22 + vInk.r), bead = smoothstep(.86, .97, climb) * smoothstep(1., .985, climb), core = 1. - smoothstep(.25, 1., abs(vQ.x));
-            a = core * mix(.95, .5 + .9 * bead, uGlow) * smoothstep(1., .75, vQ.y) * smoothstep(0., .03, vQ.y); pale = mix(.95, .1, smoothstep(.12, .5, vQ.y)) + bead;
+            a = core * mix(.95, .5 + .9 * bead, uGlow) * smoothstep(1., .75, vQ.y) * smoothstep(0., .03, vQ.y); pale = vTall > 1.5 ? 0. : mix(.95, .1, smoothstep(.12, .5, vQ.y)) + bead;
           } else if (vSpark > .5) { float edge = abs(vQ.x) * 1.5 + abs(vQ.y); a = smoothstep(.62, .4, edge) + .4 * soft * soft; } else {
             a = soft * soft * (.55 + 1.1 * soft * soft); pale = .5 * soft * soft * (1. - .75 * uGlow);
           }
           a = min(a, 1.) * vInk.a;
           if (a < .003) discard;
-          vec3 ink = vTall > .5 ? vInk.rgb * mix(.2, 1., uGlow) : vInk.rgb; // by day a thread stands dark and deep before the pale sky
-          gl_FragColor = vec4(mix(ink, vec3(1.25, 1.15, 1.05), clamp(pale, 0., 1.)) * a * mix(1.15, 1.7, uGlow), a * mix(vTall > .5 ? 1. : .7, .12, uGlow)); // by day it covers a little, by night it only adds light
+          vec3 ink = abs(vTall) > .5 ? vInk.rgb * mix(vTall > .5 && vTall < 1.5 ? .2 : .62, 1., uGlow) : vInk.rgb; // by day a thread stands dark and deep before the pale sky
+          gl_FragColor = vec4(mix(ink, vec3(1.25, 1.15, 1.05), clamp(pale, 0., 1.)) * a * mix(1.15, 1.7, uGlow), a * mix(abs(vTall) > .5 ? 1. : .7, .12, uGlow)); // by day it covers a little, by night it only adds light
         }`,
     }));
     this.room = room; this.frustumCulled = false; this.renderOrder = 4; this.n = 0;

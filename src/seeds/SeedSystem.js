@@ -167,7 +167,7 @@ export class SeedSystem extends THREE.Group {
   taken(i, { at, facing, velocity }) {
     const s = this.list[i], right = new THREE.Vector3(1, 0, 0).applyQuaternion(facing), up = new THREE.Vector3(0, 1, 0).applyQuaternion(facing), ahead = new THREE.Vector3(0, 0, -1).applyQuaternion(facing);
     if (s.state === 'collected') return;
-    s.position.copy(at).addScaledVector(ahead, NOSE); this.#burst(s, { right, up, ahead }, velocity); this.vanish(i);
+    s.position.copy(at).addScaledVector(ahead, NOSE); this.#burst(s, { right, up, ahead }, velocity, 1.9); this.vanish(i); // larger, as it is seen from outside and from farther off
   }
 
   /** It is not there: someone has gathered it, perhaps before one came. */
@@ -180,12 +180,12 @@ export class SeedSystem extends THREE.Group {
     s.state = 'idle'; s.sprout = 0; this.gathered.delete(s.id); this.onMove?.(i, s.originPos, 0.5);
   }
 
-  #burst(s, eye, going) {
+  #burst(s, eye, going, big = 1) {
     // Sparks set out in the order of a sunflower's florets.
     for (let k = 0; k < SPARKS; k++) {
       const a = k * GOLDEN, r = Math.sqrt((k + 0.5) / SPARKS), f = (k * 0.618) % 1;
-      const way = new THREE.Vector3().addScaledVector(eye.right, Math.cos(a) * r * 7).addScaledVector(eye.up, Math.sin(a) * r * 5).addScaledVector(eye.ahead, 4 + 9 * f).addScaledVector(going, 0.55 + 0.25 * f); // thrown ahead, into the world, where one flies through them
-      this.sparks.push({ age: -0.1 * r, life: 0.9 + 0.8 * f, at: s.position.clone(), way, size: 0.03 + 0.07 * ((k * 0.382) % 1), tone: k % 4 ? s.tone : PEARL });
+      const way = new THREE.Vector3().addScaledVector(eye.right, Math.cos(a) * r * 7 * big).addScaledVector(eye.up, Math.sin(a) * r * 5 * big).addScaledVector(eye.ahead, 4 + 9 * f).addScaledVector(going, 0.55 + 0.25 * f); // thrown ahead, into the world, where one flies through them
+      this.sparks.push({ age: -0.1 * r, life: (0.9 + 0.8 * f) * big ** 0.6, at: s.position.clone(), way, size: (0.03 + 0.07 * ((k * 0.382) % 1)) * big, tone: k % 4 ? s.tone : PEARL });
     }
   }
 

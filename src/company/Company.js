@@ -17,7 +17,7 @@ const FAR = 5000;                      // metres beyond which a craft is not dra
 const TELL = { near: 100, far: 330, rest: 1000, alone: 12000 }; // milliseconds between two messages: with others close by, far off, while standing still, and with nobody there to see
 const CLOSE = 1200;                    // metres that count as close by
 const LOST = 9000;                     // milliseconds of silence after which a craft fades
-const GIFT = 2.6;                      // seconds the light of a seed stays in the craft that took it in
+const GIFT = 3.2;                      // seconds the light of a seed stays in the craft that took it in
 
 /**
  * Everyone else who is in the valley, each as a whale-shaped craft in a colour of their own, and
@@ -37,7 +37,7 @@ export class Company extends THREE.Group {
     for (const [k, n] of [['aHull', 3], ['aLight', 3], ['aGift', 3], ['aLife', 4]]) g.setAttribute(k, each(n));
     this.craft = new THREE.InstancedMesh(g, whaleMaterial(), MOST);
     Object.assign(this.craft, { frustumCulled: false, castShadow: true, receiveShadow: true, customDepthMaterial: whaleShadow(), count: 0, visible: false }); this.craft.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.wakes = new Wakes(MOST); this.motes = new Motes(MOST); this.wakes.visible = this.motes.visible = false;
+    this.wakes = new Wakes(MOST); this.motes = new Motes(MOST * 5); this.wakes.visible = this.motes.visible = false;
     this.add(this.craft, this.wakes, this.motes);
     this.mine = { at: new THREE.Vector3(), velocity: new THREE.Vector3(), facing: new THREE.Quaternion(), boost: 0, when: 0, told: 0, moved: 0 };
     this.link = new Link({ hello: () => this.#hello(), hear: (m) => this.#hear(m), lost: () => this.#lost() });
@@ -169,16 +169,18 @@ export class Company extends THREE.Group {
       this.onMove?.(o.slot, at, o.there * (0.55 + 0.5 * o.gift + 0.2 * o.track.boost));
       if (!o.there || away > FAR) continue;
       o.tips.forEach((memory, k) => wakes.put(memory, tip.copy(FIN_TIP).setX(FIN_TIP.x * (k ? 1 : -1) * (1 - 0.2 * o.track.boost)).applyQuaternion(facing).add(at), dt, LIGHTS[o.slot], o.there * smoothstep(5, 24, speed) * (0.5 + 0.5 * o.track.boost)));
+      if (o.gift > 0.01) { // the taking of a seed is seen from afar: its thread of light flares up from the craft and is drawn in, and two hoops in its colour run out round it
+        const t = 1 - o.gift, near = smoothstep(6, 25, away);
+        motes.put(at, 0.32, o.tone, near * smoothstep(0, 0.05, t) * o.gift ** 0.7, 120 * o.gift ** 1.5);
+        for (const late of [0, 0.13]) { const h = (t - late) / 0.62; if (h > 0 && h < 1) motes.put(at, 4 + 24 * (1 - (1 - h) ** 3), o.tone, near * (1 - h) ** 1.2, -1); }
+        motes.put(at, 5 + 17 * (1 - Math.exp(-6 * t)), o.tone, near * smoothstep(0, 0.03, t) * (1 - smoothstep(0.1, 0.6, t)));
+      }
       ball.center.copy(at); ball.radius = away < 260 ? 45 : 5; // one out of view may still cast its shadow into it
       if (!frustum.intersectsSphere(ball)) continue;
       craft.setMatrixAt(n, matrix.compose(at, facing, ONE));
       HULLS[o.slot].toArray(aHull.array, n * 3); LIGHTS[o.slot].toArray(aLight.array, n * 3); o.tone.toArray(aGift.array, n * 3);
       aLife.array.set([o.phase, o.track.boost, o.gift, o.there], n * 4); n++;
       motes.put(at, 3.4 + 2 * o.gift, o.gift > 0.05 ? o.tone : LIGHTS[o.slot], o.there * (0.45 * Math.max(0.5 * night, smoothstep(120, 600, away)) + 0.4 * o.gift) * smoothstep(8, 30, away)); // from afar a point of light in its colour
-    }
-    if (!this.ready) { // drawn once, as nothing, behind the opening picture: its shaders made ready only when somebody comes stopped the picture and cost 400 MB
-      this.ready = true; craft.setMatrixAt(0, matrix.makeScale(0, 0, 0)); n = Math.max(n, 1);
-      wakes.put(Wakes.memory(), p, 0, LIGHTS[0], 0.02); motes.put(goal.copy(p).setY(-1e4), 0.01, LIGHTS[0], 0.02);
     }
     craft.count = n; craft.visible = n > 0;
     if (n) for (const a of [craft.instanceMatrix, aHull, aLight, aGift, aLife]) a.needsUpdate = true;

@@ -74,6 +74,9 @@ export class MiniMap {
   }
 
   /** Waiting seeds: small pods that pulse, each in its colour. With none in sight, the nearest shows as a hint at the rim. */
+  /** Somebody has taken in a seed there: rings run out from the place. */
+  mark({ x, z }, color) { this.marks = [...(this.marks ?? []), { x, z, color, from: performance.now() }]; }
+
   #sow(g, seeds, at, W, H, now) {
     const size = this.wide ? 0.72 : 1, inside = [], [mx, my] = [W / 2, H / 2];
     let nearest = null;
@@ -105,7 +108,7 @@ export class MiniMap {
     const moved = Math.hypot(p.x - was.x, p.z - was.z) * (W / this.span) + Math.abs(Math.sin((heading - was.heading) / 2)) * W;
     if (now - was.at < 28 || (still && !resized && moved < 0.4 && was.sheet === this.sharp && was.seeds === seeds.length && (!was.pulse || now - was.at < 60))) return; // seeds pulse, fifteen times a second
     this.span = still ? aim : aim + (this.span - aim) * Math.exp(-Math.min(0.1, (now - was.at) / 1000) * 4.5);
-    this.drawn = { x: p.x, z: p.z, heading, at: now, sheet: this.sharp, seeds: seeds.length, pulse: seeds.length + others.length > 0 };
+    this.drawn = { x: p.x, z: p.z, heading, at: now, sheet: this.sharp, seeds: seeds.length, pulse: seeds.length + others.length + (this.marks?.length ?? 0) > 0 };
     if (resized) { c.width = w; c.height = h; }
 
     const f = (this.span - NEAR) / (WIDE - NEAR), mid = { x: p.x + (FLY.cx - p.x) * f, z: p.z + (FLY.cz - p.z) * f };
@@ -132,6 +135,11 @@ export class MiniMap {
     }
     { const [x, y] = at(this.summit); g.beginPath(); g.moveTo(x, y - 5); g.lineTo(x + 5, y + 4); g.lineTo(x - 5, y + 4); g.fill(); label(x, y, 9, this.summit.name); }
     this.#sow(g, seeds, at, W, H, now);
+    this.marks = this.marks?.filter((m) => now - m.from < 2600);
+    for (const m of this.marks ?? []) for (const late of [0, 0.22]) {
+      const t = (now - m.from) / 2600 - late, [x, y] = at(m); if (t <= 0) continue;
+      g.save(); g.globalAlpha = Math.max(0, 1 - t / (1 - late)); g.strokeStyle = m.color; g.lineWidth = 2.6; g.beginPath(); g.arc(Math.min(W - 9, Math.max(9, x)), Math.min(H - 9, Math.max(9, y)), 5 + 30 * (1 - (1 - t) ** 2), 0, 7); g.stroke(); g.restore();
+    }
     for (const o of others) { // whoever is beyond the map shows at its rim
       const [x, y] = at(o), t = Math.min(1, (W / 2 - 10) / Math.abs(x - W / 2 || 1), (H / 2 - 10) / Math.abs(y - H / 2 || 1));
       g.save(); g.translate(W / 2 + (x - W / 2) * t, H / 2 + (y - H / 2) * t); g.rotate(o.heading - heading); arrow(g, t < 1 ? 0.62 : 0.85, o.color); g.restore();

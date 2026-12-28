@@ -50,6 +50,9 @@ dt { color: var(--dim); } dd { margin: 0; text-align: right; overflow-wrap: anyw
 .warn { margin: 10px 0 0; font-size: 12px; color: #ffd0b8; overflow-wrap: anywhere; }
 .row output { min-width: 5.2em; text-align: right; color: var(--dim); font-variant-numeric: tabular-nums; }
 .row:has(output) input[type=range] { max-width: 78px; }
+#hud :disabled { opacity: .5; cursor: default; }
+#hud :disabled :disabled { opacity: 1; }
+.seed + .note { margin: 4px 0 0; }
 .note { margin: 0 0 9px; font-size: 12px; line-height: 1.4; color: var(--dim); font-variant-numeric: tabular-nums; }
 .seed label { white-space: nowrap; }
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
