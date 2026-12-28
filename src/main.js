@@ -46,7 +46,7 @@ async function start() {
   world.regenerate(fixed ? 5179 : num('seed', 5179) >>> 0);
   await step('Tuning the lines');
 
-  const rig = new CameraRig(camera, renderer.domElement, world.field, (x, z, y) => world.surfaceAt(x, z, y), (x, z, y) => world.soffitAt(x, z, y));
+  const rig = new CameraRig(camera, renderer.domElement, world.field, (x, z, y) => world.surfaceAt(x, z, y), (x, z, y) => world.soffitAt(x, z, y), (x, z, near) => world.openAt(x, z, near));
   const streaks = new TurboStreaks();
   world.scene.add(streaks);
   const post = new PostFX(renderer, world.scene, camera);
@@ -64,7 +64,7 @@ async function start() {
   const hud = new HUD({ world, rig, dataset, fixed, onSeed: (s) => world.regenerate(s >>> 0), onRuins: async (o, onProgress) => { const done = await world.raiseRuins(o, onProgress); if (done) world.regenerate(); return done; }, onWind: (w) => { shared.uWind.value = w; } });
   // Flight is the front door; a link to a point on a route opens the flythrough, and reduced motion a still view.
   const asked = params.get('mode'), linked = params.has('route') || params.has('d');
-  const mode = ['fly', 'cinematic', 'orbit'].includes(asked) ? asked : linked ? 'cinematic' : matchMedia('(prefers-reduced-motion: reduce)').matches ? 'orbit' : 'fly';
+  const mode = ['fly', 'cinematic', 'walk', 'orbit'].includes(asked) ? asked : linked ? 'cinematic' : matchMedia('(prefers-reduced-motion: reduce)').matches ? 'orbit' : 'fly';
   if (params.get('perf') !== 'test') await world.company.join();
   if (mode !== 'cinematic' && !linked) { rig.takeOff(world.landmarks()); world.company.makeRoom(camera, (x, z) => world.surfaceAt(x, z)); }
   hud.setMode(mode);
@@ -75,7 +75,7 @@ async function start() {
   const readout = params.get('perf') === '1' ? new Readout() : null; // ?perf=1: frame rate and what is being drawn
   const frame = (dt, elapsed = dt) => {
     renderer.info.reset();
-    rig.update(dt); world.update(dt, camera, elapsed, rig.motion.boost); streaks.update(dt, rig.motion, camera.aspect);
+    rig.update(dt); world.company.afoot = rig.mode === 'walk'; world.company.secret = world.company.afoot && !rig.walk.share; world.update(dt, camera, elapsed, rig.motion.boost); streaks.update(dt, rig.motion, camera.aspect);
     world.castLight(renderer);
     post.render(world.time, rig.fade, rig.motion.boost); hud.update(camera);
   };

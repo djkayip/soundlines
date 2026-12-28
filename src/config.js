@@ -8,6 +8,9 @@ export const ORIGIN = { lon: 126.893, lat: 37.646 };   // world x = z = 0, the m
 export const SUMMIT = { lon: 126.978, lat: 37.6588 };  // Baegundae, the top of Bukhansan and the first thing in view
 export const BOUNDS = { west: 126.855, south: 37.585, east: 126.9995, north: 37.712 };
 
+/** A compass needle points this many degrees east of true north here (west, as it is negative; it changes by about 0.1 a year). */
+export const DECLINATION = -8.9;
+
 export const METERS_PER_UNIT = 1;
 export const VERTICAL = 1.5 / METERS_PER_UNIT; // metres above datum -> world units
 /** Mountains beyond the valley rise further still, as they do in memory and in paintings. Set to 1 for true angles on site. */

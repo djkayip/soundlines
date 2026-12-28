@@ -8,11 +8,12 @@ import { SeedCounter } from './SeedCounter.js';
 import { CompanyList } from './CompanyList.js';
 import { DAY_SECONDS, PRESETS } from '../atmosphere/DayCycle.js';
 
-const MODES = { fly: 'Flight', cinematic: 'Cinematic', orbit: 'Orbit' }; // menu order, and keys 1 to 3
+const MODES = { fly: 'Flight', cinematic: 'Cinematic', walk: 'Walk' }; // menu order, and keys 1 to 3
 const STYLE_NAMES = { mixed: 'Mixed', inverted: 'Inverted', cluster: 'Cluster', shell: 'Shell' };
 const DECAY_NAMES = { collapse: ['Collapse', 'How much has come down'], erosion: ['Erosion', 'Worn edges and fallen facing stone'], burial: ['Burial', 'Sunk and drifted over'], overgrowth: ['Overgrowth', 'Lichen, and trees rooted in the stone'] };
 const HINTS = {
   cinematic: 'Gliding along the soundlines',
+  walk: 'On a phone, out there: your real place and the way you look, shown in this world. Drag to set the direction right',
   orbit: 'Drag to orbit, scroll to zoom, right-drag to pan',
   fly: 'Drag to steer, scroll for throttle, Q and E to sink and rise, Shift to slow down',
 };
@@ -33,6 +34,7 @@ export class HUD {
           ${Object.entries(MODES).map(([m, label], i) => `<button data-mode="${m}" title="Key ${i + 1}">${label}</button>`).join('')}
         </div>
         <p class="hint"></p>
+        <label class="check share" hidden><input type="checkbox" name="share">Let other visitors see where I am</label>
         <fieldset class="day"><legend>Time of Day<output class="clock"></output></legend>
           <div class="row"><button type="button" class="play" title="Key P"></button><input type="range" name="hour" min="0" max="24" step="any" aria-label="Hour of the day"></div>
           <div class="presets" role="group" aria-label="Jump to">${['dawn', 'day', 'sunset', 'night'].map((k) => `<button type="button" data-hour="${k}">${k[0].toUpperCase()}${k.slice(1)}</button>`).join('')}</div>
@@ -62,6 +64,10 @@ export class HUD {
     this.keys = document.createElement('div');
     this.keys.id = 'keys';
     this.keys.innerHTML = touch ? '<span>Drag to steer, second finger for <kbd class="space">Turbo<i></i></kbd></span>' : '<span><kbd>WASD</kbd> or <kbd>Arrows</kbd> to fly</span><span><kbd class="space">Space<i></i></kbd> Turbo</span>';
+    this.note = document.createElement('div');
+    this.note.id = 'note'; this.note.lang = 'ko'; this.note.setAttribute('role', 'status'); this.note.hidden = true;
+    this.note.innerHTML = '<p></p><button type="button">걷기 시작</button>';
+    this.note.lastChild.onclick = () => this.setMode('walk');
     this.map = new MiniMap(dataset);
     this.map.seeds = () => (world.seeds.visible ? world.seeds.list : []);
     this.seeds = new SeedCounter(world.harvest);
@@ -70,7 +76,7 @@ export class HUD {
     this.company = new CompanyList(); this.map.others = () => (company.visible ? company.crowd : []);
     company.onChange = () => { this.company.show(company.colours); this.map.own = company.colours[0]; }; company.onChange();
     company.onGift = (whose, color) => { this.company.gather(whose.color, color); this.map.mark(whose.track.at, color); };
-    document.body.append(this.el, this.place, this.keys, this.map.el, this.seeds.el, this.company.el);
+    document.body.append(this.el, this.place, this.keys, this.note, this.map.el, this.seeds.el, this.company.el);
 
     const $ = (s) => this.el.querySelector(s);
     this.fps = $('.fps'); this.seedInput = $('#seed'); this.hint = $('.hint');
@@ -82,7 +88,7 @@ export class HUD {
     const toggle = (open = this.el.classList.contains('closed')) => { this.el.classList.toggle('closed', !open); $('.toggle').setAttribute('aria-expanded', open); };
     $('.toggle').onclick = () => toggle();
     if (innerWidth < 700) toggle(false);
-    this.el.querySelectorAll('[data-mode]').forEach((b) => { b.onclick = () => this.setMode(b.dataset.mode); });
+    this.el.querySelectorAll('[data-mode]').forEach((b) => { b.onclick = () => { this.setMode(b.dataset.mode); if (b.dataset.mode === 'walk' && innerWidth < 700) toggle(false); }; });
     this.el.querySelectorAll('[data-layer]').forEach((c) => { c.onchange = () => world.setLayer(c.dataset.layer, c.checked); });
     $('[name=wind]').oninput = (e) => onWind(+e.target.value);
     $('[name=speed]').oninput = (e) => { rig.speed = +e.target.value; };
@@ -90,6 +96,7 @@ export class HUD {
       f.oninput = () => { FORCES[f.dataset.force] = f.value / 100; f.nextElementSibling.textContent = `${f.value}%`; };
       f.value = FORCES[f.dataset.force] * 100; f.oninput();
     }
+    $('[name=share]').onchange = (e) => { rig.walk.share = e.target.checked; };
     rig.onSpeed = (v) => { $('[name=speed]').value = v; };
     const invert = $('[name=invert]');
     // Keys and mouse work like a stick; a finger leads the way it moves. Each remembers its own choice.
@@ -152,6 +159,7 @@ export class HUD {
   setMode(mode) {
     this.rig.setMode(mode);
     this.hint.textContent = HINTS[mode];
+    this.el.querySelector('.share').hidden = mode !== 'walk'; this.map.near = mode === 'walk' ? 700 : undefined;
     this.keys.classList.toggle('on', mode === 'fly');
     this.el.querySelectorAll('[data-mode]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.mode === mode));
   }
@@ -175,6 +183,8 @@ export class HUD {
   update(camera) {
     this.frames++;
     const e = camera.matrixWorld.elements; this.map.update(camera.position, Math.atan2(-e[8], e[10])); // it looks along its own -z
+    const say = this.rig.walk.note;
+    if (say !== this.said) { this.said = say; this.note.hidden = !say; if (say) { this.note.firstChild.textContent = say.text; this.note.lastChild.hidden = !say.press; } }
     const { boost } = this.rig.motion;
     if (boost !== this.shownBoost) { this.shownBoost = boost; this.keys.style.setProperty('--boost', boost.toFixed(3)); }
     const { cycle } = this;
@@ -193,7 +203,7 @@ export class HUD {
     const hub = f.hubs.reduce((a, b) => (Math.hypot(b.x - x, b.z - z) < Math.hypot(a.x - x, a.z - z) ? b : a));
     const [title, sub] = this.place.children;
     title.textContent = this.rig.mode === 'cinematic' && this.rig.routeName ? this.rig.routeName : `${hub.nameKo ?? hub.name}역 근처`;
-    sub.textContent = `북위 ${lat.toFixed(4)}°  동경 ${lon.toFixed(4)}°  해발 ${Math.round(f.heightAt(x, z) / VERTICAL + DATUM_M)} m${this.rig.mode === 'fly' ? `  ${Math.round((this.rig.motion.speed * METERS_PER_UNIT * 3.6) / 10) * 10} km/h` : ''}`;
+    sub.textContent = `북위 ${lat.toFixed(4)}°  동경 ${lon.toFixed(4)}°  해발 ${Math.round(f.heightAt(x, z) / VERTICAL + DATUM_M)} m${this.rig.mode === 'fly' ? `  ${Math.round((this.rig.motion.speed * METERS_PER_UNIT * 3.6) / 10) * 10} km/h` : this.rig.mode === 'walk' && this.rig.walk.footing.fixed > 0 && !this.rig.walk.away ? `  오차 ±${Math.round(this.rig.walk.footing.accuracy)} m` : ''}`;
   }
 }
 

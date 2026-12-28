@@ -14,7 +14,7 @@ npm run dev
 
 | Key | Action |
 | --- | --- |
-| 1 / 2 / 3 | Flight, cinematic, orbit |
+| 1 / 2 / 3 | Flight, cinematic, walk |
 | W / S or Up / Down | Nose down / up (inverted, like a stick; switch it in the panel) |
 | Drag, second finger | On phones and tablets: fly the way the finger moves; turbo |
 | A / D or Left / Right | Bank and turn |
@@ -25,11 +25,13 @@ npm run dev
 | H | Show or hide the panel |
 | M | Closer or wider map (or click the map). The way ahead is always up; the coral half of the needle points north |
 
+**Walk** is for a phone out in the valley: allow location and motion, and the world shows the very place you stand on and the way you look, and moves as you walk. It needs `https`. If the direction is off, drag sideways. Anywhere else you start at Wonheung station and your steps carry you from there. Your real place stays on your phone unless you tick "Let other visitors see where I am".
+
 It starts in flight, 5 m above a road by Wonheung station, facing Bukhansan (in orbit, if the system asks for reduced motion). You ride a craft 7 to 8 m long, at about 147 km/h, or 540 in turbo; the Speed slider goes up to three times that. In flight, dragging works as a stick, the wheel is the throttle, and a second finger is the turbo.
 
 URL options: `?seed=77`, `?ruins=3` (ruin seed), `?size=8` (building threshold in percent),
 `?style=inverted|cluster|shell`, `?collapse=60&erosion=65&burial=45&overgrowth=75` (state of the ruins, 0 to 100; these are the defaults),
-`?time=18.3` (hold the clock at that hour), `?mode=fly|cinematic|orbit`, `?route=1&d=900` (start point of the flythrough), `?hud=0` (clean frame for captures),
+`?time=18.3` (hold the clock at that hour), `?mode=fly|cinematic|walk|orbit`, `?route=1&d=900` (start point of the flythrough), `?hud=0` (clean frame for captures),
 `?room=friends` (a valley of your own to meet in), `?alone=1` (no other visitors),
 `?perf=1` (frame rate, script time and triangles on screen), `?perf=test` (about a minute of measurements: which part costs this device how much, with the margin of error), `?quality=phone|full` (a touch device gets `phone`: coarser forms far away, fewer pixels, held at an even 30 fps if it cannot reach 60).
 

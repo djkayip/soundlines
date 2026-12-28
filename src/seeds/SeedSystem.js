@@ -107,11 +107,11 @@ export class SeedSystem extends THREE.Group {
     if (dt > 0) going.setFromMatrixPosition(camera.matrixWorld).sub(eye.position).divideScalar(dt);
     eye.position.setFromMatrixPosition(camera.matrixWorld);
     if (going.length() > 400) { going.set(0, 0, 0); eye.from.copy(eye.position); } // set down elsewhere, not flown there
-    camera.matrixWorld.extractBasis(eye.right, eye.up, eye.ahead); eye.ahead.negate(); eye.span = 1 / camera.projectionMatrix.elements[0];
+    camera.matrixWorld.extractBasis(eye.right, eye.up, eye.ahead); eye.ahead.negate(); eye.span = 1 / camera.projectionMatrix.elements[0]; eye.sight = Math.max(eye.span, 1 / camera.projectionMatrix.elements[5]); // an upright phone sees farther up than aside
     frustum.setFromProjectionMatrix(view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     if (dt > 0) {
       for (const { state, body } of this.list) if (state === 'attracting' && !body.led && (body.look = (body.look ?? 0) - dt) <= 0) { body.look = 0.5; body.trees = this.around(body.at, 90); }
-      stepSeeds(this.list.filter((s) => s.state !== 'collected' && !s.body.led).map((s) => s.body), dt, { from: eye.from, eye: eye.position, ahead: eye.ahead, up: eye.up, going, span: eye.span }, { time, around: this.around, wind: shared.uWind.value, floor: this.surface });
+      stepSeeds(this.list.filter((s) => s.state !== 'collected' && !s.body.led).map((s) => s.body), dt, { from: eye.from, eye: eye.position, ahead: eye.ahead, up: eye.up, going, span: eye.span, sight: eye.sight }, { time, around: this.around, wind: shared.uWind.value, floor: this.surface });
     }
     pole.copy(eye.position).addScaledVector(eye.ahead, NOSE);
     motes.begin();

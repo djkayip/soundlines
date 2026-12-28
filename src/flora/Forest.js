@@ -35,6 +35,7 @@ const GIANTS = [['colossus', 7, false, 1000], ['colossus', 5, true, 1100], ['gia
 const GIANT_FORMS = { colossus: 2, giant: 3 }; // different meshes per species; further giants of a kind wear one of these
 const GIANT_SPECIES = { disc: 1.4, brush: 1.2, frond: 1, spindle: 0.7, cap: 0.4 };
 const DISC_COURTS = 74;       // stacked-disc trees placed around the stations before the rest
+const WAIST = 1.2;            // metres above the ground at which someone on foot meets a tree
 const HEADROOM = 24;          // a crown may reach over a track only above this height
 const LEAST = 0.006;          // a tree smaller than this share of its distance, a few hazy pixels, is not drawn
 const LOST = 1.7;             // nor is one below 100 m that lies so deep in the haze that 5 % of it would show (distance x fog density)
@@ -305,6 +306,7 @@ export class Forest extends THREE.Group {
     tree.tempo = clamp((60 / tree.height) ** 0.45, 0.3, 2.2);
     tree.position = new THREE.Vector3(site.x, ground - (0.4 + site.slope * 3) * Math.min(1.5, size), site.z);
     tree.matrix = new THREE.Matrix4().compose(tree.position, q, new THREE.Vector3(size, sy, size));
+    tree.stem = tree.foot > 1.5 ? slice(geometry, (site.y + WAIST - tree.position.y) / sy, size, tree) : null;
     tree.gene = [g.torsion, g.lean * height, rng.range(0, 6.28), sp.shading.sway];
     const w = clamp(g.warmth, -1, 1), v = rng.range(0.93, 1.07);
     tree.tint = [v, v * (1 + 0.13 * w), v * (1 - 0.08 * w), g.pallor];
@@ -333,6 +335,35 @@ const DISC_TINTS = ['#ff9bb4', '#e9dcff', '#7fe6f2'];
 /** The colour a tree is known by, as seen on screen. */
 export const signature = ({ species: sp, genome }) => (sp.id === 'disc' ? DISC_TINTS[genome.genes.tint] : sp.swatch);
 const poolColor = (tree) => { const c = C(signature(tree), 0.7); for (const k of ['r', 'g', 'b']) c[k] = Math.max(0, c[k]); return c; };
+
+/** Outline of a tree at one height: x and z of both ends of each piece, in the world. For whoever walks among the trees; it decides nothing about the world. */
+function slice({ index, attributes: { position: { array: p } } }, y, size, { yaw, position }) {
+  const out = [], c = Math.cos(yaw) * size, s = Math.sin(yaw) * size, at = index.array;
+  for (let i = 0; i < at.length; i += 3) {
+    const k = [at[i] * 3, at[i + 1] * 3, at[i + 2] * 3], over = (p[k[0] + 1] > y) + (p[k[1] + 1] > y) + (p[k[2] + 1] > y);
+    if (over === 0 || over === 3) continue;
+    const ends = [0, 0, 0, 0];
+    for (let e = 0; e < 3; e++) {
+      const a = k[e], b = k[(e + 1) % 3], up = p[b + 1] > y;
+      if (p[a + 1] > y === up) continue;
+      const t = (y - p[a + 1]) / (p[b + 1] - p[a + 1]), x = p[a] + (p[b] - p[a]) * t, z = p[a + 2] + (p[b + 2] - p[a + 2]) * t, n = up ? 0 : 2;
+      ends[n] = position.x + x * c + z * s; ends[n + 1] = position.z - x * s + z * c;
+    }
+    out.push(...ends);
+  }
+  return new Float32Array(out);
+}
+
+/** Whether a place is inside such an outline or within `room` metres of it. `open`: one may walk through it, as through an arcade. */
+export function within(stem, x, z, room, open = false) {
+  let turn = 0; // how far the outline goes round the place: once if it is inside, next to nothing if it only lies beside an open sheet
+  for (let i = 0; i < stem.length; i += 4) {
+    const ax = stem[i] - x, az = stem[i + 1] - z, bx = stem[i + 2] - x, bz = stem[i + 3] - z, dx = bx - ax, dz = bz - az, t = clamp(-(ax * dx + az * dz) / (dx * dx + dz * dz + 1e-9));
+    if (Math.hypot(ax + dx * t, az + dz * t) < room) return true;
+    turn += Math.atan2(ax * bz - az * bx, ax * bx + az * bz);
+  }
+  return !open && Math.abs(turn) > 4;
+}
 
 /** Where a tree of this scale meets the first metres of air: points in its own plan, `step` metres apart at most. */
 function lowPoints({ points: p, hinges: hinge }, size, below, step) {

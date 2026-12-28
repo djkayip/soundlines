@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { FOG_DENSITY } from './config.js';
-import { clamp, smoothstep } from './core/math.js';
+import { FOG_DENSITY, WORLD } from './config.js';
+import { beyond, clamp, smoothstep } from './core/math.js';
 import { quality } from './core/quality.js';
 import { shared } from './core/uniforms.js';
 import { HeightField } from './terrain/HeightField.js';
@@ -8,7 +8,7 @@ import { Terrain } from './terrain/Terrain.js';
 import { Soundlines } from './terrain/Soundlines.js';
 import { Rocks } from './terrain/Rocks.js';
 import { Ruins } from './ruins/Ruins.js';
-import { Forest } from './flora/Forest.js';
+import { Forest, within } from './flora/Forest.js';
 import { Undergrowth } from './flora/Undergrowth.js';
 import { DayCycle } from './atmosphere/DayCycle.js';
 import { GlowField } from './atmosphere/GlowField.js';
@@ -77,6 +77,22 @@ export class World {
   /** Everything tall enough to block a view: centre, radius and top. */
   landmarks() {
     return [...this.forest.trees.filter((t) => t.sphere.radius > 14).map(({ sphere: { center: c, radius: r } }) => ({ x: c.x, z: c.z, r: r * 0.7, top: c.y + r * 0.8 })), ...this.ruins.list.map((r) => ({ x: r.x, z: r.z, r: r.reach, top: r.ground + r.genome.H }))];
+  }
+
+  /**
+   * The nearest place to (x, z) where one can stand: not in a trunk, not in masonry. Of two much alike it takes the one
+   * nearer to `near`, so that one is not led to and fro.
+   */
+  openAt(x, z, near = { x, z }) {
+    const trees = this.forest.trees.filter((t) => Math.hypot(t.position.x - x, t.position.z - z) < t.foot + 90 && t.stem?.length);
+    const shut = (px, pz) => trees.some((t) => Math.hypot(t.position.x - px, t.position.z - pz) < t.foot + 3 && within(t.stem, px, pz, 2, t.species.arcade)) || (beyond(px, pz, WORLD) < -20 && this.ruins.blocked(px, pz, 2));
+    if (!shut(x, z)) return { x, z };
+    let best = { x, z }, least = Infinity;
+    for (let r = 2; r < 260 && r < least; r *= r < 20 ? 1.25 : 1.12) for (let i = 0, n = r < 20 ? 24 : 48; i < n; i++) { // out of the widest trunk too
+      const px = x + Math.cos((i / n) * 6.2832) * r, pz = z + Math.sin((i / n) * 6.2832) * r, cost = r + 0.5 * Math.hypot(px - near.x, pz - near.z);
+      if (cost < least && !shut(px, pz)) { least = cost; best = { x: px, z: pz }; }
+    }
+    return best;
   }
 
   regenerate(seed = this.seed) {

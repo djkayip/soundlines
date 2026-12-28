@@ -126,7 +126,7 @@ function step(b, h, bodies, craft, world, time) {
   if (!b.loose) { // the tether
     v.subVectors(b.home, at); const stretch = v.length();
     if (stretch > 1e-4) force.addScaledVector(v, Math.min(TETHER.spring * stretch, TETHER.most) / stretch);
-    if (past > 0 && past < 350 && beside < past * (craft.span ?? 0.8) * 0.9) b.seen += h; else b.seen = 0;
+    if (past > 0 && past < 350 && beside < past * (craft.sight ?? craft.span ?? 0.8) * 0.9) b.seen += h; else b.seen = 0;
     if (((stretch > TETHER.holds && pull > 2.5) || pull > 4.5) && !b.wait && !b.taken && b.seen > TETHER.seen) { // it snaps, and flings the seed up and to one side, as a pass is thrown; the field then bends that way round to the craft
       b.loose = true; b.age = 0; b.course.set(0, 0, 0); b.way = chart(b, off, speed, craft, world);
       const fling = TETHER.recoil * leisure(speed) * Math.min(1.5, 0.4 + 0.6 * FORCES.swirl), first = bend(b.way, off * 0.9) > b.way.beside ? 1 : -1;

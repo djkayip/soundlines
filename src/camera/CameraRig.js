@@ -5,14 +5,15 @@ import { CORE, FLY, START, SUMMIT } from '../config.js';
 import { lonLatToWorld } from '../data/projection.js';
 import { FlightController, FLIGHT, damp } from './FlightController.js';
 import { FlightInput } from './FlightInput.js';
+import { OnSite } from '../onsite/OnSite.js';
 
 const EYE = 6, SPEED = 26, SPACING = 5;
 const FOV = 52, TALL_FOV = 66, TURBO_WIDER = 16; // degrees, bottom to top; upright phones need the taller lens to see as much
 const TAKE_OFF = { height: 5, view: 420, reach: 540 }; // height above the road, how far ahead the way should be clear, and how far from the station to look for a spot
 
-/** Owns the camera: flight, cinematic track flythrough, and orbit. */
+/** Owns the camera: flight, cinematic track flythrough, walking in the real place, and a still view to turn about (orbit). */
 export class CameraRig {
-  constructor(camera, dom, field, surfaceAt, soffitAt) {
+  constructor(camera, dom, field, surfaceAt, soffitAt, openAt = (x, z) => ({ x, z })) {
     this.camera = camera; this.dom = dom; this.field = field; this.surfaceAt = surfaceAt;
     this.mode = 'cinematic';
     this.speed = 1;
@@ -27,6 +28,7 @@ export class CameraRig {
     this.motion = { boost: 0, speed: 0, roll: 0, turn: 0 }; // drives the turbo visuals
     this.shakeTime = 0;
 
+    this.walk = new OnSite(dom, (x, z) => field.heightAt(x, z), openAt); [this.walk.home.x, this.walk.home.z] = lonLatToWorld(START.lon, START.lat);
     this.orbit = new OrbitControls(camera, dom);
     Object.assign(this.orbit, { enabled: false, enableDamping: true, dampingFactor: 0.06, minDistance: 12, maxDistance: 2600, maxPolarAngle: Math.PI * 0.497, zoomSpeed: 0.7 });
     dom.addEventListener('wheel', (e) => { // in flight the wheel is the throttle
@@ -39,11 +41,14 @@ export class CameraRig {
   get routeName() { return this.routes[this.route]?.name ?? ''; }
 
   setMode(mode) {
+    if (mode === 'walk' && this.mode === 'walk') { if (this.walk.note?.press) this.walk.start(); return; } // asked again for leave to use the sensors
     if (mode === this.mode) return;
+    if (this.mode === 'walk') this.walk.stop();
     const previous = this.mode;
     this.mode = mode;
     this.fade = 0;
     this.input.clear();
+    this.camera.near = mode === 'walk' ? 0.5 : 1; this.camera.updateProjectionMatrix(); // on foot things come closer
     this.orbit.enabled = mode === 'orbit';
     const cam = this.camera, fwd = cam.getWorldDirection(new THREE.Vector3());
     if (mode === 'orbit') {
@@ -53,6 +58,8 @@ export class CameraRig {
       cam.up.set(0, 1, 0);
     } else if (mode === 'fly') {
       this.flight.enter(cam.position, cam.quaternion, previous === 'cinematic' ? SPEED * this.speed : 0);
+    } else if (mode === 'walk') {
+      this.hop = null; this.walk.start(Math.atan2(fwd.x, -fwd.z));
     } else {
       this.blend = { t: 0, pos: cam.position.clone(), quat: cam.quaternion.clone() };
     }
@@ -89,12 +96,14 @@ export class CameraRig {
       }
       if (cost < best) { best = cost; eye.set(x, y, z); }
     }
+    this.walk.home = { x: eye.x, z: eye.z };
     this.camera.position.copy(eye); this.camera.quaternion.setFromRotationMatrix(matrix.lookAt(eye, look.set(sx, eye.y + away * 0.02, sz), UP));
   }
 
   update(dt) {
     if (this.mode === 'cinematic') this.#cinematic(dt);
     else if (this.mode === 'fly') this.#fly(dt);
+    else if (this.mode === 'walk') this.#walk(dt);
     else this.orbit.update(dt);
     if (this.mode === 'orbit') {
       const p = this.camera.position;
@@ -113,6 +122,21 @@ export class CameraRig {
     if (m.boost < 1e-4) m.boost = 0;
     const s = m.boost * m.boost * (3 - 2 * m.boost), fov = (this.camera.aspect < 1 ? TALL_FOV : FOV) + (this.calm ? 5 : TURBO_WIDER) * s;
     if (Math.abs(fov - this.camera.fov) > 1e-3) { this.camera.fov = fov; this.camera.updateProjectionMatrix(); }
+  }
+
+  /** The phone looks into the world. Set down far off, the view goes there through the haze. */
+  #walk(dt) {
+    const { walk, camera: cam } = this;
+    walk.span = cam.fov * (Math.PI / 180);
+    if (walk.update(dt)) this.hop = { t: 0 };
+    cam.quaternion.copy(walk.facing);
+    if (this.hop) {
+      const t = (this.hop.t += dt);
+      this.fade = t < 0.5 ? smoothstep(0, 0.45, t) : 1 - smoothstep(0.6, 1.7, t);
+      if (t < 0.5) return;
+      if (t > 1.7) { this.hop = null; this.fade = 0; }
+    }
+    if (walk.placed) cam.position.copy(walk.position);
   }
 
   #cinematic(dt) {

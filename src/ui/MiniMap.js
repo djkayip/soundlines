@@ -101,7 +101,7 @@ export class MiniMap {
     const W = this.el.clientWidth, H = this.el.clientHeight; if (!W) return;
     if (this.beat++ % 3 === 0 && !this.wide) this.#follow(p);
     // Drawn again only once something has moved by a good part of a pixel, and at most thirty times a second.
-    const now = performance.now(), was = this.drawn, aim = this.wide ? WIDE : NEAR, still = Math.abs(aim / this.span - 1) < 0.002;
+    const now = performance.now(), was = this.drawn, aim = this.wide ? WIDE : this.near ?? NEAR, still = Math.abs(aim / this.span - 1) < 0.002;
     const c = this.canvas, dpr = Math.min(devicePixelRatio, 2), w = Math.round(W * dpr), h = Math.round(H * dpr), resized = c.width !== w || c.height !== h;
     const seeds = (this.seeds?.() ?? []).filter((s) => s.state !== 'collected');
     const others = this.others?.() ?? [];
@@ -111,7 +111,7 @@ export class MiniMap {
     this.drawn = { x: p.x, z: p.z, heading, at: now, sheet: this.sharp, seeds: seeds.length, pulse: seeds.length + others.length + (this.marks?.length ?? 0) > 0 };
     if (resized) { c.width = w; c.height = h; }
 
-    const f = (this.span - NEAR) / (WIDE - NEAR), mid = { x: p.x + (FLY.cx - p.x) * f, z: p.z + (FLY.cz - p.z) * f };
+    const f = Math.max(0, (this.span - NEAR) / (WIDE - NEAR)), mid = { x: p.x + (FLY.cx - p.x) * f, z: p.z + (FLY.cz - p.z) * f };
     const k = W / this.span, x0 = W / 2, y0 = H * (SEAT + (0.5 - SEAT) * f), cos = Math.cos(heading), sin = Math.sin(heading);
     const at = (o) => { const e = (o.x - mid.x) * k, n = (o.z - mid.z) * k; return [x0 + e * cos + n * sin, y0 - e * sin + n * cos]; };
     const g = c.getContext('2d');

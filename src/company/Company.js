@@ -76,7 +76,7 @@ export class Company extends THREE.Group {
     } else if (word === 'home') { const [i] = m, by = this.held.get(i); this.#when(this.others.get(by), () => { this.#free(i, by); const s = this.#seed(i); if (s) s.body.taken = false; }); }
     else if (word === 'take') {
       const [i, id, seconds] = m, o = this.others.get(id); this.gone.set(i, now + seconds * 1000);
-      this.#when(o, () => { this.#free(i, id); const s = this.#seed(i); if (!s) return; s.body.taken = false; if (!o) { this.seeds.vanish(i); return; } o.gift = 1; o.tone.copy(s.tone); this.seeds.taken(i, o.track); this.onGift?.(o, s.color); });
+      this.#when(o, () => { this.#free(i, id); const s = this.#seed(i); if (!s) return; s.body.taken = false; if (!o || !o.there) { this.seeds.vanish(i); return; } o.gift = 1; o.tone.copy(s.tone); this.seeds.taken(i, o.track); this.onGift?.(o, s.color); });
     }
   }
 
@@ -157,8 +157,9 @@ export class Company extends THREE.Group {
   update(dt, camera, boost) {
     const now = performance.now(), { mine, craft, wakes, motes } = this, p = goal.setFromMatrixPosition(camera.matrixWorld), pause = (now - mine.when) / 1000;
     if (pause > 0) { v.subVectors(p, mine.at).divideScalar(pause); if (v.length() > 400 || pause > 0.5) mine.velocity.set(0, 0, 0); else mine.velocity.lerp(v, 1 - Math.exp(-25 * pause)); }
-    if (p.distanceTo(mine.at) > 0.02 || camera.quaternion.angleTo(mine.facing) > 0.002) mine.moved = now;
-    mine.at.copy(p); mine.facing.copy(camera.quaternion); mine.boost = boost; mine.when = now;
+    const facing = this.afoot ? level(camera.quaternion) : camera.quaternion; // others see a craft, and it does not nod with the phone in one's hand
+    if (this.afoot ? now - mine.moved > 400 && (p.distanceTo(mine.at) > 0.012 || facing.angleTo(mine.facing) > 0.03) : p.distanceTo(mine.at) > 0.02 || facing.angleTo(mine.facing) > 0.002) mine.moved = now;
+    mine.at.copy(p); mine.facing.copy(facing); mine.boost = boost; mine.when = now;
 
     frustum.setFromProjectionMatrix(view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     const night = shared.uGlow.value, { aHull, aLight, aGift, aLife } = craft.geometry.attributes; let n = 0, nearest = Infinity;
@@ -192,6 +193,7 @@ export class Company extends THREE.Group {
 
   #tell(now, last = -1) {
     if (!this.link.open) return;
+    if (this.secret) { if (now - this.mine.told >= TELL.alone) { this.mine.told = now; this.link.send('still'); } return; } // a real place is told to nobody unasked, only that one is still here
     const { mine: m } = this, out = [Math.round(now), ...cm(m.at), ...fine(m.facing), ...cm(m.velocity), +m.boost.toFixed(2), 0];
     (this.seeds?.list ?? []).forEach((s, i) => { const b = s.body; if (b.loose && !b.led && (s.state !== 'collected' || i === last) && out.length < 13 + 36) out.push(i, ...cm(v.subVectors(b.at, m.at)), ...cm(v.subVectors(b.velocity, m.velocity)), ...fine(b.facing), +b.free.toFixed(2)); });
     m.told = now; this.link.send('at', ...out);
@@ -217,5 +219,6 @@ export class Company extends THREE.Group {
   /** Colours of all who are here, one's own first; empty when alone for want of a line. */
   get colours() { return this.link.open && this.slot >= 0 ? [COLOURS[this.slot], ...[...this.others.values()].filter((o) => !o.left).map((o) => o.color)] : []; }
 }
+const flat = new THREE.Euler(), even = new THREE.Quaternion(), level = (q) => { flat.setFromQuaternion(q, 'YXZ'); flat.x *= 0.15; flat.z = 0; return even.setFromEuler(flat); };
 const cm = ({ x, y, z }) => [+x.toFixed(2), +y.toFixed(2), +z.toFixed(2)], fine = ({ x, y, z, w }) => [+x.toFixed(4), +y.toFixed(4), +z.toFixed(4), +w.toFixed(4)];
 const goal = new THREE.Vector3(), v = new THREE.Vector3(), tip = new THREE.Vector3(), ONE = new THREE.Vector3(1, 1, 1), matrix = new THREE.Matrix4(), view = new THREE.Matrix4(), frustum = new THREE.Frustum(), ball = new THREE.Sphere();

@@ -1,0 +1,126 @@
+import * as THREE from 'three';
+import { beyond, clamp } from '../core/math.js';
+import { FLY } from '../config.js';
+import { lonLatToWorld } from '../data/projection.js';
+import { Footing } from './Footing.js';
+import { Heading } from './Heading.js';
+
+const EYE = 1.6;                   // metres above the ground
+const VAGUE = 40;                  // metres of uncertainty worth telling
+const SAY = {                      // what the visitor is told, in Korean as the place names are
+  tap: '눌러서 걷기를 시작하세요. 위치와 동작 사용을 허용해 주세요.',
+  seek: '실제 위치를 찾고 있어요.',
+  here: '이제 걸으면 이 세계에서도 함께 걸어요. 방향이 어긋나면 화면을 옆으로 밀어 맞추세요. 주변을 살피며 걸어 주세요.',
+  vague: (m) => `위치가 아직 흐릿해요 (±${Math.round(m)} m). 하늘이 트인 곳에서 더 잘 맞아요.`,
+  away: '지금 계신 곳은 이 골짜기 밖이라 원흥역에서 시작해요. 걸은 만큼 이곳에서도 움직여요.',
+  blind: '위치를 알 수 없어 원흥역에 서 있어요. 휴대폰 설정에서 위치를 허용한 뒤 다시 눌러 주세요.',
+  still: '이 기기에는 방향 센서가 없거나 꺼져 있어요. 화면을 밀어 둘러보세요.',
+};
+
+/**
+ * The visitor stands in the real valley, phone in hand: satellites and steps say where (`Footing`), gyroscope and compass
+ * which way they look (`Heading`), and the world shows that very place. Everything stays on the device.
+ */
+export class OnSite {
+  /**
+   * @param {(x:number, z:number) => number} ground
+   * @param {(x:number, z:number, near:{x:number, z:number}) => {x:number, z:number}} open  the nearest place that is not inside a trunk or a wall
+   */
+  constructor(dom, ground, open) {
+    this.ground = ground; this.open = open; this.on = false; this.footing = new Footing(); this.heading = new Heading();
+    this.position = new THREE.Vector3(); this.aside = { x: 0, z: 0 }; this.want = { x: 0, z: 0 }; this.asked = { x: Infinity, z: 0 };
+    this.home = { x: 0, z: 0 }; // where one begins who is not in the valley
+    this.share = false;         // whether other visitors may see where one is
+    this.placed = false; this.note = null;
+    let finger = null;
+    dom.addEventListener('pointerdown', (e) => { if (this.on && !finger) { finger = { id: e.pointerId, x: e.clientX, y: e.clientY }; dom.setPointerCapture(e.pointerId); } });
+    dom.addEventListener('pointermove', (e) => {
+      if (finger?.id !== e.pointerId) return;
+      const k = this.span / innerHeight; this.heading.nudge((e.clientX - finger.x) * k, (e.clientY - finger.y) * k); finger.x = e.clientX; finger.y = e.clientY;
+    });
+    for (const k of ['pointerup', 'pointercancel']) dom.addEventListener(k, (e) => { if (finger?.id === e.pointerId) finger = null; });
+    this.span = 1.1;            // radians from the bottom of the view to its top
+    document.addEventListener('visibilitychange', () => { if (this.on && !document.hidden) this.#wake(); });
+  }
+
+  /** Call straight from a press of a button: an iPhone asks for its sensors only then. */
+  async start(heading = 0) {
+    const ask = (E) => { try { return E?.requestPermission?.() ?? 'granted'; } catch { return 'denied'; } };
+    const answers = Promise.allSettled([ask(window.DeviceOrientationEvent), ask(window.DeviceMotionEvent)]);
+    const turn = (this.turn = (this.turn ?? 0) + 1);
+    this.stop(); this.turn = turn; this.on = true; this.footing.reset(); this.placed = false; this.anchor = null; this.blind = this.away = false; this.asked.x = Infinity;
+    if (!this.heading.known) { this.heading.trim = -heading; this.heading.tilt = 0; }
+    this.#say('seek');
+    const [facing] = await answers;
+    if (turn !== this.turn || !this.on) return;
+    if (facing.status === 'rejected') { this.#say('tap', true); return; } // opened by a link, without a press
+    this.ears = new AbortController(); const { signal } = this.ears, upright = () => { this.heading.screen = screen.orientation?.angle ?? window.orientation ?? 0; };
+    upright(); addEventListener('orientationchange', upright, { signal }); screen.orientation?.addEventListener?.('change', upright, { signal });
+    if (facing.value === 'granted') {
+      addEventListener('deviceorientation', (e) => this.#turn(e), { signal });
+      addEventListener('deviceorientationabsolute', (e) => { if (e.alpha === null) return; const now = performance.now(); if (!(now - this.heading.last < 500)) this.heading.turn(e.alpha, e.beta, e.gamma, now); this.heading.absolute(e.alpha, e.beta, e.gamma, now); }, { signal });
+      addEventListener('devicemotion', ({ accelerationIncludingGravity: a }) => { if (a && a.x !== null) this.footing.feel(a.x, a.y, a.z, this.heading.heading, performance.now()); }, { signal });
+    }
+    this.#wake(); this.since = performance.now();
+    if (!navigator.geolocation) this.#lost();
+    else this.watch = navigator.geolocation.watchPosition((p) => this.#fix(p), (e) => { if (e.code !== 3 && !this.footing.known) this.#lost(); }, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
+  }
+
+  stop() {
+    this.on = false; this.turn = (this.turn ?? 0) + 1; this.ears?.abort(); this.ears = null;
+    if (this.watch !== undefined) navigator.geolocation.clearWatch(this.watch); this.watch = undefined;
+    this.lock?.release?.().catch(() => {}); this.lock = null; this.note = null;
+  }
+
+  /** Keeps the screen from going dark while one walks. */
+  async #wake() { try { const lock = await navigator.wakeLock?.request('screen'); if (this.on) this.lock = lock; else lock?.release(); } catch { /* low battery: it may refuse */ } }
+
+  #turn(e) {
+    if (e.alpha === null || e.beta === null) return;
+    const now = performance.now(), { heading } = this, first = !heading.known;
+    heading.turn(e.alpha, e.beta, e.gamma, now); if (first) heading.trim = 0;
+    if (Number.isFinite(e.webkitCompassHeading)) heading.compass(e.webkitCompassHeading, e.webkitCompassAccuracy ?? 15, now); else if (e.absolute) heading.absolute(e.alpha, e.beta, e.gamma, now);
+  }
+
+  #fix({ coords: { longitude, latitude, accuracy, speed, heading } }) {
+    const now = performance.now(); let [x, z] = lonLatToWorld(longitude, latitude);
+    if (this.blind) { this.blind = false; this.footing.reset(); }
+    if (!this.anchor) {
+      if (accuracy > 1500) return;
+      this.away = beyond(x - FLY.cx, z - FLY.cz, FLY) > 0; // too far off to be shown: only one's steps count
+      this.anchor = this.away ? { x: this.home.x - x, z: this.home.z - z } : { x: 0, z: 0 }; this.#say(this.away ? 'away' : 'here');
+    } else if (this.away && beyond(x - FLY.cx, z - FLY.cz, FLY) < -50 && accuracy < 100) { this.away = false; this.anchor = { x: 0, z: 0 }; this.#say('here'); } // come to the valley
+    x += this.anchor.x; z += this.anchor.z;
+    this.footing.fix(x, z, accuracy, speed ?? undefined, Number.isFinite(heading) ? (heading * Math.PI) / 180 : undefined, now);
+  }
+
+  /** No satellites: one stands at the start, and can still look about and step out. */
+  #lost() { if (this.blind) return; this.blind = true; this.footing.begin(this.home.x, this.home.z, performance.now()); this.#say('blind', true); }
+
+  #say(what, press = false, ...rest) { this.what = what; this.told = performance.now(); this.note = { text: typeof SAY[what] === 'function' ? SAY[what](...rest) : SAY[what], press }; }
+
+  get facing() { return this.heading.facing; }
+
+  /** @returns {boolean}  whether the view has to be set down elsewhere rather than glide there */
+  update(dt) {
+    const now = performance.now(), { footing, heading, position: p } = this;
+    heading.update(dt);
+    const { x, z } = footing.update(dt, now);
+    if (this.on && this.since) { // what there is to say
+      const vague = footing.accuracy > VAGUE && footing.fixed > 0 && !this.away;
+      if (!heading.known && now - this.since > 2500 && !this.saidStill && this.what !== 'blind' && this.what !== 'tap') { this.saidStill = true; this.#say('still'); }
+      else if (this.what === 'here' && vague && now - this.told > 4000) this.#say('vague', false, footing.accuracy);
+      else if (this.what === 'vague' && !vague) this.#say('here');
+      else if (this.note && !this.note.press && this.what !== 'seek' && this.what !== 'vague' && now - this.told > 9000) this.note = null;
+    }
+    if (!footing.known) return false;
+    // The true place may be inside a trunk or a wall of this world: then one is led round it.
+    if (Math.hypot(x - this.asked.x, z - this.asked.z) > 0.4) { this.asked = { x, z }; const o = this.open(x, z, { x: x + this.aside.x, z: z + this.aside.z }); this.want.x = o.x - x; this.want.z = o.z - z; }
+    const cut = footing.cut || !this.placed; footing.cut = false; this.placed = true;
+    const ease = cut ? 1 : 1 - Math.exp(-1.6 * dt);
+    this.aside.x += (this.want.x - this.aside.x) * ease; this.aside.z += (this.want.z - this.aside.z) * ease;
+    p.x = clamp(x + this.aside.x, FLY.cx - FLY.x, FLY.cx + FLY.x); p.z = clamp(z + this.aside.z, FLY.cz - FLY.z, FLY.cz + FLY.z);
+    const y = this.ground(p.x, p.z) + EYE; p.y = cut ? y : Math.max(p.y + (y - p.y) * (1 - Math.exp(-5 * dt)), y - 0.4);
+    return cut;
+  }
+}
