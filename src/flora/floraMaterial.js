@@ -4,6 +4,7 @@ import { GLSL_MARKS } from './floraMarks.js';
 import { GLSL_ROCK } from './rock.js';
 import { GLSL_SWELL } from './swell.js';
 import { GLSL_RUNNING } from './running.js';
+import { GLSL_CELL } from './species/CellLantern.js';
 import { mist } from '../atmosphere/mist.js';
 import { shared } from '../core/uniforms.js';
 
@@ -31,6 +32,7 @@ bool isLattice(){ return aHinge.w < -.5 && aHinge.w > -50.; }
 float now(){ return uTime * aTempo * (isLattice() ? 1.7 : 1.); }
 /** Drops: a breath climbs the chain. */${GLSL_SWELL}
 /** Rings: their shape runs round them. */${GLSL_RUNNING}
+/** Cells: their windows open and shut. */${GLSL_CELL}
 float windy(){ return .45 + .55 * min(uWind, 1.8); }
 vec3 floraTwist(vec3 p, float a){ float c = cos(a), s = sin(a); return vec3(c*p.x + s*p.z, p.y, c*p.z - s*p.x); }
 /** Hinged parts rock on two axes at once; each tier runs a little behind the one below. */${GLSL_ROCK}
@@ -61,6 +63,7 @@ vec3 floraDeform(vec3 p){
   float h = high, h2 = h * h, ph = aGene.z, air = windy();
   if (isPressed()) { p.xz *= 1. + aHinge.x * squeeze; p.y *= sunk; }
   if (isLattice()) p = latticeForm(latticeSlide(p), h);
+  if (isCell()) p += aHinge.xyz * cellShut();
   if (isRing()) p = ringPlace(p);
   if (isDrop()) p = dropPlace(p);
   if (aHinge.w > .5) { // discs, stems and caps
@@ -121,8 +124,8 @@ export function createFloraMaterial(trees) {
       .replace('#include <begin_vertex>', `vec3 transformed = floraDeform(position);
         vec4 tint = treeData(treeId, 1);
         vFrontC = mix(aFront * tint.rgb, vec3(1.02, .95, .98), tint.w);
-        vBackC = mix((isDrop() ? aFront : isRing() ? ringLining() : aBack) * tint.rgb, vec3(1.02, .95, .98), tint.w); vSt = aSt * treeData(treeId, 5).w; vLife = aFlex;
-        vSignature = treeData(treeId, 2); vStyle = treeData(treeId, 3); vRhythm = vec3(treeData(treeId, 5).xy, isLattice() ? 1. : 0.); // z: flat sides, which turn as they fold
+        vBackC = mix((isDrop() ? aFront : isRing() ? ringLining() : aBack) * tint.rgb, vec3(1.02, .95, .98), tint.w); vSt = aSt * treeData(treeId, 5).w; vLife = aFlex; if (isCell() && (dot(aHinge.xyz, aHinge.xyz) > 0. || aHinge.w < -4194304.5)) vLife.y = 1. - cellShut(); // a cell shines as it opens
+        vSignature = treeData(treeId, 2); vStyle = treeData(treeId, 3); vRhythm = vec3(treeData(treeId, 5).xy, isCell() ? 2. : isLattice() ? 1. : 0.); // z: flat sides, which turn as they fold; 2 = cells
         vec3 grown = vec3(length(treeMatrix[0].xyz), length(treeMatrix[1].xyz), 0.); // its size, to turn the mesh's units into metres
         vBody = vStyle.w < 2.5 ? vec3(aSt * (grown.x + grown.y) * .5, 0.) : (position - aHinge.xyz) * grown.xyx;
         vPlace = (treeMatrix * vec4(transformed, 1.)).xyz; vPlaceN = mat3(treeMatrix) * objectNormal;`);
@@ -163,7 +166,8 @@ export function createFloraMaterial(trees) {
           vec3 pig = max(diffuseColor.rgb, 0.); float lum = dot(pig, vec3(.3, .5, .2));
           vec3 own = max(mix(vec3(lum), pig, 1.65), 0.) * mix(vec3(1.), vSignature.rgb, .5);
           float beat = glowBeat(uTime, vRhythm.x - vLife.x * .14, vRhythm.y), rim = pow(1. - abs(dot(normal, normalize(vViewPosition))), 2.);
-          outgoingLight += own * uGlow * vSignature.w * beat * (1. + .8 * inlay) * (.26 + .62 * vLife.x * vLife.x + .5 * vLife.y + .95 * rim + (vRhythm.z > .5 && !gl_FrontFacing ? .85 : 0.)); // a lattice is lit from within
+          outgoingLight += own * uGlow * vSignature.w * beat * (1. + .8 * inlay) * (vRhythm.z > 1.5 ? .1 + 1.05 * vLife.y * vLife.y + (gl_FrontFacing ? 0. : .5) // a cell that is shut stays dark among its shining neighbours
+            : .26 + .62 * vLife.x * vLife.x + .5 * vLife.y + .95 * rim + (vRhythm.z > .5 && !gl_FrontFacing ? .85 : 0.)); // a lattice is lit from within
           // Light arriving from neighbours, on the side that faces them.
           vec3 out3 = vRhythm.z > .5 ? normalize(cross(dFdx(vPlace), dFdy(vPlace))) : normalize(vPlaceN) * (gl_FrontFacing ? 1. : -1.);
           outgoingLight += (pig + .12) * glowLight(vPlace + vec3(out3.x, 0., out3.z) * 15., out3) * uGlow * .5 * (1. - .55 * vLife.x);
@@ -173,6 +177,7 @@ export function createFloraMaterial(trees) {
           vec3 side = normalize(cross(dFdx(vPlace), dFdy(vPlace))), key = vec3(.78, .2, .59), eye = normalize(cameraPosition - vPlace);
           float lit = smoothstep(-.85, .95, dot(side, key)), sheen = pow(max(dot(side, normalize(key + eye)), 0.), 7.);
           outgoingLight *= (gl_FrontFacing ? mix(.36, 1.6, lit * lit) : mix(.95, 1.6, lit)) + .5 * sheen; // the inside stays bright in the shade
+          outgoingLight += diffuseColor.rgb * vLife.y * .3 * uLit;
         }
         #include <opaque_fragment>`);
     mist(sh);

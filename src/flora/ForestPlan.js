@@ -70,7 +70,7 @@ export class ForestPlan {
     const f = this.field, { region } = f, { taken, claim, nearRuin, tooTall, planted, tree } = this.ground, { x: ox, z: oz } = region.start, aim = region.view.yaw;
     for (const sp of this.species.filter((s) => s.late)) {
       const rng = new RNG(hashSeed(seed, 'late', sp.id, ...region.salt)), mine = [], towers = [];
-      for (const [stage, share, room] of LATE) for (let n = 0, tries = 0, most = region.portion(share); n < most && tries < most * 260; tries++) {
+      for (const [stage, share, room] of LATE) for (let n = 0, tries = 0, most = region.portion(Math.round(share * (sp.crowd ?? 1))); n < most && tries < most * 260; tries++) {
         const first = n < 3 && (stage === 'great' || stage === 'grown'), a = aim + rng.sign() * rng.range(0.2, 0.62), d = rng.range(170, 620); // the first of these stand in the first view
         const [x, z] = first ? [ox + Math.cos(a) * d, oz + Math.sin(a) * d] : region.anywhere(rng, INSET), big = stage === 'giant', tall = big ? lerp(...LATE_TALL, rng.next()) : 0;
         const track = f.distToTrack(x, z);

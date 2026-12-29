@@ -36,7 +36,7 @@ export function run(mb, spare, make) {
 }
 
 export const GLSL_RUNNING = /* glsl */`
-bool isRing(){ return aHinge.w < -500.; }
+bool isRing(){ return aHinge.w < -500. && aHinge.w > -3e6; }
 vec3 ringPlace(vec3 p){
   float a = now() * ${RATE.toFixed(3)} + aGene.z, c = cos(a), s = sin(a);
   vec3 c1 = floor(aHinge.xyz / 4096.), s1 = aHinge.xyz - c1 * 4096., c2 = floor(aBack / 4096.), s2 = aBack - c2 * 4096.;

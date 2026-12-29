@@ -17,7 +17,8 @@ const SOLID = 0.88; // no sheet may lose more of its area than this leaves, or d
  * surface, aSt brush coordinates, aFlex = (height 0..1, tip flexibility 0..1) and
  * aHinge = (pivot xyz, tier + tilt in radians) for parts that rock on a joint,
  * (swelling, sinking, winding, PRESSED) for a body that sinks into itself, or
- * (way to where a band draws shut, -(1 + number of the band + 0.8 if it folds in)) for a lattice; for drops see swell.js, for rings running.js.
+ * (way to where a band draws shut, -(1 + number of the band + 0.8 if it folds in)) for a lattice; for drops see swell.js, for rings running.js, for cells CellLantern.js.
+ * A grid with `skin` is left out of drawings too coarse to show it, one with `far` is drawn only in those.
  */
 export class MeshBuilder {
   constructor() {
@@ -245,8 +246,8 @@ export class MeshBuilder {
    */
   #lighter(stray) {
     const idx = [], kept = [];
-    for (const [g, { start, rows, row, round, hoop, skin, flip, lead }] of this.grids.entries()) {
-      if (skin < stray * 1.3) continue; // a thickness nobody could see
+    for (const [g, { start, rows, row, round, hoop, skin, flip, lead, far }] of this.grids.entries()) {
+      if (skin < stray * 1.3 || far >= stray * 1.3) continue; // a thickness nobody could see
       const at = (i, k) => start + i * row + k, all = (n) => Array.from({ length: n }, (_, i) => i), R = all(rows), K = all(row);
       if (lead !== undefined && kept[lead]) { // the other faces of a band leave out what its outer one does
         const [r, k] = kept[lead], own = k.length > 2 && row > 2 ? k.map((j) => row - 1 - j).reverse() : [0, row - 1];
