@@ -70,8 +70,14 @@ export class StackedDisc extends TreeSpecies {
       dishes.push({ at, R, thick, tier: i + 1, amp: 0.13 + 0.15 * t, lean: [Math.cos(a) * tilt, Math.sin(a) * tilt], b1: rng.range(0.74, 0.86), db: rng.range(0.08, 0.2), b3: rng.range(0.3, 0.45) });
     }
     // A dish is never thicker than its storey.
-    dishes.forEach((d, i) => { d.thick = Math.min(d.thick, 1.7 * Math.min(d.at.y - (dishes[i - 1]?.at.y ?? 0), (dishes[i + 1]?.at.y ?? Infinity) - d.at.y)); });
+    const thin = () => dishes.forEach((d, i) => { d.thick = Math.min(d.thick, 1.7 * Math.min(d.at.y - (dishes[i - 1]?.at.y ?? 0), (dishes[i + 1]?.at.y ?? Infinity) - d.at.y)); });
+    thin();
     this.#part(dishes, base);
+    // Trees are planted by the height they had with a finial on top, so that none has moved since it was taken off.
+    const top = dishes.at(-1), broad = 0.8 * Math.max(...dishes.slice(0, -1).map((d) => d.R));
+    mb.headroom = top.at.y + new Vector3(0, 3.8 * 0.16 * g.radius, 0).applyQuaternion(top.turn).y;
+    // The tower ends in a broad dish, open to the sky, never in a small one or a tip.
+    if (top.R < broad) { top.thick *= broad / top.R; top.R = broad; thin(); this.#part(dishes, base); }
 
     dishes.forEach(({ at, R, thick, tier, amp, turn, b1, db, b3 }, i) => {
       // Hourglass stem from the previous tier. Its ends lean with the dishes they join.
@@ -86,17 +92,14 @@ export class StackedDisc extends TreeSpecies {
 
       M.compose(at, turn, S.set(R, thick, R));
       mb.rock(at, tier, amp);
-      const b2 = b1 - db;
-      mb.lathe(detail < 0.3 ? [[0.1, -0.24, p.deep], [0.69, -0.069, p.under], [1, 0, p.rim], [b1, 0.05, p.body], [b2, 0.066, p.band], [b3, 0.1, p.deep], [0.13, 0.2, p.deep], [0, 0.22, p.band]] : [
+      const b2 = b1 - db, last = i === dishes.length - 1;
+      mb.lathe(detail < 0.3 ? [[0.1, -0.24, p.deep], [0.69, -0.069, p.under], [1, 0, p.rim], [b1, 0.05, p.body], [b2, 0.066, p.band], [b3, 0.1, p.deep], ...(last ? [[0.18, 0.127, p.deep], [0.155, 0.166, p.rim], [0, 0.174, p.band]] : [[0.13, 0.2, p.deep], [0, 0.22, p.band]])] : [
         [0.1, -0.24, p.deep], [0.3, -0.15, p.under], [0.55, -0.095, p.body], [0.56, -0.094, p.band], [0.68, -0.07, p.band], [0.69, -0.069, p.under], [0.97, -0.025, p.under],
         [1, 0.0, p.rim], [0.975, 0.022, p.rim], [b1, 0.05, p.body], [b1 - 0.01, 0.05, p.band], [b2, 0.066, p.band], [b2 - 0.01, 0.066, p.body],
-        [b3, 0.1, p.deep], [b3 - 0.08, 0.112, p.body], [0.17, 0.15, p.band], [0.13, 0.2, p.deep], [0.09, 0.215, p.body], [0, 0.22, p.band],
+        [b3, 0.1, p.deep], [b3 - 0.08, 0.112, p.body],
+        ...(last ? BUTTON.map(([r, y, tone]) => [r, y, p[tone]]) : [[0.17, 0.15, p.band], [0.13, 0.2, p.deep], [0.09, 0.215, p.body], [0, 0.22, p.band]]),
       ], seg, M);
     });
-    // Finial bead: rides on the top dish.
-    const { at, turn } = dishes.at(-1);
-    M.compose(at, turn, S.setScalar(g.radius * 0.16));
-    mb.lathe([[0.4, 0.6, p.deep], [1, 1.5, p.body], [0.8, 2.1, p.band], [0.3, 2.6, p.deep], [0.42, 3.4, p.body], [0, 3.8, p.band]], grade(8, 16, detail), M);
   }
 
   /**
@@ -138,6 +141,8 @@ export class StackedDisc extends TreeSpecies {
   }
 }
 
+/** Middle of the topmost dish: a low button of rings, with a groove round its heart. */
+const BUTTON = [[0.185, 0.126, 'body'], [0.18, 0.127, 'deep'], [0.165, 0.16, 'body'], [0.15, 0.168, 'rim'], [0.1, 0.17, 'band'], [0.092, 0.148, 'deep'], [0.066, 0.148, 'deep'], [0.056, 0.17, 'body'], [0, 0.176, 'band']];
 const STEEP = 0.62; // radians: the most a dish leans at rest
 const SPOTS = [0.12, 0.3, 0.5, 0.7, 0.85, 1]; // where between axis and rim two dishes are compared, as shares of the narrower one
 

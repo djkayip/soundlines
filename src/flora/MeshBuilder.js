@@ -275,12 +275,12 @@ export class MeshBuilder {
       height = Math.max(height, this.pos[i * 3 + 1]);
       radius = Math.max(radius, Math.hypot(this.pos[i * 3], this.pos[i * 3 + 2]) * (this.hinges[i * 4 + 3] === PRESSED ? 1 + this.hinges[i * 4] : this.hinges[i * 4 + 3] < 0 ? 1.5 : 1)); // at its widest
     }
-    return { points: this.pos, hinges: this.hinges, height, radius };
+    return { points: this.pos, hinges: this.hinges, height, radius, stands: Math.max(height, this.headroom ?? 0) }; // stands: the height it is planted by
   }
 
   /** The index holds the full mesh first, then lighter drawings of it; `levels` tells where each begins and how far it strays. */
   build() {
-    const { height: top, radius } = this.measure(), flex = new Float32Array(this.count * 2);
+    const { height: top, radius, stands } = this.measure(), flex = new Float32Array(this.count * 2);
     for (let i = 0; i < this.count; i++) { flex[i * 2] = Math.max(0, this.pos[i * 3 + 1] / top); flex[i * 2 + 1] = this.tip[i]; }
     const g = new THREE.BufferGeometry();
     const set = (name, arr, size) => g.setAttribute(name, new THREE.Float32BufferAttribute(arr, size));
@@ -294,7 +294,7 @@ export class MeshBuilder {
       levels.push({ start: last.start + last.count, count: idx.length, stray: size * share }); index.push(idx);
     }
     g.setIndex(index.flat());
-    g.userData = { height: top, radius, levels };
+    g.userData = { height: top, stands, radius, levels };
     return g;
   }
 }

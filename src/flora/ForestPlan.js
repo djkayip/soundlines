@@ -230,7 +230,7 @@ export class ForestPlan {
   #grow({ species, genome, stage }) {
     const cut = (detail) => { const mb = new MeshBuilder(); species.build(genome.genes, genome.rng(1), Math.max(0.1, detail), mb); return mb; };
     const full = STATURE[stage].detail, plain = stage === 'sapling' ? 1 : PLAIN, drawn = stage === 'sapling' || (full > 1 && SWEEPING.includes(species.id)) ? 1 : this.detail, geometry = cut(full * drawn).build();
-    geometry.userData.form = drawn !== plain ? cut(full * plain).measure() : { points: geometry.attributes.position.array, hinges: geometry.attributes.aHinge.array, height: geometry.userData.height, radius: geometry.userData.radius };
+    geometry.userData.form = drawn !== plain ? cut(full * plain).measure() : { points: geometry.attributes.position.array, hinges: geometry.attributes.aHinge.array, stands: geometry.userData.stands, radius: geometry.userData.radius };
     return geometry;
   }
 
@@ -266,7 +266,7 @@ export class ForestPlan {
 
   /** Fit a tree onto the terrain; false if it would block a track. */
   #settle(tree, archetype, geometry) {
-    const { genes: g } = tree.genome, { site } = tree, sp = tree.species, f = this.field, a = archetype.genes, { height, radius } = geometry.userData.form;
+    const { genes: g } = tree.genome, { site } = tree, sp = tree.species, f = this.field, a = archetype.genes, { stands: height, radius } = geometry.userData.form;
     // Carry over the height difference the archetype could not express.
     const upright = g.stretch * clamp(g.height && a.height ? g.height / a.height : 1, 0.75, 1.3);
     const slim = STATURE[tree.stage].slim ?? 1;
