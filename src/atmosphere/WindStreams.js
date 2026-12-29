@@ -5,18 +5,23 @@ import { quality } from '../core/quality.js';
 import { shared } from '../core/uniforms.js';
 import { WIND_DIR } from '../config.js';
 
-const STREAMS = 104, FLOCKS = 116, PER = 460, POLLEN = 1400;
+const STREAMS = 72, CLIMBERS = 32, FLOCKS = 116, PER = 460, POLLEN = 1400;
 const RUNNERS = 330, RUN = 300, HOME = 18;     // low flocks, streaks in each, and how many start near the first view
 const ON_TRACKS = 164;                          // so many follow the tracks, the rest wander over open ground
 const KNOTS = 64, STRIDE = 3;                  // their way: this many knots, 15 m apart, every third point of a track
+const SOAR = [40, 80];                         // metres that every third low flock rises on its way, before it comes down again
+const CROSS = [20, 350], SWING = [14, 60];     // height over the ground of those that cross the valley, and how far they rise and sink meanwhile
+const PAIRS = 10, GIANT = 150;                             // trees taller than this have flocks winding round them to the top
 const TRAVEL = 1100; // how far a flock flies before it dissolves and starts again
+const WAVE = 6.2832 / 760; // of a flock's rise and fall, one in 760 m
 const SIGHT = 1600;  // where flocks have faded away
 
 /**
  * Luminous streaks animated entirely on the GPU. Streams are flow tubes that pinch
- * and swirl through canopies; flocks are the same tubes, let loose to cross the valley low over
- * the tracks; runners keep to a track or the open ground, at the height of a low flight, their way read from
- * a small texture; pollen is a box of motes that wraps around the camera. Each frame lists the
+ * and swirl through canopies; flocks are the same tubes, let loose to cross the valley at every height,
+ * rising and sinking; runners keep to a track or the open ground, at the height of a low flight, and every third
+ * soars once on its way; climbers wind up round the giants. The way of these two is read from a small texture,
+ * whose fourth number says how much wider the flock is there. Pollen is a box of motes that wraps around the camera. Each frame lists the
  * flocks that can be seen, and only their streaks are drawn.
  */
 export class WindStreams extends THREE.Group {
@@ -24,7 +29,7 @@ export class WindStreams extends THREE.Group {
   constructor(seed, trees, field, region, surface) {
     super();
     this.name = 'windStreams';
-    const rng = new RNG(hashSeed(seed, 'wind', ...region.salt)), streams = region.portion(STREAMS), flocks = region.portion(FLOCKS), runners = region.portion(RUNNERS), onTracks = region.portion(ON_TRACKS), home = region.portion(HOME);
+    const rng = new RNG(hashSeed(seed, 'wind', ...region.salt)), streams = region.portion(STREAMS), flocks = region.portion(FLOCKS), runners = region.portion(RUNNERS), onTracks = region.portion(ON_TRACKS), climbers = region.portion(CLIMBERS), home = region.portion(HOME);
     const drift = { heads: [], rand: [], per: PER }, run = { heads: [], rand: [], per: RUN }; // `heads`: one line per flock; `rand`: four numbers per streak
     const streaks = ({ rand, per }) => { for (let i = 0; i < per; i++) rand.push(rng.next(), rng.next(), Math.sqrt(rng.next()), rng.next()); };
     const hosts = trees.filter((t) => t.track < 130 && t.height > 25 && t.height < 130);
@@ -36,14 +41,16 @@ export class WindStreams extends THREE.Group {
     const tracks = field.paths.filter((p) => p.kind !== 'water');
     for (let s = 0; s < flocks && tracks.length; s++) {
       const q = rng.pick(rng.pick(tracks).points), [x, z] = region.into(q.x, q.z), phase = rng.next() * 6.28;
-      // Clear of most of what stands along the way, yet low enough to pass at eye level.
-      const tops = Array.from({ length: 23 }, (_, i) => surface(x + WIND_DIR[0] * (i / 22 - 0.5) * TRAVEL, z + WIND_DIR[1] * (i / 22 - 0.5) * TRAVEL)).sort((a, b) => a - b);
-      const y = tops[17] + rng.range(14, 46);
-      drift.heads.push([x, y, z, phase + 11]); streaks(drift);
+      // Clear of most of what stands along the way.
+      const above = CROSS[0] + (CROSS[1] - CROSS[0]) * ((s + rng.next()) / flocks) ** 1.4, swing = Math.min(rng.range(...SWING), above * 0.6); // spread evenly from low to high, a little denser below
+      const tops = Array.from({ length: 23 }, (_, i) => { const d = (i / 22 - 0.5) * TRAVEL; return surface(x + WIND_DIR[0] * d, z + WIND_DIR[1] * d) - swing * Math.sin(d * WAVE + phase + 11); }).sort((a, b) => a - b);
+      const y = Math.max(field.heightAt(x, z) + above, tops[17] + 14);
+      drift.heads.push([x, y, z, phase + 11, swing]); streaks(drift);
     }
-    const ways = new Float32Array(runners * KNOTS * 4), inside = (q) => region.core(q.x, q.z) < 160, ox = region.start.x + region.view.x * 560, oz = region.start.z + region.view.z * 560;
+    const giants = this.#giants(trees), rows = runners + (giants.length ? climbers : 0), ways = new Float32Array(rows * KNOTS * 4), inside = (q) => region.core(q.x, q.z) < 160, ox = region.start.x + region.view.x * 560, oz = region.start.z + region.view.z * 560;
     const launch = (s, way) => {
-      way.forEach((q, i) => ways.set([q.x, field.heightAt(q.x, q.z), q.z, 0], (s * KNOTS + i) * 4));
+      const peak = s % 3 === 1 ? rng.range(...SOAR) : 0, top = rng.range(27, 36);
+      way.forEach((q, i) => { const up = 1 - THREE.MathUtils.smoothstep(Math.abs(i - top), 5, 21); ways.set([q.x, field.heightAt(q.x, q.z) + peak * up, q.z, (peak / 60) * up], (s * KNOTS + i) * 4); });
       const phase = rng.next(), height = 3 + 11 * rng.next() ** 1.6, aside = rng.sign() * rng.range(2, 13);
       run.heads.push([aside, height, phase, 100 + s]); streaks(run);
     };
@@ -64,8 +71,19 @@ export class WindStreams extends THREE.Group {
       if (way.some((q, i) => i && q.distanceTo(way[i - 1]) > STRIDE * 5 * 1.6)) continue; // the track left the map and came back
       launch(s++, way);
     }
+    let before = null; // round the largest, two wind up opposite each other
+    for (let s = runners; s < rows; s++) {
+      const n = s - runners, pair = n < PAIRS * 2, { tree: t, wide } = giants[(pair ? n >> 1 : n - PAIRS) % giants.length], second = pair && n % 2, R = wide + (second ? 24 : rng.range(12, 22)), top = t.height * 1.05, turns = Math.min(4, Math.max(1.2, Math.sqrt(Math.max(0, 1150 ** 2 - top ** 2)) / (6.2832 * R)));
+      const turn = turns * 6.2832 * (n % 4 < 2 ? 1 : -1), from = second ? before.from + 3.1416 : rng.next() * 6.28, phase = second ? before.phase + 0.5 : rng.next();
+      before = { from, phase };
+      for (let i = 0; i < KNOTS; i++) {
+        const k = i / (KNOTS - 1), a = from + turn * k, x = t.position.x + Math.cos(a) * R, z = t.position.z + Math.sin(a) * R;
+        ways.set([x, Math.max(t.position.y + top * (0.04 + 0.96 * k), surface(x, z) + 8), z, 2], (s * KNOTS + i) * 4);
+      }
+      run.heads.push([0, 0, phase % 1, 100 + s]); streaks(run);
+    }
     this.ways = ways; this.phase = { value: 0 };
-    const wayMap = floats(ways, KNOTS, runners);
+    const wayMap = floats(ways, KNOTS, rows);
     this.flocks = [drift, run].filter((f) => f.heads.length).map(({ heads, rand, per }) => {
       const list = new Float32Array(heads.length * 8), roster = new Turns(list, 2, heads.length, THREE.RGBAFormat, THREE.FloatType); // the flocks in view: where, and which row of `rand`
       const mesh = new THREE.Mesh(card(), streakMaterial('FLOCK', { uPhase: this.phase, uWays: { value: wayMap }, uRoster: { value: roster.next() }, uRand: { value: floats(Float32Array.from(rand), per, heads.length) }, uPer: { value: Math.round(per * quality.streaks) } }));
@@ -74,15 +92,21 @@ export class WindStreams extends THREE.Group {
     for (const { mesh } of this.flocks) { mesh.frustumCulled = false; mesh.renderOrder = 4; this.add(mesh); }
   }
 
+  /** Giants that a flock can wind round, the tallest first, with how far they reach out from their middle. */
+  #giants(trees) {
+    return trees.filter((t) => t.height > GIANT).map((tree) => ({ tree, wide: Math.sqrt(Math.max(0, ((tree.sphere.radius - 4) / 1.15) ** 2 - (tree.height / 2) ** 2)) })) // as ForestPlan made the sphere
+      .filter(({ tree, wide }) => wide < Math.min(120, tree.height * 0.45)).sort((a, b) => b.tree.height - a.tree.height);
+  }
+
   /** Where a flock is just now, as its shader has it. */
-  #middle([x, y, z, w], out) {
+  #middle([x, y, z, w, swing = 0], out) {
     const t = this.phase.value, fract = (v) => v - Math.floor(v);
     if (w > 99) {
       const k = (Math.round(w - 100) * KNOTS + Math.floor(4 + fract(t * 0.026 + z) * (KNOTS - 9))) * 4;
       return out.fromArray(this.ways, k);
     }
     const roam = w > 10 ? (fract(t * 0.021 + w * 0.7) - 0.5) * TRAVEL : 0;
-    return out.set(x + WIND_DIR[0] * roam, y, z + WIND_DIR[1] * roam);
+    return out.set(x + WIND_DIR[0] * roam, y + swing * Math.sin(roam * WAVE + w), z + WIND_DIR[1] * roam);
   }
 
   // Integrate phase so changing wind speed never makes particles jump.
@@ -94,7 +118,7 @@ export class WindStreams extends THREE.Group {
       heads.forEach((head, row) => {
         this.#middle(head, ball.center);
         if (ball.center.distanceTo(camera.position) - ball.radius > SIGHT || !frustum.intersectsSphere(ball)) return;
-        list.set(head, n * 8); list[n * 8 + 4] = row; n++;
+        list.set(head, n * 8); list[n * 8 + 4] = row; list[n * 8 + 5] = head[4] ?? 0; n++;
       });
       mesh.material.uniforms.uRoster.value = roster.next();
       mesh.geometry.instanceCount = n * mesh.material.uniforms.uPer.value; mesh.visible = n > 0;
@@ -122,7 +146,7 @@ export class Pollen extends THREE.Mesh {
   }
   update(dt) { this.phase.value += dt * (0.25 + shared.uWind.value * 1.1); }
 }
-const frustum = new THREE.Frustum(), view = new THREE.Matrix4(), ball = new THREE.Sphere(new THREE.Vector3(), 125);
+const frustum = new THREE.Frustum(), view = new THREE.Matrix4(), ball = new THREE.Sphere(new THREE.Vector3(), 150);
 
 const floats = (data, w, h) => { const t = new THREE.DataTexture(data, w, h, THREE.RGBAFormat, THREE.FloatType); t.needsUpdate = true; return t; };
 
@@ -146,21 +170,23 @@ function streakMaterial(kind, uniforms) {
         #endif
         uniform float uTime, uWind, uPhase; uniform vec2 uWindDir;
         varying vec2 vQ; varying float vA;
+        float swing = 0.; // how far it rises and sinks
         float roam = 0.; // how far along its way a flock is
         #ifdef FLOCK
         vec3 stream(float t){
           float ph = aOrigin.w; vec3 dir = vec3(uWindDir.x, 0., uWindDir.y), side = vec3(-uWindDir.y, 0., uWindDir.x);
           float a = aRand.y * 6.2832 + t * 5. + ph, r = aRand.z * (3.5 + 34. * pow(abs(t - .42), 1.25));
           return aOrigin.xyz + dir * ((t - .5) * 190. + roam)
-            + side * (sin(t * 5.5 + ph) * 16. + cos(a) * r * 1.15) + vec3(0., 1., 0.) * (sin(t * 4.2 + ph * 1.7) * 11. + sin(a) * r * .75);
+            + side * (sin(t * 5.5 + ph) * 16. + cos(a) * r * 1.15) + vec3(0., 1., 0.) * (sin(t * 4.2 + ph * 1.7) * 11. + sin(a) * r * .75 + swing * sin(((t - .5) * 190. + roam) * ${WAVE.toFixed(6)} + ph));
         }
-        vec3 way(float u){ // u in knots
+        vec4 way(float u){ // u in knots
           int row = int(aOrigin.w - 99.5), i = int(clamp(u, 0., ${KNOTS - 2}.));
-          return mix(texelFetch(uWays, ivec2(i, row), 0).xyz, texelFetch(uWays, ivec2(i + 1, row), 0).xyz, clamp(u - float(i), 0., 1.));
+          return mix(texelFetch(uWays, ivec2(i, row), 0), texelFetch(uWays, ivec2(i + 1, row), 0), clamp(u - float(i), 0., 1.));
         }
+        float broad = 1.; // times its usual breadth
         vec3 runner(float t, float head){
-          float u = head + (t - .5) * 7.; vec3 p = way(u), d = way(u + 1.) - way(u - 1.); vec2 side = normalize(vec2(-d.z, d.x) + 1e-5);
-          float ph = aOrigin.z * 40., a = aRand.y * 6.2832 + t * 6. + ph, r = aRand.z * (1.2 + 11. * pow(abs(t - .45), 1.2));
+          float u = head + (t - .5) * mix(7., 12., step(1.5, way(head).w)); vec4 at = way(u); vec3 p = at.xyz, d = way(u + 1.).xyz - way(u - 1.).xyz; broad = 1. + at.w; vec2 side = normalize(vec2(-d.z, d.x) + 1e-5);
+          float ph = aOrigin.z * 40., a = aRand.y * 6.2832 + t * 6. + ph, r = aRand.z * (1.2 + 11. * pow(abs(t - .45), 1.2)) * broad;
           p.xz += side * (aOrigin.x + sin(u * .9 + ph) * 5. + cos(a) * r);
           p.y += max(.7, aOrigin.y + sin(u * .7 + ph * 1.7) * 2. + sin(a) * r * .6);
           return p;
@@ -170,11 +196,12 @@ function streakMaterial(kind, uniforms) {
           vec3 a, b; float width, fade;
           #ifdef FLOCK
           int flock = gl_InstanceID / uPer;
-          aOrigin = texelFetch(uRoster, ivec2(0, flock), 0); aRand = texelFetch(uRand, ivec2(gl_InstanceID - flock * uPer, int(texelFetch(uRoster, ivec2(1, flock), 0).x + .5)), 0);
+          aOrigin = texelFetch(uRoster, ivec2(0, flock), 0); vec4 more = texelFetch(uRoster, ivec2(1, flock), 0); swing = more.y;
+          aRand = texelFetch(uRand, ivec2(gl_InstanceID - flock * uPer, int(more.x + .5)), 0);
           if (aOrigin.w > 99.) {
             float go = fract(uPhase * .026 + aOrigin.z), head = 4. + go * ${KNOTS - 9}., t = fract(aRand.x + uPhase * (.05 + .05 * aRand.w));
             a = runner(t, head); b = runner(t + .012 + .014 * aRand.w, head);
-            width = mix(.035, .1, aRand.w * aRand.w); fade = smoothstep(0., .14, t) * smoothstep(1., .72, t) * (.55 + .45 * aRand.w) * smoothstep(0., .08, go) * smoothstep(1., .92, go);
+            width = mix(.035, .1, aRand.w * aRand.w) * broad; fade = smoothstep(0., .14, t) * smoothstep(1., .72, t) * (.55 + .45 * aRand.w) * smoothstep(0., .08, go) * smoothstep(1., .92, go);
           } else {
             float whole = 1.;
             if (aOrigin.w > 10.) { float way = fract(uPhase * .021 + aOrigin.w * .7); roam = (way - .5) * ${TRAVEL}.; whole = smoothstep(0., .12, way) * smoothstep(1., .88, way); }
