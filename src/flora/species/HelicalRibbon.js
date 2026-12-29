@@ -1,5 +1,7 @@
 import { Color, Vector3 } from 'three';
 import { TreeSpecies } from '../TreeSpecies.js';
+import { MeshBuilder } from '../MeshBuilder.js';
+import { run } from '../running.js';
 import { gradient, C } from '../../core/color.js';
 import { TAU, smoothstep, plateau, lerp, grade } from '../../core/math.js';
 
@@ -12,11 +14,13 @@ const LAP = 0.13; // how far joined rings lie over one another, in steps from on
  * Closed rings set one against the next, after the artist's printed model and pictures: thin bands,
  * each a crescent, broad on one flank and narrow on the other, and each tilted another way. The broad
  * flanks lap over one another and are joined there; the narrow ones fan out. Low arches at the root,
- * then a rising curve, and a basket of wide rings at the crown. (The id is from when it was one helix.)
+ * then a rising curve, and a basket of wide rings at the crown. The rings stand still, but their
+ * shape runs round them: broad flanks, tilts and joints travel along the rims (running.js). (The id is from when it was one helix.)
  */
 export class HelicalRibbon extends TreeSpecies {
   id = 'helical'; label = 'Joined rings'; swatch = '#ff6428'; share = 0.95;
   motion = { coil: 0.08, twist: 0.03 };
+  replanned = true; // drawn with softer flanks than it is planted by, for two waves to follow them (running.js) and no tree to move
   shading = { marks: 1, sway: 1, streak: 0.02, glow: 0.3, night: 1 };
 
   constructor() {
@@ -54,32 +58,35 @@ export class HelicalRibbon extends TreeSpecies {
     const heading = rng.range(0, TAU), turning = rng.chance(0.5) ? 1 : -1;
     const seams = Array.from({ length: count + 1 }, (_, k) => ({ lean: heading + turning * k * 2 + rng.range(-0.3, 0.3), join: heading + turning * k * 1.7 + rng.range(-0.4, 0.4), tint: rng.range(-0.08, 0.08), white: rng.next() }));
     /** Seam k at angle th: how far along the axis (in rings), how far out (beside the radius), and how far it is parted, 0 to 1, and which rim lies outside. */
-    const seam = (k, th) => {
-      const { lean, join } = seams[k];
-      return [k + g.tilt * Math.cos(th - lean), 1 + g.turn * Math.cos(th - lean - 1.2), smoothstep(0.02, 0.5, 0.5 - 0.5 * Math.cos(th - join)), CROSS * Math.sin(th - join)];
+    const seam = (k, th, gone) => { // `gone`: how far the shape has run round the rings
+      const lean = seams[k].lean + gone, join = seams[k].join + gone;
+      return [k + g.tilt * Math.cos(th - lean), 1 + g.turn * Math.cos(th - lean - 1.2), mb.planning ? smoothstep(0.02, 0.5, 0.5 - 0.5 * Math.cos(th - join)) : 1 - (0.5 + 0.5 * Math.cos(th - join)) ** 2, CROSS * Math.sin(th - join)];
     };
     for (let k = 0; k < count; k++) {
-      const s = at(k + 0.5), thick = g.body * this.#girth(g, s), rows = [];
-      for (let i = 0; i <= n; i++) {
-        const th = Math.PI + ((i % n) / n) * TAU, [q0, r0, apart0, lift0] = seam(k, th), [q1, r1, apart1, lift1] = seam(k + 1, th), slim = g.open * 0.5;
-        // Where two are joined, their rims lap and pass through each other along one clean line: lying flat on one another, they would flicker.
-        const from = lerp(q0 - LAP, lerp(q0, q1, slim), apart0), to = lerp(q1 + LAP, lerp(q1, q0, slim), apart1);
-        const front = this.#place(g, at(from), th, r0 + lerp(lift0, 0.07, apart0)), back = this.#place(g, at(to), th, r1 - lerp(lift1, 0.07, apart1));
-        rows.push({ p: front.clone().add(back).multiplyScalar(0.5), across: back.sub(front), thick });
-      }
-      rows.forEach((o, i) => {
-        o.width = o.across.length(); o.across.divideScalar(o.width);
-        o.along = new Vector3().subVectors(rows[(i % n) + 1].p, rows[(i + n - 1) % n].p); o.along.addScaledVector(o.across, -o.along.dot(o.across)).normalize();
-        o.out = new Vector3().crossVectors(o.along, o.across);
+      const s = at(k + 0.5), thick = g.body * this.#girth(g, s);
+      run(mb, () => new MeshBuilder(), (mb, angle) => {
+        const rows = [], gone = turning * angle;
+        for (let i = 0; i <= n; i++) {
+          const th = Math.PI + ((i % n) / n) * TAU, [q0, r0, apart0, lift0] = seam(k, th, gone), [q1, r1, apart1, lift1] = seam(k + 1, th, gone), slim = g.open * 0.5;
+          // Where two are joined, their rims lap and pass through each other along one clean line: lying flat on one another, they would flicker.
+          const from = lerp(q0 - LAP, lerp(q0, q1, slim), apart0), to = lerp(q1 + LAP, lerp(q1, q0, slim), apart1);
+          const front = this.#place(g, at(from), th, r0 + lerp(lift0, 0.07, apart0)), back = this.#place(g, at(to), th, r1 - lerp(lift1, 0.07, apart1));
+          rows.push({ p: front.clone().add(back).multiplyScalar(0.5), across: back.sub(front), thick });
+        }
+        rows.forEach((o, i) => {
+          o.width = o.across.length(); o.across.divideScalar(o.width);
+          o.along = new Vector3().subVectors(rows[(i % n) + 1].p, rows[(i + n - 1) % n].p); o.along.addScaledVector(o.across, -o.along.dot(o.across)).normalize();
+          o.out = new Vector3().crossVectors(o.along, o.across);
+        });
+        // The first arches are white, and now and then one farther up, or only its hollow.
+        const { tint, white } = seams[k], first = smoothstep(0.24, 0.06, s) * smoothstep(0.1, 0.4, g.whiteness), pale = Math.max(first, white < g.whiteness * 0.16 ? 0.95 : 0) * 0.95, lining = Math.max(pale, white > 1 - g.whiteness * 0.45 ? 0.85 : 0);
+        mb.band(rows, (u, v, face) => {
+          const top = -Math.cos(u * TAU);
+          if (face === 'edge') return tone.copy(RIM).lerp(WHITE, pale);
+          if (face === 'inner') return tone.copy(HOLLOW).lerp(CORAL(0.85), 0.5 + 0.3 * top + 0.2 * v * v).lerp(WHITE, lining);
+          return CORAL(0.38 + tint + 0.34 * top + 0.08 * v, tone).lerp(WHITE, pale);
+        }, { columns, crown: 0.03, tip: 0.25 * s, from: k * 57, closed: true });
       });
-      // The first arches are white, and now and then one farther up, or only its hollow.
-      const { tint, white } = seams[k], first = smoothstep(0.24, 0.06, s) * smoothstep(0.1, 0.4, g.whiteness), pale = Math.max(first, white < g.whiteness * 0.16 ? 0.95 : 0) * 0.95, lining = Math.max(pale, white > 1 - g.whiteness * 0.45 ? 0.85 : 0);
-      mb.band(rows, (u, v, face) => {
-        const top = -Math.cos(u * TAU);
-        if (face === 'edge') return tone.copy(RIM).lerp(WHITE, pale);
-        if (face === 'inner') return tone.copy(HOLLOW).lerp(CORAL(0.85), 0.5 + 0.3 * top + 0.2 * v * v).lerp(WHITE, lining);
-        return CORAL(0.38 + tint + 0.34 * top + 0.08 * v, tone).lerp(WHITE, pale);
-      }, { columns, crown: 0.03, tip: 0.25 * s, from: k * 57, closed: true });
     }
   }
 

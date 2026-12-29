@@ -3,6 +3,7 @@ import { GLSL_GLOW } from '../atmosphere/GlowField.js';
 import { GLSL_MARKS } from './floraMarks.js';
 import { GLSL_ROCK } from './rock.js';
 import { GLSL_SWELL } from './swell.js';
+import { GLSL_RUNNING } from './running.js';
 import { mist } from '../atmosphere/mist.js';
 import { shared } from '../core/uniforms.js';
 
@@ -29,6 +30,7 @@ float squeeze, sunk; // how far a pressed body has sunk here, 0 to 1, and what i
 bool isLattice(){ return aHinge.w < -.5 && aHinge.w > -50.; }
 float now(){ return uTime * aTempo * (isLattice() ? 1.7 : 1.); }
 /** Drops: a breath climbs the chain. */${GLSL_SWELL}
+/** Rings: their shape runs round them. */${GLSL_RUNNING}
 float windy(){ return .45 + .55 * min(uWind, 1.8); }
 vec3 floraTwist(vec3 p, float a){ float c = cos(a), s = sin(a); return vec3(c*p.x + s*p.z, p.y, c*p.z - s*p.x); }
 /** Hinged parts rock on two axes at once; each tier runs a little behind the one below. */${GLSL_ROCK}
@@ -59,6 +61,7 @@ vec3 floraDeform(vec3 p){
   float h = high, h2 = h * h, ph = aGene.z, air = windy();
   if (isPressed()) { p.xz *= 1. + aHinge.x * squeeze; p.y *= sunk; }
   if (isLattice()) p = latticeForm(latticeSlide(p), h);
+  if (isRing()) p = ringPlace(p);
   if (isDrop()) p = dropPlace(p);
   if (aHinge.w > .5) { // discs, stems and caps
     p = aHinge.xyz + rocked * (p - aHinge.xyz);
@@ -92,6 +95,7 @@ const LOAD = /* glsl */`#include <batching_vertex>
   high = aFlex.x;
   if (aHinge.w > .5) { rocked = floraRock(); high *= max(0., (aHinge.y + (rocked * (position - aHinge.xyz)).y) / max(position.y, .01)); }
   if (isLattice()) high *= latticeSlide(position).y / max(position.y, .01);
+  if (isRing()) high *= max(0., ringPlace(position).y / max(position.y, .01));
   if (isDrop()) high *= max(0., dropPlace(position).y / max(position.y, .01));
   torsion = floraTorsion(); squeeze = 0.; sunk = 1.;
   if (isPressed()) { vec2 pressed = floraPress(high); squeeze = pressed.x; torsion += aHinge.z * pressed.y; sunk = 1. - aHinge.y * (high > .001 ? pressed.y / high : squeeze); }`;
@@ -113,11 +117,11 @@ export function createFloraMaterial(trees) {
         centroid varying vec3 vFrontC, vBackC; varying vec2 vSt; varying vec2 vLife; varying vec3 vPlace, vPlaceN;
         varying vec4 vStyle, vSignature; varying vec3 vRhythm; varying vec3 vBody; ${PARS}`)
       .replace('#include <batching_vertex>', LOAD)
-      .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = floraTwist(aHinge.w > .5 ? rocked * normal : isDrop() ? dropTurn(normal, true) : normal, torsion);')
+      .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = floraTwist(aHinge.w > .5 ? rocked * normal : isDrop() ? dropTurn(normal, true) : isRing() ? ringNormal(normal) : normal, torsion);')
       .replace('#include <begin_vertex>', `vec3 transformed = floraDeform(position);
         vec4 tint = treeData(treeId, 1);
         vFrontC = mix(aFront * tint.rgb, vec3(1.02, .95, .98), tint.w);
-        vBackC = mix((isDrop() ? aFront : aBack) * tint.rgb, vec3(1.02, .95, .98), tint.w); vSt = aSt * treeData(treeId, 5).w; vLife = aFlex;
+        vBackC = mix((isDrop() ? aFront : isRing() ? ringLining() : aBack) * tint.rgb, vec3(1.02, .95, .98), tint.w); vSt = aSt * treeData(treeId, 5).w; vLife = aFlex;
         vSignature = treeData(treeId, 2); vStyle = treeData(treeId, 3); vRhythm = vec3(treeData(treeId, 5).xy, isLattice() ? 1. : 0.); // z: flat sides, which turn as they fold
         vec3 grown = vec3(length(treeMatrix[0].xyz), length(treeMatrix[1].xyz), 0.); // its size, to turn the mesh's units into metres
         vBody = vStyle.w < 2.5 ? vec3(aSt * (grown.x + grown.y) * .5, 0.) : (position - aHinge.xyz) * grown.xyx;

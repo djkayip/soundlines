@@ -28,7 +28,7 @@ const whole = (v) => Math.max(0, Math.min(4095, Math.round(v * STEP + 2048)));
 export const pack = ([s, c]) => ['x', 'y', 'z'].map((k) => whole(s[k]) * 4096 + whole(c[k]));
 
 export const GLSL_SWELL = /* glsl */`
-bool isDrop(){ return aHinge.w < -50.; }
+bool isDrop(){ return aHinge.w < -50. && aHinge.w > -500.; }
 vec3 dropTurn(vec3 v, bool isNormal){
   float k = floor(-aHinge.w) - ${f(DROP)}, swell = fract(-aHinge.w), beat = now() + aGene.z - k * ${f(LAG)};
   vec3 up = vec3(aSt.x, sqrt(max(0., 1. - dot(aSt, aSt))), aSt.y), pin = vec3(cos(k * 2.4), 0., sin(k * 2.4));

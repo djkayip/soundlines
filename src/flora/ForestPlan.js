@@ -228,9 +228,9 @@ export class ForestPlan {
    * plain cut everywhere: where one fits decides where all others stand, and everyone must share one valley.
    */
   #grow({ species, genome, stage }) {
-    const cut = (detail) => { const mb = new MeshBuilder(); species.build(genome.genes, genome.rng(1), Math.max(0.1, detail), mb); return mb; };
+    const cut = (detail, planning = false) => { const mb = new MeshBuilder(); mb.planning = planning; species.build(genome.genes, genome.rng(1), Math.max(0.1, detail), mb); return mb; };
     const full = STATURE[stage].detail, plain = stage === 'sapling' ? 1 : PLAIN, drawn = stage === 'sapling' || (full > 1 && SWEEPING.includes(species.id)) ? 1 : this.detail, geometry = cut(full * drawn).build();
-    geometry.userData.form = drawn !== plain ? cut(full * plain).measure() : { points: geometry.attributes.position.array, hinges: geometry.attributes.aHinge.array, stands: geometry.userData.stands, radius: geometry.userData.radius };
+    geometry.userData.form = drawn !== plain || species.replanned ? cut(full * plain, true).measure() : { points: geometry.attributes.position.array, hinges: geometry.attributes.aHinge.array, stands: geometry.userData.stands, radius: geometry.userData.radius };
     return geometry;
   }
 
