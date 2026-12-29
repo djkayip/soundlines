@@ -78,7 +78,7 @@ building can be followed from new to remnant. Ruins are recut in the background,
   One light plays sun and moon, changing over while it is dark. It also times the dawn mist (`mist.js`).
 - `src/atmosphere/GlowField` lets the trees light the land at night. Each tree adds a pool of its colour,
   at its current brightness, to a small map that ground, ridges, ruins and plants sample. One draw call.
-- `src/seeds/SeedSystem` sets 50 seeds hovering between trees and tracks, each in its parent's colour and carrying its genome.
+- `src/seeds/SeedSystem` sets 48 seeds in the valley and 16 by Seobuk Hospital hovering between trees and tracks, each in its parent's colour and carrying its genome.
   A tall thread of light marks each from afar.
   Fly close and your craft pulls at a seed like a magnet until it tears loose and is drawn in, winding between the trees like a river, moved by the field, the wind and what stands in its way (sliders: Attraction, Swirl, Air drag); the number at the top counts them, and
   the map shows those still waiting. With none in sight the nearest shows at the map's rim.
