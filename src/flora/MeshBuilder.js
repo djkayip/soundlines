@@ -8,6 +8,7 @@ export const PRESSED = 0.25; // in the place of a tier, which starts at 1
 const STRAY = [1 / 420, 1 / 150, 1 / 60, 1 / 26];
 const ROUND = 0.22; // share of that by which the outline of anything round may stray: the eye finds the corners of a circle long before those of a leaf
 const PROFILE = 0.45; // and its profile from foot to top
+const HOOP = 0.35; // and a ring that is a band
 const SOLID = 0.88; // no sheet may lose more of its area than this leaves, or distant crowns would thin out
 
 /**
@@ -84,6 +85,52 @@ export class MeshBuilder {
     if (o.teeth) this.#fray(start + (n - 1) * row, across, o, T.clone(), N.clone(), paint);
     return this;
   }
+
+  /**
+   * A band with a body: two broad faces and two cut edges between them, each a sheet of its own so
+   * that the edges stay sharp. From where its thickness can no longer be seen, only the outer face is
+   * drawn, whose back wears the colour of the inner one.
+   * @param {{p:THREE.Vector3, along:THREE.Vector3, across:THREE.Vector3, out:THREE.Vector3, width:number, thick:number}[]} rows
+   *   `p` lies on the inner face, `along`, `across` and `out` are square to each other
+   * @param {(u:number,v:number,face:'outer'|'inner'|'edge')=>THREE.Color} paint
+   * @param {{columns?:number, crown?:number, tip?:number, from?:number, closed?:boolean}} [o] crown = how far the outer face swells, as a share of the width; closed = a ring, whose last row lies on the first
+   */
+  band(rows, paint, { columns = 2, crown = 0, tip = 0, from = 0, closed = false } = {}) {
+    const n = rows.length, turned = N.crossVectors(rows[n >> 1].along, rows[n >> 1].across).dot(rows[n >> 1].out) < 0, run = [from];
+    for (let i = 1; i < n; i++) run.push(run[i - 1] + rows[i].p.distanceTo(rows[i - 1].p));
+    const thick = Math.max(...rows.map((q) => q.thick)), normal = new THREE.Vector3(), tones = [new THREE.Color(), new THREE.Color()];
+    const sheet = (list, count, flip, put, skin) => {
+      const start = this.count, row = count + 1;
+      for (const i of list) for (let k = 0; k <= count; k++) put(i, ((flip ? count - k : k) / count) * 2 - 1);
+      this.grids.push({ start, rows: list.length, row, skin, hoop: closed, flip, lead: skin === undefined ? undefined : lead });
+      for (let i = 0; i < list.length - 1; i++) for (let k = 0; k < count; k++) this.#quad(this.idx, start + i * row + k, start + i * row + k + 1, start + (i + 1) * row + k, start + (i + 1) * row + k + 1, flip);
+    };
+    const all = rows.map((_, i) => i), lead = this.grids.length;
+    const face = (outer) => (i, v) => {
+      const { p, across, out, width: w, thick: t } = rows[i], u = i / (n - 1);
+      P.copy(p).addScaledVector(across, (v * w) / 2).addScaledVector(out, (outer ? t : 0) + (1 - v * v) * w * crown);
+      normal.copy(out).addScaledVector(across, v * crown * 4).normalize().multiplyScalar(outer ? 1 : -1);
+      tones[0].copy(paint(u, v, outer ? 'outer' : 'inner')); tones[1].copy(paint(u, v, 'inner'));
+      this.vertex(P, normal, tones[0], tones[1], run[i], (v * w) / 2, tip);
+    };
+    sheet(all, columns, turned, face(true)); sheet(all, columns, !turned, face(false), thick);
+    for (const side of [-1, 1]) sheet(all, 1, turned === side > 0, (i, v) => { // from the inner to the outer face
+      const { p, across, out, width: w, thick: t } = rows[i], tone = paint(i / (n - 1), side, 'edge');
+      P.copy(p).addScaledVector(across, (side * w) / 2).addScaledVector(out, ((v + 1) / 2) * t);
+      this.vertex(P, normal.copy(across).multiplyScalar(side), tone, tone, run[i], side * (w / 2 + ((1 - v) / 2) * t), tip);
+    }, thick);
+    for (const i of closed ? [] : [0, n - 1]) { // the cut ends
+      const { p, along, across, out, width: w, thick: t } = rows[i], tone = paint(i / (n - 1), 0, 'edge');
+      const start = this.count;
+      for (const [a, b] of [[-1, 0], [1, 0], [-1, 1], [1, 1]]) this.vertex(P.copy(p).addScaledVector(across, (a * w) / 2).addScaledVector(out, b * t), normal.copy(along).multiplyScalar(i ? 1 : -1), tone, tone, b * t, (a * w) / 2, tip);
+      this.grids.push({ start, rows: 2, row: 2, skin: thick });
+      this.idx.push(start, start + 2, start + 1, start + 1, start + 2, start + 3);
+    }
+    return this;
+  }
+
+  /** Four corners of a sheet as two triangles. The two faces of a thin twisted band must be cut along the same diagonal, or one would show through the other: `flip` tells which was laid out backwards. */
+  #quad(idx, a, b, c, d, flip) { if (flip) idx.push(a, c, d, a, d, b); else idx.push(a, c, b, b, c, d); }
 
   /** Split the end of a sheet into pointed feather barbs. */
   #fray(first, across, o, dir, normal, paint) {
@@ -196,17 +243,23 @@ export class MeshBuilder {
    * wherever they lie within `stray` of what remains, so outline, paint and motion stay those of this very tree.
    */
   #lighter(stray) {
-    const idx = [];
-    for (const { start, rows, row, round } of this.grids) {
+    const idx = [], kept = [];
+    for (const [g, { start, rows, row, round, hoop, skin, flip, lead }] of this.grids.entries()) {
+      if (skin < stray * 1.3) continue; // a thickness nobody could see
       const at = (i, k) => start + i * row + k, all = (n) => Array.from({ length: n }, (_, i) => i), R = all(rows), K = all(row);
+      if (lead !== undefined && kept[lead]) { // the other faces of a band leave out what its outer one does
+        const [r, k] = kept[lead], own = k.length > 2 && row > 2 ? k.map((j) => row - 1 - j).reverse() : [0, row - 1];
+        for (let i = 1; i < r.length; i++) for (let j = 1; j < own.length; j++) this.#quad(idx, at(r[i - 1], own[j - 1]), at(r[i - 1], own[j]), at(r[i], own[j - 1]), at(r[i], own[j]), flip);
+        continue;
+      }
       const whole = this.#area(at, R, K);
       for (let e = stray, tries = 0; ; e *= 0.5, tries++) {
-        const last = tries > 5, r = last ? R : this.#lines(at, rows, K, round ? e * PROFILE : e), k = last ? K : this.#lines((i, j) => at(j, i), row, R, round ? e * ROUND : e, round ? 8 : 1);
+        const last = tries > 5, r = last ? R : this.#lines(at, rows, K, hoop ? e * HOOP : round ? e * PROFILE : e, hoop ? 8 : 1), k = last ? K : this.#lines((i, j) => at(j, i), row, R, round ? e * ROUND : e, round ? 8 : 1);
         if (!last && this.#area(at, r, k) < whole * SOLID) continue;
         for (let i = 1; i < r.length; i++) for (let j = 1; j < k.length; j++) {
-          const a = at(r[i - 1], k[j - 1]), b = at(r[i - 1], k[j]), c = at(r[i], k[j - 1]), d = at(r[i], k[j]);
-          idx.push(a, c, b, b, c, d);
+          this.#quad(idx, at(r[i - 1], k[j - 1]), at(r[i - 1], k[j]), at(r[i], k[j - 1]), at(r[i], k[j]), flip);
         }
+        kept[g] = [r, k];
         break;
       }
     }
