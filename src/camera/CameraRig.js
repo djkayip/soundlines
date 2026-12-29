@@ -67,7 +67,7 @@ export class CameraRig {
       this.orbit.target.copy(t);
       cam.up.set(0, 1, 0);
     } else if (mode === 'fly') {
-      this.flight.enter(cam.position, cam.quaternion, previous === 'cinematic' ? SPEED * this.speed : 0);
+      this.flight.enter(cam.position, cam.quaternion, previous === 'cinematic' ? SPEED * this.speed : 0, previous === 'walk');
     } else if (mode === 'walk') {
       this.hop = null; this.walk.start(Math.atan2(fwd.x, -fwd.z));
     } else {

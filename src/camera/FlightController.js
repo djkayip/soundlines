@@ -24,6 +24,9 @@ export const FLIGHT = {
   step: 1 / 120, maxDt: 0.1,
 };
 
+/** Taking off from where one stood on foot, in seconds: it floats up first, and the way ahead comes by and by. `up`: metres a second at most. */
+const RISE = { up: 3.2, lifts: 2.2, rests: [5, 9], goes: [1, 9.5], nose: 0.04 };
+
 /** Metres before the edge of the map: where it begins to turn one back, how far past it that is complete, and where outward speed runs out. */
 const EDGE = { from: 320, whole: 160, brake: 110 };
 
@@ -54,11 +57,12 @@ export class FlightController {
   reset() {
     this.yaw = this.pitch = this.roll = this.rollVel = 0;
     this.pitchVel = this.pitchAcc = this.flex = this.flexVel = this.yawVel = this.speed = this.lift = this.boost = 0;
+    this.rise = Infinity;        // seconds since one took off from the ground; Infinity when under way
   }
 
-  /** Take over from any camera pose, keeping its bank so nothing snaps. */
-  enter(position, quaternion, speed = 0) {
-    this.reset();
+  /** Take over from any camera pose, keeping its bank so nothing snaps. `rising`: from a stand on the ground, slowly. */
+  enter(position, quaternion, speed = 0, rising = false) {
+    this.reset(); if (rising) this.rise = 0;
     this.position.copy(position);
     euler.setFromQuaternion(quaternion, 'YXZ');
     this.yaw = euler.y; this.roll = euler.z;
@@ -79,6 +83,10 @@ export class FlightController {
   #step(h, { pitch: push = 0, turn = 0, lift = 0, turbo = false, slow = false }) {
     const F = FLIGHT, p = this.position, L = this.limit;
     this.boost += ((turbo ? 1 : 0) - this.boost) * damp(turbo ? 1.9 : 1.35, h);
+
+    const t0 = this.rise, rising = t0 < RISE.goes[1]; // who asks for turbo is off the sooner
+    this.rise = rising ? t0 + h * (1 + 1.5 * this.boost) : Infinity;
+    const floats = rising ? RISE.up * smoothstep(0, RISE.lifts, t0) * (1 - smoothstep(...RISE.rests, t0)) : 0, gone = rising ? smoothstep(...RISE.goes, t0) : 1;
 
     // At the very edge of the map the aircraft leans back toward the middle by itself: only on
     // the last few hundred metres, and only while it is heading out.
@@ -109,6 +117,7 @@ export class FlightController {
     this.flexVel = e * ((k0 * wd - z * w * x0) * cs - (x0 * wd + z * w * k0) * sn);
     // Hands off, the nose drifts back to the horizon.
     this.pitch += -this.pitch * damp(0.3 * (1 - Math.min(1, Math.abs(nose) * 4)), h);
+    if (rising) this.pitch += (RISE.nose - this.pitch) * damp(1.2 * smoothstep(0, 1.2, t0) * (1 - gone) * (1 - Math.min(1, Math.abs(nose) * 4)), h); // the phone may have pointed at the ground, or the sky
     if (Math.abs(this.pitch) > F.pitchLimit) this.pitch += (Math.sign(this.pitch) * F.pitchLimit - this.pitch) * damp(3, h);
 
     // Bank first, turn as a consequence of the bank. The body has weight: it starts to lean
@@ -120,17 +129,17 @@ export class FlightController {
     this.yaw += this.yawVel * h;
 
     const cruise = (slow ? F.slow : F.cruise) * this.throttle, want = cruise + (F.turbo * Math.max(this.throttle, 0.35) - cruise) * this.boost;
-    this.speed += (want - this.speed) * damp(1.8, h);
+    this.speed += (want * gone - this.speed) * damp(1.8, h);
 
     // Outward speed runs out just before the boundary, so it is never a wall.
     const spare = (at, v, limit) => (at * v > 0 ? v * (1 - smoothstep(limit - EDGE.brake, limit, Math.abs(at))) : v);
     const attitude = this.pitch + this.flex, cp = Math.cos(attitude), vx = spare(px, -Math.sin(this.yaw) * cp * this.speed, L.x), vz = spare(pz, -Math.cos(this.yaw) * cp * this.speed, L.z);
-    let vy = Math.sin(attitude) * this.speed + clamp(lift, -1, 1) * F.climb;
+    let vy = Math.sin(attitude) * this.speed + clamp(lift, -1, 1) * F.climb + floats;
     if (vy > 0) vy *= 1 - smoothstep(F.ceiling * 0.7, F.ceiling, p.y - Math.max(0, this.ground(p.x, p.z)));
 
     // Cushion: look along the path and find the climb that clears everything ahead. Open ground
     // counts only for the next second, so one can come down to it; masonry and steep rises count all the way.
-    const soft = cushionAt(this.speed), berth = Math.max(soft, F.berth), here = this.ground(p.x, p.z), pace = Math.max(1, Math.hypot(vx, vz));
+    const soft = cushionAt(this.speed) * (rising ? 0.6 + 0.4 * smoothstep(0, 3, t0) : 1), berth = Math.max(soft, F.berth), here = this.ground(p.x, p.z), pace = Math.max(1, Math.hypot(vx, vz));
     let climb = -Infinity, wall = -Infinity;
     let sink = Infinity;
     const reach = clamp(190 / Math.max(this.speed, 1), 2.3, 3.4), looks = clamp(Math.ceil((this.speed * reach) / 6), 8, 60); // seconds ahead; no more than ~6 units apart

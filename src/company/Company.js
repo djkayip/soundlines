@@ -19,6 +19,7 @@ const FAR = 5000;                      // metres beyond which a craft is not dra
 const TELL = { near: 100, far: 330, rest: 1000, alone: 12000 }; // milliseconds between two messages: with others close by, far off, while standing still, and with nobody there to see
 const STROLL = { near: 300, far: 1000, close: 400 }; // the same on foot, which is slower and goes on for longer; and what is close by then
 const HOVER = 0.32;                    // metres between the ground and one on foot
+const TURNS = 1.6;                     // seconds in which one form passes into the other as somebody takes off or sets foot on the ground
 const AWAY = 500;                      // metres
 const GONE = 2;                        // told in place of a gait by one who no longer wishes to be seen
 const CLOSE = 1200;                    // metres that count as close by
@@ -100,7 +101,7 @@ export class Company extends THREE.Group {
 
   #meet(id, slot, print, last, now) {
     if (!Number.isInteger(slot) || slot < 0 || slot >= MOST) return;
-    const o = { id, slot, print, color: COLOURS[slot], track: new Track(), heard: now, there: 0, afoot: false, gift: 0, tone: new THREE.Color(), due: [], tips: [Wakes.memory(), Wakes.memory()], phase: slot * 2.4 };
+    const o = { id, slot, print, color: COLOURS[slot], track: new Track(), heard: now, there: 0, afoot: false, walks: 0, gift: 0, tone: new THREE.Color(), due: [], tips: [Wakes.memory(), Wakes.memory()], phase: slot * 2.4 };
     if (last) this.#place(o, last, now);
     this.others.set(id, o);
   }
@@ -163,6 +164,7 @@ export class Company extends THREE.Group {
       if (o.left && !o.there) { this.others.delete(o.id); this.onMove?.(o.slot, o.track.at, 0); continue; }
       const { at, velocity, seeds } = o.track, when = o.track.moment(now);
       while (o.due.length && o.due[0].stamp <= when + 8) o.due.shift().run();
+      if (!o.there) o.walks = +o.track.afoot; else o.walks = clamp(o.walks + (o.track.afoot ? dt : -dt) / TURNS);
       if (o.track.afoot) { o.ground = this.world.field.heightAt(at.x, at.z); at.y = o.ground + 1.6; o.pace = (o.pace ?? 0) + (Math.min(1, Math.hypot(velocity.x, velocity.z) / 1.4) - (o.pace ?? 0)) * Math.min(1, 2 * dt); }
       else at.y = Math.max(at.y, this.world.field.heightAt(at.x, at.z) + 1.4);
       if (o.left || o.print !== this.print) continue;
@@ -205,11 +207,13 @@ export class Company extends THREE.Group {
       }
       ball.center.copy(at); ball.radius = away < 260 ? 45 : 5; // one out of view may still cast its shadow into it
       if (!frustum.intersectsSphere(ball)) continue;
-      if (o.track.afoot) { this.#stand(o, m++, away, night); continue; }
+      const flies = o.there * (1 - o.walks);
+      if (o.walks) this.#stand(o, m++, away, night, o.there * o.walks);
+      if (!flies) continue;
       craft.setMatrixAt(n, matrix.compose(at, facing, ONE));
       HULLS[o.slot].toArray(aHull.array, n * 3); LIGHTS[o.slot].toArray(aLight.array, n * 3); o.tone.toArray(aGift.array, n * 3);
-      aLife.array.set([o.phase, o.track.boost, o.gift, o.there], n * 4); n++;
-      motes.put(at, 3.4 + 2 * o.gift, o.gift > 0.05 ? o.tone : LIGHTS[o.slot], o.there * (0.45 * Math.max(0.5 * night, smoothstep(120, 600, away)) + 0.4 * o.gift) * smoothstep(8, 30, away)); // from afar a point of light in its colour
+      aLife.array.set([o.phase, o.track.boost, o.gift, flies], n * 4); n++;
+      motes.put(at, 3.4 + 2 * o.gift, o.gift > 0.05 ? o.tone : LIGHTS[o.slot], flies * (0.45 * Math.max(0.5 * night, smoothstep(120, 600, away)) + 0.4 * o.gift) * smoothstep(8, 30, away)); // from afar a point of light in its colour
     }
     craft.count = n; craft.visible = n > 0; this.walkers.count = m; this.walkers.visible = m > 0;
     if (m) for (const a of [this.walkers.instanceMatrix, ...['aHull', 'aLight', 'aGift', 'aLife'].map((k) => this.walkers.geometry.attributes[k])]) a.needsUpdate = true;
@@ -221,16 +225,17 @@ export class Company extends THREE.Group {
   }
 
   /** One on foot, over the true place: upright, turned as they turn, leaning a little into their way. */
-  #stand(o, i, away, night) {
+  #stand(o, i, away, night, there) {
     const { at, facing } = o.track, { walkers, motes } = this, { aHull, aLight, aGift, aLife } = walkers.geometry.attributes, time = shared.uTime.value, h = (x, z) => this.world.field.heightAt(x, z);
     flat.setFromQuaternion(facing, 'YXZ'); flat.set(-0.09 * (o.pace ?? 0) + 0.015 * Math.sin(time * 0.8 + o.phase), flat.y, 0.02 * Math.sin(time * 0.6 + o.phase * 2));
-    const over = HOVER + 0.05 * Math.sin(time * 1.1 + o.phase); goal.set(at.x, o.ground + over, at.z);
+    const over = HOVER + 0.05 * Math.sin(time * 1.1 + o.phase); goal.set(at.x, at.y - 1.6 + over, at.z); // taking off, it goes up with the craft it turns into
+    o.ground = h(at.x, at.z);
     walkers.setMatrixAt(i, matrix.compose(goal, even.setFromEuler(flat), ONE));
-    HULLS[o.slot].toArray(aHull.array, i * 3); LIGHTS[o.slot].toArray(aLight.array, i * 3); o.tone.toArray(aGift.array, i * 3); aLife.array.set([o.phase, o.pace ?? 0, o.gift, o.there], i * 4);
+    HULLS[o.slot].toArray(aHull.array, i * 3); LIGHTS[o.slot].toArray(aLight.array, i * 3); o.tone.toArray(aGift.array, i * 3); aLife.array.set([o.phase, o.pace ?? 0, o.gift, there], i * 4);
     v.set(h(at.x - 0.8, at.z) - h(at.x + 0.8, at.z), 1.6, h(at.x, at.z - 0.8) - h(at.x, at.z + 0.8)).normalize();
-    if (away < 500) motes.lay(tip.set(at.x, o.ground, at.z), 0.72, v, o.there * smoothstep(500, 250, away) * (night > 0.5 ? 0.35 : 0.6));
-    motes.put(tip.set(at.x, goal.y + 1.7, at.z), 0.9 + o.gift, o.gift > 0.05 ? o.tone : LIGHTS[o.slot], o.there * (0.4 * Math.max(0.6 * night, smoothstep(40, 200, away)) + 0.4 * o.gift) * smoothstep(2, 7, away));
-    motes.put(tip.setY(goal.y + TALL + 0.15), 0.035, LIGHTS[o.slot], o.there * smoothstep(18, 50, away) * smoothstep(1700, 1200, away), 26); // to be found from afar, as seeds are
+    if (away < 500) motes.lay(tip.set(at.x, o.ground, at.z), 0.72, v, there * smoothstep(500, 250, away) * (night > 0.5 ? 0.35 : 0.6));
+    motes.put(tip.set(at.x, goal.y + 1.7, at.z), 0.9 + o.gift, o.gift > 0.05 ? o.tone : LIGHTS[o.slot], there * (0.4 * Math.max(0.6 * night, smoothstep(40, 200, away)) + 0.4 * o.gift) * smoothstep(2, 7, away));
+    motes.put(tip.setY(goal.y + TALL + 0.15), 0.035, LIGHTS[o.slot], there * smoothstep(18, 50, away) * smoothstep(1700, 1200, away), 26); // to be found from afar, as seeds are
   }
 
   #tell(now, last = -1) {
