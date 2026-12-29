@@ -273,7 +273,7 @@ export class MeshBuilder {
     let height = 1e-3, radius = 0;
     for (let i = 0; i < this.count; i++) {
       height = Math.max(height, this.pos[i * 3 + 1]);
-      radius = Math.max(radius, Math.hypot(this.pos[i * 3], this.pos[i * 3 + 2]) * (this.hinges[i * 4 + 3] === PRESSED ? 1 + this.hinges[i * 4] : this.hinges[i * 4 + 3] < 0 ? 1.25 : 1)); // at its widest
+      radius = Math.max(radius, Math.hypot(this.pos[i * 3], this.pos[i * 3 + 2]) * (this.hinges[i * 4 + 3] === PRESSED ? 1 + this.hinges[i * 4] : this.hinges[i * 4 + 3] < 0 ? 1.5 : 1)); // at its widest
     }
     return { points: this.pos, hinges: this.hinges, height, radius };
   }

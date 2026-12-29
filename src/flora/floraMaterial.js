@@ -25,7 +25,8 @@ mat4 treeMatrix;
 mat3 rocked; float torsion, high; // worked out once for a vertex and its normal; high = its height once rocked, 0 at the root, 1 at the crown
 vec4 treeData(float batch, int k){ return texelFetch(uTrees, ivec2(k, int(batch)), 0); }
 float squeeze, sunk; // how far a pressed body has sunk here, 0 to 1, and what is left of its height
-float now(){ return uTime * aTempo; }
+bool isLattice(){ return aHinge.w < -.5; }
+float now(){ return uTime * aTempo * (isLattice() ? 1.7 : 1.); }
 float windy(){ return .45 + .55 * min(uWind, 1.8); }
 vec3 floraTwist(vec3 p, float a){ float c = cos(a), s = sin(a); return vec3(c*p.x + s*p.z, p.y, c*p.z - s*p.x); }
 /** Hinged parts rock on two axes at once; each tier runs a little behind the one below. */${GLSL_ROCK}
@@ -35,11 +36,10 @@ float floraTorsion(){ return aGene.x * high + aMotion.x * windy() * sin(now() * 
 // parts that rock clear of each other stay clear, however the tree bends, twists and breathes.
 /** Sinking climbs the body a little behind the root. x: how far it has got at height h; y: the sum of that from the root up, so no part ever parts from the next. */
 vec2 floraPress(float h){ float a = now() * .95 + aGene.z; return vec2(.5 + .5 * sin(a - h * 1.5), .5 * h + (cos(a - h * 1.5) - cos(a)) / 3.); }
-bool isLattice(){ return aHinge.w < -.5; }
 /** Lattice: every band draws shut to two wires, or opens wide, out of step with its neighbours. */
 vec3 latticeSlide(vec3 p){
   float s = sin(now() * .55 - floor(-aHinge.w - .99) * 1.9 + aGene.z);
-  return p + aHinge.xyz * (.97 * smoothstep(.1, .85, s) - .55 * smoothstep(.1, .85, -s));
+  return p + aHinge.xyz * (.97 * smoothstep(.1, .85, s) - .42 * smoothstep(.1, .85, -s));
 }
 /** Then a swelling and a waist climb it, its breadth and depth trade places, and the long sides fold in: box, star, box. */
 vec3 latticeForm(vec3 p, float h){
@@ -47,6 +47,9 @@ vec3 latticeForm(vec3 p, float h){
   float fold = smoothstep(-.3, .85, sin(t * .42 - h * 3.6 + ph * 1.3)) * free;
   p.xz *= (1. + .25 * sin(t * .5 - h * 4.6 + ph) * free) * (fract(-aHinge.w) > .4 ? 1. - .72 * fold : 1. + .05 * fold);
   p.x *= 1. + q; p.z *= 1. - q;
+  // The tower writhes: its bands tip to one side and another, and its spine bends as the wave climbs.
+  vec2 lean = vec2(sin(t * .46 - h * 4.2 + ph), cos(t * .39 - h * 3.7 + ph * 1.7)) * free;
+  p.y += dot(p.xz, lean) * .2; p.xz += lean.yx * vec2(1., -1.) * 3.6 * h;
   return p;
 }
 bool isPressed(){ return aHinge.w > .1 && aHinge.w < .5; }
@@ -156,6 +159,12 @@ export function createFloraMaterial(trees) {
           // Light arriving from neighbours, on the side that faces them.
           vec3 out3 = vRhythm.z > .5 ? normalize(cross(dFdx(vPlace), dFdy(vPlace))) : normalize(vPlaceN) * (gl_FrontFacing ? 1. : -1.);
           outgoingLight += (pig + .12) * glowLight(vPlace + vec3(out3.x, 0., out3.z) * 15., out3) * uGlow * .5 * (1. - .55 * vLife.x);
+        }
+        // A lattice has bare flat sides: one light from the side tells them apart, and sweeps over them as the tower turns.
+        if (vRhythm.z > .5) {
+          vec3 side = normalize(cross(dFdx(vPlace), dFdy(vPlace))), key = vec3(.78, .2, .59), eye = normalize(cameraPosition - vPlace);
+          float lit = smoothstep(-.85, .95, dot(side, key)), sheen = pow(max(dot(side, normalize(key + eye)), 0.), 7.);
+          outgoingLight *= (gl_FrontFacing ? mix(.36, 1.6, lit * lit) : mix(.95, 1.6, lit)) + .5 * sheen; // the inside stays bright in the shade
         }
         #include <opaque_fragment>`);
     mist(sh);

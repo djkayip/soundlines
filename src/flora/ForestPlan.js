@@ -37,7 +37,7 @@ const GIANT_SPECIES = { disc: 1.4, brush: 1.2, frond: 1, spindle: 0.7, cap: 0.4 
 const DISC_COURTS = 74;       // stacked-disc trees placed around the stations before the rest
 const WAIST = 1.2;            // metres above the ground at which someone on foot meets a tree
 /** Species that joined later (`late`) stand only where the others left room, so that nothing that stood before has to move. Numbers as above. */
-const LATE = [['giant', 5, 150], ['great', 24, 26], ['grown', 150, 15], ['sapling', 180, 4]], LATE_TALL = [215, 330];
+const LATE = [['giant', 4, 150], ['great', 17, 26], ['grown', 105, 15], ['sapling', 125, 4]], LATE_TALL = [215, 330];
 const HEADROOM = 24;          // a crown may reach over a track only above this height
 const INSET = 110;            // metres that trees keep from the rim of the planted land
 const WIND_YAW = Math.atan2(-WIND_DIR[1], WIND_DIR[0]);

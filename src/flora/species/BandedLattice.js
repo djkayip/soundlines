@@ -3,8 +3,8 @@ import { TreeSpecies } from '../TreeSpecies.js';
 import { gradient, C } from '../../core/color.js';
 import { TAU, smoothstep, lerp } from '../../core/math.js';
 
-const SHELL = gradient([[0, '#35102f'], [0.5, '#5e1636'], [1, '#9c2437']], 0.7);   // outside: deep wine
-const LINING = gradient([[0, '#e2263a'], [0.5, '#ff4a48'], [1, '#ff8268']], 0.8); // inside: it seems lit from within
+const SHELL = gradient([[0, '#2c0d1e'], [0.45, '#6a1a2a'], [1, '#d2403a']], 0.74);  // outside: from near black to brick
+const LINING = gradient([[0, '#a81f2e'], [0.5, '#f5443f'], [1, '#ff8a72']], 0.8); // inside: it seems lit from within
 const WIRE = C('#e6dcf4', 0.82), VEIN = C('#ff5a78', 0.78);
 
 const OVER = [1, 4, 6, 9]; // corners whose wire is seen from foot to crown
@@ -18,8 +18,9 @@ const OVER = [1, 4, 6, 9]; // corners whose wire is seen from foot to crown
 export class BandedLattice extends TreeSpecies {
   id = 'lattice'; label = 'Banded lattice'; swatch = '#ff3f4c'; share = 0; archetypes = 9;
   late = true; // planted after all others, on ground they left free: see ForestPlan.join
-  motion = { twist: 0.26 };
-  shading = { marks: 1, sway: 0.8, streak: 0.015, glow: 0.4, night: 1.2 };
+  motion = { twist: 0.6 };
+  shading = { sway: 0.8, streak: 0, // no drawn marks: smooth sides, told apart by the light alone
+    glow: 0.4, night: 1.2 };
 
   constructor() {
     super({
@@ -31,7 +32,7 @@ export class BandedLattice extends TreeSpecies {
       swell: { min: 0.25, max: 0.72 },     // where up the tower it is widest
       foot: { min: 0.26, max: 0.5 }, crown: { min: 0.3, max: 0.85 },
       waist: { min: 0, max: 0.35 },
-      turn: { min: -0.9, max: 0.9 },       // from foot to crown, in radians
+      turn: { min: -2.1, max: 2.1, weight: 1.3 },       // from foot to crown, in radians
       bend: { min: -0.3, max: 0.3 },
       fill: { min: 0.42, max: 0.56 },      // how much of its storey a band takes up at rest
     });
@@ -74,12 +75,13 @@ export class BandedLattice extends TreeSpecies {
       const tone = rng.range(-0.12, 0.12), lit = rng.chance(0.28) ? 0.4 : 0, gap = rng.chance(0.4) ? rng.int(0, N - 1) : -1; // now and then a side is left open
       let run = 0;
       for (let i = 0; i < N; i++) {
-        const j = (i + 1) % N, A = rims[low], B = rims[high], [a, b, c, e] = [A.at[i].p, A.at[j].p, B.at[i].p, B.at[j].p], long = a.distanceTo(b), facet = rng.range(-0.14, 0.14);
+        const j = (i + 1) % N, A = rims[low], B = rims[high], [a, b, c, e] = [A.at[i].p, A.at[j].p, B.at[i].p, B.at[j].p], long = a.distanceTo(b), facet = rng.range(-0.12, 0.12), slope = rng.range(-0.2, 0.2);
         if (i !== gap) {
           n.crossVectors(d.subVectors(c, a), u.subVectors(b, a)).normalize();
           const start = mb.count, y0 = a.y, y1 = c.y, up = k / g.bands;
-          const paint = (v) => [SHELL(0.3 + lit + tone + facet + 0.25 * v), LINING(0.42 + tone + facet + 0.3 * (1 - v) + 0.1 * up)];
-          for (const [r, y, v, l, m] of [[A, y0, 0, a, b], [B, y1, 1, c, e]]) { const [front, back] = paint(v).map((x) => x.clone()); put(r, i, l, n, front, back, run, y); put(r, j, m, n, front, back, run + long, y); }
+          // Light lies on each side as on paper: it runs out evenly from one corner to the other.
+          const paint = (h, v) => [SHELL(0.34 + lit * 0.7 + tone + facet + 0.34 * (v - 0.5) + slope * h), LINING(0.5 + tone + facet - 0.42 * (v - 0.5) - slope * h + 0.1 * up)].map((x) => x.clone());
+          for (const [r, y, v, l, m] of [[A, y0, 0, a, b], [B, y1, 1, c, e]]) { put(r, i, l, n, ...paint(-1, v), run, y); put(r, j, m, n, ...paint(1, v), run + long, y); }
           mb.idx.push(start, start + 2, start + 1, start + 1, start + 2, start + 3); mb.grids.push({ start, rows: 2, row: 2 });
         }
         run += long;
