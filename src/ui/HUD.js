@@ -66,8 +66,7 @@ export class HUD {
     this.keys.innerHTML = touch ? '<span>Drag to steer, second finger for <kbd class="space">Turbo<i></i></kbd></span>' : '<span><kbd>WASD</kbd> or <kbd>Arrows</kbd> to fly</span><span><kbd class="space">Space<i></i></kbd> Turbo</span>';
     this.note = document.createElement('div');
     this.note.id = 'note'; this.note.lang = 'ko'; this.note.setAttribute('role', 'status'); this.note.hidden = true;
-    this.note.innerHTML = '<p></p><button type="button">걷기 시작</button>';
-    this.note.lastChild.onclick = () => this.setMode('walk');
+    this.note.onclick = (e) => { const does = e.target.dataset?.does; if (does) this.#answer(does, e.target); };
     this.map = new MiniMap(dataset);
     this.map.seeds = () => (world.seeds.visible ? world.seeds.list : []);
     this.seeds = new SeedCounter(world.harvest);
@@ -180,11 +179,29 @@ export class HUD {
     this.el.querySelectorAll('[data-count]').forEach((o) => { o.textContent = this.world.countOf(o.dataset.count); });
   }
 
+  /** Words to one on foot: a line, or at length with steps and buttons (src/onsite/help.js). */
+  #tell({ title, text, steps, press, buttons = press ? [['retry', '걷기 시작']] : [] }) {
+    const make = (tag, textContent, more) => Object.assign(document.createElement(tag), { textContent }, more), list = steps && document.createElement('ol'), row = make('div', '', { className: 'row' });
+    list?.append(...steps.map((s) => make('li', s)));
+    for (const [does, name] of buttons) { const b = make('button', name, { type: 'button' }); b.dataset.does = does; row.append(b); }
+    this.note.classList.toggle('help', !!title); this.note.replaceChildren(...[title && make('h2', title), text && make('p', text), list, buttons.length && row].filter(Boolean));
+  }
+
+  async #answer(does, button) {
+    if (does === 'retry') this.setMode('walk');
+    else if (does === 'stay') this.rig.walk.dismiss();
+    else if (does === 'reload') { const url = new URL(location.href); url.searchParams.set('mode', 'walk'); if (url.href === location.href) location.reload(); else location.replace(url); }
+    else if (does === 'copy') {
+      let done = false; try { await navigator.clipboard.writeText(location.href); done = true; } catch { /* some apps do not let a page do so */ }
+      if (done) button.textContent = '복사했어요'; else this.note.querySelector('p').replaceChildren('아래 주소를 길게 눌러 복사해 주세요.', Object.assign(document.createElement('span'), { className: 'address', textContent: location.href }));
+    }
+  }
+
   update(camera) {
     this.frames++;
     const e = camera.matrixWorld.elements; this.map.update(camera.position, Math.atan2(-e[8], e[10])); // it looks along its own -z
     const say = this.rig.walk.note;
-    if (say !== this.said) { this.said = say; this.note.hidden = !say; if (say) { this.note.firstChild.textContent = say.text; this.note.lastChild.hidden = !say.press; } }
+    if (say !== this.said) { this.said = say; this.note.hidden = !say; if (say) this.#tell(say); }
     const { boost } = this.rig.motion;
     if (boost !== this.shownBoost) { this.shownBoost = boost; this.keys.style.setProperty('--boost', boost.toFixed(3)); }
     const { cycle } = this;

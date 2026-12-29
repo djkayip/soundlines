@@ -49,7 +49,7 @@ export class CameraRig {
   get routeName() { return this.routes[this.route]?.name ?? ''; }
 
   setMode(mode) {
-    if (mode === 'walk' && this.mode === 'walk') { if (this.walk.note?.press) this.walk.start(); return; } // asked again for leave to use the sensors
+    if (mode === 'walk' && this.mode === 'walk') { if (this.walk.note?.press || this.walk.blind) this.walk.start(); return; } // asked again for leave to use the sensors
     if (mode === this.mode) return;
     if (this.mode === 'walk') this.walk.stop();
     const previous = this.mode;

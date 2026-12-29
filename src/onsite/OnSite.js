@@ -2,10 +2,13 @@ import * as THREE from 'three';
 import { beyond, clamp } from '../core/math.js';
 import { FLY } from '../config.js';
 import { lonLatToWorld } from '../data/projection.js';
+import { regionAt } from '../open/Region.js';
 import { Footing } from './Footing.js';
 import { Heading } from './Heading.js';
+import { deviceOf, helpFor } from './help.js';
 
 const EYE = 1.6;                   // metres above the ground
+const PATIENCE = 20;               // seconds without a sign from the satellites before one is told
 const VAGUE = 40;                  // metres of uncertainty worth telling
 const SAY = {                      // what the visitor is told, in Korean as the place names are
   tap: '눌러서 걷기를 시작하세요. 위치와 동작 사용을 허용해 주세요.',
@@ -13,8 +16,7 @@ const SAY = {                      // what the visitor is told, in Korean as the
   here: '이제 걸으면 이 세계에서도 함께 걸어요. 방향이 어긋나면 화면을 옆으로 밀어 맞추세요. 주변을 살피며 걸어 주세요.',
   vague: (m) => `위치가 아직 흐릿해요 (±${Math.round(m)} m). 하늘이 트인 곳에서 더 잘 맞아요.`,
   wait: '이곳의 숲을 불러오고 있어요. 잠시만 기다려 주세요.',
-  away: '지금 계신 곳은 이 골짜기 밖이라 원흥역에서 시작해요. 걸은 만큼 이곳에서도 움직여요.',
-  blind: '위치를 알 수 없어 원흥역에 서 있어요. 휴대폰 설정에서 위치를 허용한 뒤 다시 눌러 주세요.',
+  away: (home) => `지금 계신 곳은 이 골짜기 밖이라 ${home}에서 시작해요. 걸은 만큼 이곳에서도 움직여요.`,
   reach: '씨앗이 바로 앞에 있어요. 화면에서 씨앗을 눌러 보세요.',
   far: (m) => `씨앗까지 ${m} m예요. 조금 더 가까이 걸어가서 눌러 주세요.`,
   still: '이 기기에는 방향 센서가 없거나 꺼져 있어요. 화면을 밀어 둘러보세요.',
@@ -44,7 +46,7 @@ export class OnSite {
     });
     for (const k of ['pointerup', 'pointercancel']) dom.addEventListener(k, (e) => { if (finger?.id !== e.pointerId) return; if (k === 'pointerup' && this.on && finger.still && performance.now() - finger.since < 700) this.onTouch?.((e.clientX / innerWidth) * 2 - 1, 1 - (e.clientY / innerHeight) * 2); finger = null; });
     this.span = 1.1;            // radians from the bottom of the view to its top
-    document.addEventListener('visibilitychange', () => { if (this.on && !document.hidden) this.#wake(); });
+    document.addEventListener('visibilitychange', () => { if (!this.on || document.hidden) return; this.#wake(); if (this.blind === 'denied') this.#locate(); }); // back from the settings, perhaps: it may be allowed now
   }
 
   /** Call straight from a press of a button: an iPhone asks for its sensors only then. */
@@ -52,7 +54,7 @@ export class OnSite {
     const ask = (E) => { try { return E?.requestPermission?.() ?? 'granted'; } catch { return 'denied'; } };
     const answers = Promise.allSettled([ask(window.DeviceOrientationEvent), ask(window.DeviceMotionEvent)]);
     const turn = (this.turn = (this.turn ?? 0) + 1);
-    this.stop(); this.turn = turn; this.on = true; this.footing.reset(); this.placed = false; this.anchor = null; this.blind = this.away = false; this.asked.x = Infinity;
+    this.stop(); this.turn = turn; this.on = true; this.footing.reset(); this.placed = false; this.anchor = null; this.away = false; this.blind = null; this.calm = false; this.asked.x = Infinity;
     if (!this.heading.known) { this.heading.trim = -heading; this.heading.tilt = 0; }
     this.#say('seek');
     const [facing] = await answers;
@@ -60,14 +62,20 @@ export class OnSite {
     if (facing.status === 'rejected') { this.#say('tap', true); return; } // opened by a link, without a press
     this.ears = new AbortController(); const { signal } = this.ears, upright = () => { this.heading.screen = screen.orientation?.angle ?? window.orientation ?? 0; };
     upright(); addEventListener('orientationchange', upright, { signal }); screen.orientation?.addEventListener?.('change', upright, { signal });
+    this.barred = facing.value === 'denied'; this.saidStill = false;
     if (facing.value === 'granted') {
       addEventListener('deviceorientation', (e) => this.#turn(e), { signal });
       addEventListener('deviceorientationabsolute', (e) => { if (e.alpha === null) return; const now = performance.now(); if (!(now - this.heading.last < 500)) this.heading.turn(e.alpha, e.beta, e.gamma, now); this.heading.absolute(e.alpha, e.beta, e.gamma, now); }, { signal });
       addEventListener('devicemotion', ({ accelerationIncludingGravity: a }) => { if (a && a.x !== null) this.footing.feel(a.x, a.y, a.z, this.heading.heading, performance.now()); }, { signal });
     }
     this.#wake(); this.since = performance.now();
-    if (!navigator.geolocation) this.#lost();
-    else this.watch = navigator.geolocation.watchPosition((p) => this.#fix(p), (e) => { if (e.code !== 3 && !this.footing.known) this.#lost(); }, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
+    this.#locate();
+  }
+
+  #locate() {
+    if (!navigator.geolocation) { this.#lost('weak'); return; }
+    if (this.watch !== undefined) navigator.geolocation.clearWatch(this.watch);
+    this.watch = navigator.geolocation.watchPosition((p) => this.#fix(p), (e) => { if (e.code === 1 || !this.footing.known) this.#lost(e.code === 1 ? 'denied' : 'weak'); }, { enableHighAccuracy: true, maximumAge: 0, timeout: PATIENCE * 1000 });
   }
 
   stop() {
@@ -88,18 +96,32 @@ export class OnSite {
 
   #fix({ coords: { longitude, latitude, accuracy, speed, heading } }) {
     const now = performance.now(); let [x, z] = lonLatToWorld(longitude, latitude);
-    if (this.blind) { this.blind = false; this.footing.reset(); }
+    if (!this.anchor && accuracy > 1500) return;
+    if (this.blind) { this.blind = null; this.footing.reset(); }
+    this.refused = 0;
     if (!this.anchor) {
-      if (accuracy > 1500) return;
       this.away = beyond(x - FLY.cx, z - FLY.cz, FLY) > 0; // too far off to be shown: only one's steps count
-      this.anchor = this.away ? { x: this.home.x - x, z: this.home.z - z } : { x: 0, z: 0 }; this.#say(this.away ? 'away' : 'here');
+      this.anchor = this.away ? { x: this.home.x - x, z: this.home.z - z } : { x: 0, z: 0 }; this.#say(this.away ? 'away' : 'here', false, this.homeName);
     } else if (this.away && beyond(x - FLY.cx, z - FLY.cz, FLY) < -50 && accuracy < 100) { this.away = false; this.anchor = { x: 0, z: 0 }; this.#say('here'); } // come to the valley
     x += this.anchor.x; z += this.anchor.z;
     this.footing.fix(x, z, accuracy, speed ?? undefined, Number.isFinite(heading) ? (heading * Math.PI) / 180 : undefined, now);
   }
 
-  /** No satellites: one stands at the start, and can still look about and step out. */
-  #lost() { if (this.blind) return; this.blind = true; this.footing.begin(this.home.x, this.home.z, performance.now()); this.#say('blind', true); }
+  /** No place to be had, and why: one stands at the start, and can still look about and step out. */
+  #lost(why) {
+    if (this.blind === why || (this.anchor && this.footing.known)) return; // told already, or it was known and will be again
+    if (!this.blind) this.footing.begin(this.home.x, this.home.z, performance.now());
+    this.blind = why; if (why === 'denied') this.refused = (this.refused ?? 0) + 1; this.#help(why);
+  }
+
+  /** The name of the place where one begins who is not in the valley. */
+  get homeName() { const r = regionAt(this.home.x, this.home.z); return r?.places?.[0].nameKo ?? '원흥역'; }
+
+  /** Says at length what is wrong and what to do about it. */
+  #help(why) { this.what = why === 'motion' ? 'motion' : 'blind'; this.told = performance.now(); this.note = { ...helpFor(why, deviceOf(navigator), this.refused > 1, this.homeName), press: true }; }
+
+  /** The visitor has read it and goes on as things are. */
+  dismiss() { this.calm = true; this.note = null; }
 
   #say(what, press = false, ...rest) { this.what = what; this.told = performance.now(); this.note = { text: typeof SAY[what] === 'function' ? SAY[what](...rest) : SAY[what], press }; }
 
@@ -114,7 +136,7 @@ export class OnSite {
 
   /** While the land one is to be set down on is still being worked out. */
   get waiting() { return !!this.waits; }
-  set waiting(on) { if (on === this.waiting) return; this.waits = on; if (!on) { this.placed = false; this.asked.x = Infinity; } this.#say(on ? 'wait' : this.blind ? 'blind' : this.away ? 'away' : 'here', !on && this.blind); }
+  set waiting(on) { if (on === this.waiting) return; this.waits = on; if (!on) { this.placed = false; this.asked.x = Infinity; } if (on) this.#say('wait'); else if (!this.blind) this.#say(this.away ? 'away' : 'here', false, this.homeName); else if (this.calm) this.note = null; else this.#help(this.blind); }
 
   /** @returns {boolean}  whether the view has to be set down elsewhere rather than glide there */
   update(dt) {
@@ -123,7 +145,7 @@ export class OnSite {
     const { x, z } = footing.update(dt, now);
     if (this.on && this.since) { // what there is to say
       const vague = footing.accuracy > VAGUE && footing.fixed > 0 && !this.away;
-      if (!heading.known && now - this.since > 2500 && !this.saidStill && this.what !== 'blind' && this.what !== 'tap') { this.saidStill = true; this.#say('still'); }
+      if (!heading.known && now - this.since > 2500 && !this.saidStill && this.what !== 'blind' && this.what !== 'tap' && !(this.barred && (!footing.known || now - this.told < 4000))) { this.saidStill = true; if (this.barred) this.#help('motion'); else this.#say('still'); }
       else if (this.what === 'here' && vague && now - this.told > 4000) this.#say('vague', false, footing.accuracy);
       else if (this.what === 'vague' && !vague) this.#say('here');
       else if (this.note && !this.note.press && this.what !== 'seek' && this.what !== 'vague' && this.what !== 'wait' && now - this.told > 9000) this.note = null;
