@@ -26,7 +26,7 @@ const CELL = 4194304;
  */
 export class CellLantern extends TreeSpecies {
   id = 'cell'; label = 'Cell lanterns'; swatch = '#ff7a9c'; share = 0; archetypes = 12;
-  late = true; crowd = 0.8;
+  late = true; crowd = 0.67;
   motion = { twist: 0.3, pulse: 0.07 };
   shading = { sway: 0.7, streak: 0, glow: 0.35, night: 0.62 };
 
