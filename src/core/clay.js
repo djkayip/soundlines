@@ -37,6 +37,7 @@ const nap = (wrap, sheen) => /* glsl */`{
     round += beam * .35 * smoothstep(-.5, .9, facing);
   #endif
   outgoingLight += (pigment * .8 + .1 * dot(pigment, vec3(.3, .55, .15)) + .02) * round * away * away * away * ${sheen.toFixed(3)};
+  outgoingLight = max(outgoingLight, 0.); // on slivers colours may run past their ends
 }`;
 
 /** vec3 facet(vec3 p): which way the face at p looks. A face smaller than a pixel has no direction; it is taken to look at the eye, or it would be drawn black. */
@@ -49,7 +50,8 @@ export function matt(sh, { wrap = 0.14, sheen = 0.5, grit = false } = {}) {
   sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\n${FACET}`).replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
     #ifdef FLAT_SHADED
       normal = facet(vViewPosition);
-    #endif
-    if (dot(normal, normal) < .5) normal = vec3(0., 0., 1.);`);
+    #else
+      if (dot(vNormal, vNormal) < 1e-8) normal = vec3(0., 0., 1.); // asked before the division: 0/0 answers no to every question
+    #endif`);
   if (grit) sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nfloat grit = .5; ${GLSL_GRAIN}`).replace('#include <roughnessmap_fragment>', ROUGH);
 }
