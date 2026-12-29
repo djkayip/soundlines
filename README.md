@@ -25,7 +25,7 @@ npm run dev
 | H | Show or hide the panel |
 | M | Closer or wider map (or click the map). The way ahead is always up; the coral half of the needle points north |
 
-**Walk** is for a phone out in the valley: allow location and motion, and the world shows the very place you stand on and the way you look, and moves as you walk. It needs `https`. If the direction is off, drag sideways. Two fingers draw the view nearer; let go, and it springs back. Seeds do not come by themselves there: walk up to one (15 m) and touch it on the screen. 24 always stand in Jichuk-dong and three by Seobuk Hospital. Anywhere else you start at Wonheung station and your steps carry you from there. You are asked whether others may see you. If you say yes, they see an upright, hovering form in your colour where you really are, turned the way you look; if not, your real place stays on your phone. You can change this under Controls.
+**Walk** is for a phone out in the valley: allow location and motion, and the world shows the very place you stand on and the way you look, and moves as you walk. It needs `https`. If the direction is off, drag sideways. Two fingers draw the view nearer; let go, and it springs back. Seeds do not come by themselves there: walk up to one (15 m) and touch it on the screen. 24 always stand in Jichuk-dong and three by Seobuk Hospital. Anywhere else you start at Wonheung station and your steps carry you from there. Others see you where you really are, as an upright, hovering form in your colour, turned the way you look; open the site with `?alone=1` to walk unseen.
 
 It starts in flight, 5 m above a road by Wonheung station, facing Bukhansan (in orbit, if the system asks for reduced motion). You ride a craft 7 to 8 m long, at about 147 km/h, or 540 in turbo; the Speed slider goes up to three times that. In flight, dragging works as a stick, the wheel is the throttle, and a second finger is the turbo.
 
@@ -89,7 +89,7 @@ building can be followed from new to remnant. Ruins are recut in the background,
 
 ## Visitors together
 
-Everyone on the site shares one valley. The others are whale-shaped craft (or hovering upright forms, if they are on foot and wish to be seen), each in its own colour, and are arrows
+Everyone on the site shares one valley. The others are whale-shaped craft (or hovering upright forms, if they are on foot), each in its own colour, and are arrows
 on the map; when somebody takes in a seed, all see it. Up to 24 meet in one valley, further visitors in the next.
 All see the same trees, ruins and seeds, so seed and ruin settings are fixed there (`ONE_WORLD` in `config.js`); with `?alone=1` they are yours to change.
 

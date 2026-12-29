@@ -34,7 +34,6 @@ export class HUD {
           ${Object.entries(MODES).map(([m, label], i) => `<button data-mode="${m}" title="Key ${i + 1}">${label}</button>`).join('')}
         </div>
         <p class="hint"></p>
-        <label class="check share" hidden><input type="checkbox" name="share">Let other visitors see where I am</label>
         <fieldset class="day"><legend>Time of Day<output class="clock"></output></legend>
           <div class="row"><button type="button" class="play" title="Key P"></button><input type="range" name="hour" min="0" max="24" step="any" aria-label="Hour of the day"></div>
           <div class="presets" role="group" aria-label="Jump to">${['dawn', 'day', 'sunset', 'night'].map((k) => `<button type="button" data-hour="${k}">${k[0].toUpperCase()}${k.slice(1)}</button>`).join('')}</div>
@@ -73,7 +72,7 @@ export class HUD {
     world.onCollect = (seed) => this.seeds.gather(world.harvest, seed.color);
     const { company } = world;
     this.company = new CompanyList(); this.map.others = () => (company.visible ? company.crowd : []);
-    company.onChange = () => { this.company.show(company.colours); this.map.own = company.colours[0]; }; company.onChange();
+    company.onChange = () => { const { crew } = company; this.company.show(crew); this.map.own = crew[0]?.color; }; company.onChange();
     company.onGift = (whose, color) => { this.company.gather(whose.color, color); this.map.mark(whose.track.at, color); };
     document.body.append(this.el, this.place, this.keys, this.note, this.map.el, this.seeds.el, this.company.el);
 
@@ -95,8 +94,6 @@ export class HUD {
       f.oninput = () => { FORCES[f.dataset.force] = f.value / 100; f.nextElementSibling.textContent = `${f.value}%`; };
       f.value = FORCES[f.dataset.force] * 100; f.oninput();
     }
-    $('[name=share]').onchange = (e) => { rig.walk.choose(e.target.checked); };
-    rig.walk.onShare = (on) => { $('[name=share]').checked = on; }; rig.walk.canShare = () => company.link.open;
     rig.onSpeed = (v) => { $('[name=speed]').value = v; };
     const invert = $('[name=invert]');
     // Keys and mouse work like a stick; a finger leads the way it moves. Each remembers its own choice.
@@ -159,7 +156,7 @@ export class HUD {
   setMode(mode) {
     this.rig.setMode(mode);
     this.hint.textContent = HINTS[mode];
-    this.el.querySelector('.share').hidden = mode !== 'walk'; this.map.afoot = mode === 'walk';
+    this.map.afoot = mode === 'walk';
     this.keys.classList.toggle('on', mode === 'fly');
     this.el.querySelectorAll('[data-mode]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.mode === mode));
   }
@@ -190,7 +187,6 @@ export class HUD {
 
   async #answer(does, button) {
     if (does === 'retry') this.setMode('walk');
-    else if (does === 'show' || does === 'hide') this.rig.walk.choose(does === 'show');
     else if (does === 'stay') this.rig.walk.dismiss();
     else if (does === 'reload') { const url = new URL(location.href); url.searchParams.set('mode', 'walk'); if (url.href === location.href) location.reload(); else location.replace(url); }
     else if (does === 'copy') {

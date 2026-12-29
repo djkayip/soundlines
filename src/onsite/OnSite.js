@@ -14,22 +14,19 @@ const VAGUE = 40;                  // metres of uncertainty worth telling
 const SAY = {                      // what the visitor is told, in Korean as the place names are
   tap: '눌러서 걷기를 시작하세요. 위치와 동작 사용을 허용해 주세요.',
   seek: '실제 위치를 찾고 있어요.',
-  here: '이제 걸으면 이 세계에서도 함께 걸어요. 방향이 어긋나면 화면을 옆으로 밀어 맞추세요. 주변을 살피며 걸어 주세요.',
+  here: '이제 걸으면 이 세계에서도 함께 걸어요. 방향이 어긋나면 화면을 옆으로 밀어 맞추세요. 주변을 살피며 걸어 주세요. 걷는 모습은 다른 방문자에게도 보여요.',
   vague: (m) => `위치가 아직 흐릿해요 (±${Math.round(m)} m). 하늘이 트인 곳에서 더 잘 맞아요.`,
   wait: '이곳의 숲을 불러오고 있어요. 잠시만 기다려 주세요.',
   away: (home) => `지금 계신 곳은 이 골짜기 밖이라 ${home}에서 시작해요. 걸은 만큼 이곳에서도 움직여요.`,
   reach: '씨앗이 바로 앞에 있어요. 화면에서 씨앗을 눌러 보세요.',
   far: (m) => `씨앗까지 ${m} m예요. 조금 더 가까이 걸어가서 눌러 주세요.`,
-  ask: '지금 걷는 모습을 다른 방문자에게도 보일까요? 실제 위치와 보는 방향이 접속한 모두에게 전해져요.',
-  shown: '이제 다른 방문자에게도 보여요. Controls에서 언제든 끌 수 있어요.',
-  hidden: '다른 방문자에게 보이지 않아요. Controls에서 켤 수 있어요.',
   met: (m) => `${m} m쯤 떨어진 곳에 다른 사람이 걷고 있어요. 화면으로 둘러보세요.`,
   still: '이 기기에는 방향 센서가 없거나 꺼져 있어요. 화면을 밀어 둘러보세요.',
 };
 
 /**
  * The visitor stands in the real valley, phone in hand: satellites and steps say where (`Footing`), gyroscope and compass
- * which way they look (`Heading`), and the world shows that very place. Everything stays on the device.
+ * which way they look (`Heading`), and the world shows that very place, and others the visitor in it (`Company`).
  */
 export class OnSite {
   /**
@@ -40,10 +37,10 @@ export class OnSite {
     this.ground = ground; this.open = open; this.on = false; this.footing = new Footing(); this.heading = new Heading();
     this.position = new THREE.Vector3(); this.aside = { x: 0, z: 0 }; this.want = { x: 0, z: 0 }; this.asked = { x: Infinity, z: 0 };
     this.home = { x: 0, z: 0 }; // where one begins who is not in the valley
-    this.share = false;         // whether other visitors may see where one is
+    this.share = true;          // whether other visitors see where one is: all do, for now
     this.placed = false; this.note = null;
     this.zoom = this.pull = 1;  // how many times nearer everything is drawn, as through a telescope, and what the fingers ask for
-    this.pinching = false; this.chosen = false; // whether they have said if they wish to be seen
+    this.pinching = false;
     let finger = null, second = null, spread = 0; // two fingers pinch
     const apart = () => Math.max(20, Math.hypot(finger.x - second.x, finger.y - second.y));
     for (const k of ['gesturestart', 'gesturechange']) document.addEventListener(k, (e) => { if (this.on) e.preventDefault(); }, { passive: false }); // or Safari enlarges the page itself
@@ -69,8 +66,6 @@ export class OnSite {
   /** The fingers let go: it springs back. */
   release() { this.pinching = false; this.zoom = this.pull = 1; }
 
-  /** Whether others may see them. Asked at every visit, and never taken for granted: it is a real place. */
-  choose(on) { this.share = on; this.chosen = true; this.onShare?.(on); if (this.on) this.#say(on ? 'shown' : 'hidden'); }
 
   /** Call straight from a press of a button: an iPhone asks for its sensors only then. */
   async start(heading = 0) {
@@ -175,7 +170,6 @@ export class OnSite {
     if (this.on && this.since) { // what there is to say
       const vague = footing.accuracy > VAGUE && footing.fixed > 0 && !this.away;
       if (!heading.known && now - this.since > 2500 && !this.saidStill && this.what !== 'blind' && this.what !== 'tap' && !(this.barred && (!footing.known || now - this.told < 4000))) { this.saidStill = true; if (this.barred) this.#help('motion'); else this.#say('still'); }
-      else if (!this.chosen && (this.what === 'here' || this.what === 'away') && now - this.told > 3500 && this.canShare?.()) { this.#say('ask', true); Object.assign(this.note, { ask: true, buttons: [['show', '보이기'], ['hide', '숨기기']] }); }
       else if (this.what === 'here' && vague && now - this.told > 4000) this.#say('vague', false, footing.accuracy);
       else if (this.what === 'vague' && !vague) this.#say('here');
       else if (this.note && !this.note.press && this.what !== 'seek' && this.what !== 'vague' && this.what !== 'wait' && now - this.told > 9000) this.note = null;

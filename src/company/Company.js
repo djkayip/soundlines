@@ -31,8 +31,8 @@ const GIFT = 3.2;                      // seconds the light of a seed stays in t
  *
  * Each computer flies its own craft and its own seeds and tells of them a few times a second; `Track`
  * makes a steady flight of what the others tell. A seed belongs to whoever tore it loose first, which the
- * room settles (server/Room.js); on all other screens it follows what its owner tells. Who is on foot, and wishes to be
- * seen, is an upright form that hovers where they really are and looks where they look. Six draw calls.
+ * room settles (server/Room.js); on all other screens it follows what its owner tells. Who is on foot
+ * is an upright form that hovers where they really are and looks where they look. Six draw calls.
  */
 export class Company extends THREE.Group {
   constructor(world) {
@@ -100,7 +100,7 @@ export class Company extends THREE.Group {
 
   #meet(id, slot, print, last, now) {
     if (!Number.isInteger(slot) || slot < 0 || slot >= MOST) return;
-    const o = { id, slot, print, color: COLOURS[slot], track: new Track(), heard: now, there: 0, gift: 0, tone: new THREE.Color(), due: [], tips: [Wakes.memory(), Wakes.memory()], phase: slot * 2.4 };
+    const o = { id, slot, print, color: COLOURS[slot], track: new Track(), heard: now, there: 0, afoot: false, gift: 0, tone: new THREE.Color(), due: [], tips: [Wakes.memory(), Wakes.memory()], phase: slot * 2.4 };
     if (last) this.#place(o, last, now);
     this.others.set(id, o);
   }
@@ -145,7 +145,8 @@ export class Company extends THREE.Group {
 
   /** Each frame: whether the visitor is on foot, and wishes to be seen. Whoever does not is silent until they have flown well away from where they stood, or taking off would tell it. */
   go(afoot, share) {
-    this.afoot = afoot; const { x, z } = this.mine.at;
+    if (afoot !== this.afoot) { this.afoot = afoot; this.onChange?.(); }
+    const { x, z } = this.mine.at;
     if (afoot) { this.secret = !share; if (this.secret) (this.stood ??= {}, this.stood.x = x, this.stood.z = z); else this.stood = null; }
     else if (this.stood && Math.hypot(x - this.stood.x, z - this.stood.z) > AWAY) { this.stood = null; this.secret = false; }
     else this.secret = !!this.stood;
@@ -156,7 +157,7 @@ export class Company extends THREE.Group {
     const now = performance.now(), list = this.seeds?.list ?? [], led = new Set();
     for (const [i, until] of this.gone) if (now > until - (list[i]?.always && (this.secret || !this.base) ? (REGROW - SOON) * 1000 : 0)) { this.gone.delete(i); this.own.delete(i); this.seeds?.grow(i); }
     for (const o of this.others.values()) {
-      o.track.update(now, dt);
+      o.track.update(now, dt); if (o.track.afoot !== o.afoot) { o.afoot = o.track.afoot; this.onChange?.(); }
       const here = o.track.known && !o.left && !o.hidden && now - o.heard < Math.max(LOST, o.track.told.length < 2 ? 20000 : 0);
       o.there = clamp(o.there + (here ? dt / 0.8 : -dt / 0.8)); o.gift = Math.max(0, o.gift - dt / GIFT);
       if (o.left && !o.there) { this.others.delete(o.id); this.onMove?.(o.slot, o.track.at, 0); continue; }
@@ -258,8 +259,8 @@ export class Company extends THREE.Group {
 
   /** For the map. */
   get crowd() { return [...this.others.values()].filter((o) => o.there > 0.3).map((o) => { v.set(0, 0, -1).applyQuaternion(o.track.facing); return { x: o.track.at.x, z: o.track.at.z, heading: Math.atan2(v.x, -v.z), color: o.color, afoot: o.track.afoot }; }); }
-  /** Colours of all who are here, one's own first; empty when alone for want of a line. */
-  get colours() { return this.link.open && this.slot >= 0 ? [COLOURS[this.slot], ...[...this.others.values()].filter((o) => !o.left).map((o) => o.color)] : []; }
+  /** All who are here, one's own first: their colour, and whether they are on foot; empty when alone for want of a line. */
+  get crew() { return this.link.open && this.slot >= 0 ? [{ color: COLOURS[this.slot], afoot: !!this.afoot }, ...[...this.others.values()].filter((o) => !o.left).map(({ color, afoot }) => ({ color, afoot }))] : []; }
 }
 const flat = new THREE.Euler(), even = new THREE.Quaternion(), level = (q) => { flat.setFromQuaternion(q, 'YXZ'); flat.x *= 0.15; flat.z = 0; return even.setFromEuler(flat); };
 const cm = ({ x, y, z }) => [+x.toFixed(2), +y.toFixed(2), +z.toFixed(2)], fine = ({ x, y, z, w }) => [+x.toFixed(4), +y.toFixed(4), +z.toFixed(4), +w.toFixed(4)];
