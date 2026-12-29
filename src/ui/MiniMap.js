@@ -160,7 +160,7 @@ export class MiniMap {
     }
     for (const o of others) { // whoever is beyond the map shows at its rim
       const [x, y] = at(o), t = Math.min(1, (W / 2 - 10) / Math.abs(x - W / 2 || 1), (H / 2 - 10) / Math.abs(y - H / 2 || 1));
-      g.save(); g.translate(W / 2 + (x - W / 2) * t, H / 2 + (y - H / 2) * t); g.rotate(o.heading - heading); arrow(g, t < 1 ? 0.62 : 0.85, o.color); g.restore();
+      g.save(); g.translate(W / 2 + (x - W / 2) * t, H / 2 + (y - H / 2) * t); g.rotate(o.heading - heading); (o.afoot ? person : arrow)(g, t < 1 ? 0.62 : 0.85, o.color); g.restore();
     }
     // The visitor, always facing up the map.
     g.save(); g.translate(...at(p));
@@ -178,6 +178,12 @@ export class MiniMap {
 
 function arrow(g, size, color) {
   g.scale(size, size); g.beginPath(); g.moveTo(0, -8); g.lineTo(5.5, 6); g.lineTo(0, 3); g.lineTo(-5.5, 6); g.closePath();
+  g.lineJoin = 'round'; g.strokeStyle = 'rgb(8 44 104 / .8)'; g.lineWidth = 3.6; g.stroke(); g.strokeStyle = '#fff6f0'; g.lineWidth = 1.7; g.stroke(); g.fillStyle = color; g.fill();
+}
+
+/** One on foot: a round mark, with a nib that shows which way they look. */
+function person(g, size, color) {
+  g.scale(size, size); g.beginPath(); g.moveTo(0, -11); g.lineTo(4.6, -4.6); g.arc(0, 0, 6.2, -0.82, Math.PI + 0.82); g.closePath();
   g.lineJoin = 'round'; g.strokeStyle = 'rgb(8 44 104 / .8)'; g.lineWidth = 3.6; g.stroke(); g.strokeStyle = '#fff6f0'; g.lineWidth = 1.7; g.stroke(); g.fillStyle = color; g.fill();
 }
 

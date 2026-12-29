@@ -21,15 +21,15 @@ function curve(a, va, b, vb, s, t, out, rate) {
 export class Track {
   constructor() {
     this.told = []; this.shift = Infinity; this.late = 260; this.every = 125; this.rough = 20;
-    this.at = new Vector3(); this.velocity = new Vector3(); this.facing = new Quaternion(); this.boost = 0; this.known = false;
+    this.at = new Vector3(); this.velocity = new Vector3(); this.facing = new Quaternion(); this.boost = 0; this.afoot = false; this.known = false;
     this.seeds = new Map(); // seed -> { at, velocity, facing, free } as seen from the craft
   }
 
-  /** @param {number[]} numbers  stamp, place, facing, velocity, turbo, boost (reserved), then STRIDE numbers a seed  @param {number} now  milliseconds */
-  hear([stamp, x, y, z, qx, qy, qz, qw, vx, vy, vz, boost, , ...rest], now) {
+  /** @param {number[]} numbers  stamp, place, facing, velocity, turbo, 1 for one on foot, then STRIDE numbers a seed  @param {number} now  milliseconds */
+  hear([stamp, x, y, z, qx, qy, qz, qw, vx, vy, vz, boost, gait, ...rest], now) {
     const last = this.told.at(-1);
     if (last && stamp <= last.stamp) return;
-    const it = { stamp, at: new Vector3(x, y, z), facing: new Quaternion(qx, qy, qz, qw).normalize(), velocity: new Vector3(vx, vy, vz), boost, seeds: new Map() };
+    const it = { stamp, at: new Vector3(x, y, z), facing: new Quaternion(qx, qy, qz, qw).normalize(), velocity: new Vector3(vx, vy, vz), boost, afoot: gait === 1, seeds: new Map() };
     for (let i = 0; i + STRIDE <= rest.length; i += STRIDE) { const [s, a, b, c, u, v, w, fx, fy, fz, fw, free] = rest.slice(i, i + STRIDE); it.seeds.set(s, { at: new Vector3(a, b, c), velocity: new Vector3(u, v, w), facing: new Quaternion(fx, fy, fz, fw).normalize(), free: clamp(free) }); }
     const lag = now - stamp;
     if (last) {
@@ -54,7 +54,7 @@ export class Track {
     const when = this.moment(now), told = this.told;
     while (told.length > 2 && told[1].stamp < when) told.shift();
     const a = told[0], b = told[1];
-    this.seeds.clear();
+    this.seeds.clear(); this.afoot = a.afoot;
     if (!b || when <= a.stamp) { const on = clamp((when - a.stamp) / 1000, -0.5, 0.5); this.at.copy(a.at).addScaledVector(a.velocity, on); this.velocity.copy(a.velocity); this.facing.copy(a.facing); this.boost = a.boost; for (const [k, s] of a.seeds) this.seeds.set(k, s); }
     else {
       const past = when > b.stamp, s = (b.stamp - a.stamp) / 1000, t = Math.min(1, (when - a.stamp) / 1000 / s);

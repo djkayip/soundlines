@@ -31,11 +31,11 @@ export class CameraRig {
 
     this.walk = new OnSite(dom, (x, z) => field.heightAt(x, z), (x, z, near) => world.openAt(x, z, near));
     this.walk.onTouch = (x, y) => { if (!this.hop && world.seeds.visible) this.walk.touched(world.seeds.touch(x, y, this.camera, 80 / innerHeight)); }; // 40 points round it: a fingertip
-    this.zoom = 1; // eased after walk.zoom
+    this.zoom = 1; this.recoil = 0; // follows walk.zoom, and springs back when the fingers let go
     this.orbit = new OrbitControls(camera, dom);
     Object.assign(this.orbit, { enabled: false, enableDamping: true, dampingFactor: 0.06, minDistance: 12, maxDistance: 2600, maxPolarAngle: Math.PI * 0.497, zoomSpeed: 0.7 });
     dom.addEventListener('wheel', (e) => { // in flight the wheel is the throttle
-      if (this.mode === 'walk') { e.preventDefault(); this.walk.closer(Math.exp(-e.deltaY * 0.002)); }
+      if (this.mode === 'walk') { e.preventDefault(); this.walk.closer(Math.exp(-e.deltaY * 0.002)); clearTimeout(this.idle); this.idle = setTimeout(() => this.walk.release(), 350); }
       if (this.mode !== 'fly') return;
       e.preventDefault(); this.speed = clamp(this.speed - e.deltaY * 0.0012, 0, 3); this.onSpeed?.(this.speed);
     }, { passive: false });
@@ -51,7 +51,7 @@ export class CameraRig {
   get routeName() { return this.routes[this.route]?.name ?? ''; }
 
   setMode(mode) {
-    if (mode === 'walk' && this.mode === 'walk') { if (this.walk.note?.press || this.walk.blind) this.walk.start(); return; } // asked again for leave to use the sensors
+    if (mode === 'walk' && this.mode === 'walk') { if ((this.walk.note?.press && !this.walk.note.ask) || this.walk.blind) this.walk.start(); return; } // asked again for leave to use the sensors
     if (mode === this.mode) return;
     if (this.mode === 'walk') this.walk.stop();
     const previous = this.mode;
@@ -131,7 +131,11 @@ export class CameraRig {
     else for (const k of Object.keys(m)) m[k] -= m[k] * damp(3, dt);
     if (m.boost < 1e-4) m.boost = 0;
     const s = m.boost * m.boost * (3 - 2 * m.boost), fov = (this.camera.aspect < 1 ? TALL_FOV : FOV) + (this.calm ? 5 : TURBO_WIDER) * s, aim = this.mode === 'walk' ? this.walk.zoom : 1;
-    this.zoom += (aim - this.zoom) * damp(14, dt); if (Math.abs(aim - this.zoom) < 2e-3) this.zoom = aim;
+    if (this.walk.pinching) { this.zoom += (aim - this.zoom) * damp(26, dt); this.recoil = 0; }
+    else if (this.zoom !== 1 || this.recoil) { // a spring, in steps short enough for any frame rate; it swings through once and rests
+      for (let left = Math.min(dt, 0.1); left > 0; left -= 1 / 120) { const h = Math.min(left, 1 / 120), off = Math.log(this.zoom); this.recoil -= (95 * off + (this.calm ? 20 : 11.5) * this.recoil) * h; this.zoom = Math.exp(off + this.recoil * h); }
+      if (Math.abs(this.zoom - 1) < 1e-3 && Math.abs(this.recoil) < 0.01) { this.zoom = 1; this.recoil = 0; }
+    }
     const lens = this.zoom === 1 ? fov : (Math.atan(Math.tan((fov * Math.PI) / 360) / this.zoom) * 360) / Math.PI;
     if (Math.abs(lens - this.camera.fov) > 1e-3) { this.camera.fov = lens; this.camera.updateProjectionMatrix(); }
   }
@@ -149,7 +153,7 @@ export class CameraRig {
       if (t < 0.5) return;
       if (t > 1.7) { this.hop = null; this.fade = 0; }
     }
-    if (walk.placed) { cam.position.copy(walk.position); if (this.world.seeds.visible) walk.seeds(this.world.seeds.nearest(), TOUCH); }
+    if (walk.placed) { cam.position.copy(walk.position); if (this.world.seeds.visible) walk.seeds(this.world.seeds.nearest(), TOUCH); walk.others(this.world.company.met); }
   }
 
   #cinematic(dt) {

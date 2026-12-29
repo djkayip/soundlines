@@ -77,7 +77,7 @@ async function start() {
   const readout = params.get('perf') === '1' ? new Readout() : null; // ?perf=1: frame rate and what is being drawn
   const frame = (dt, elapsed = dt) => {
     renderer.info.reset();
-    rig.update(dt); world.company.afoot = rig.mode === 'walk'; world.company.secret = world.company.afoot && !rig.walk.share; world.update(dt, camera, elapsed, rig.motion.boost); streaks.update(dt, rig.motion, camera.aspect);
+    rig.update(dt); world.company.go(rig.mode === 'walk', rig.walk.share); world.update(dt, camera, elapsed, rig.motion.boost); streaks.update(dt, rig.motion, camera.aspect);
     world.castLight(renderer);
     post.render(world.time, rig.fade, rig.motion.boost); hud.update(camera);
   };

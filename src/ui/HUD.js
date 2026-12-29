@@ -67,8 +67,6 @@ export class HUD {
     this.note = document.createElement('div');
     this.note.id = 'note'; this.note.lang = 'ko'; this.note.setAttribute('role', 'status'); this.note.hidden = true;
     this.note.onclick = (e) => { const does = e.target.dataset?.does; if (does) this.#answer(does, e.target); };
-    this.lens = Object.assign(document.createElement('button'), { id: 'lens', type: 'button', hidden: true, lang: 'ko', title: '원래 크기로' });
-    this.lens.onclick = () => { rig.walk.zoom = 1; };
     this.map = new MiniMap(dataset);
     this.map.seeds = () => (world.seeds.visible ? world.seeds.list : []);
     this.seeds = new SeedCounter(world.harvest);
@@ -77,7 +75,7 @@ export class HUD {
     this.company = new CompanyList(); this.map.others = () => (company.visible ? company.crowd : []);
     company.onChange = () => { this.company.show(company.colours); this.map.own = company.colours[0]; }; company.onChange();
     company.onGift = (whose, color) => { this.company.gather(whose.color, color); this.map.mark(whose.track.at, color); };
-    document.body.append(this.el, this.place, this.keys, this.note, this.lens, this.map.el, this.seeds.el, this.company.el);
+    document.body.append(this.el, this.place, this.keys, this.note, this.map.el, this.seeds.el, this.company.el);
 
     const $ = (s) => this.el.querySelector(s);
     this.fps = $('.fps'); this.seedInput = $('#seed'); this.hint = $('.hint');
@@ -97,7 +95,8 @@ export class HUD {
       f.oninput = () => { FORCES[f.dataset.force] = f.value / 100; f.nextElementSibling.textContent = `${f.value}%`; };
       f.value = FORCES[f.dataset.force] * 100; f.oninput();
     }
-    $('[name=share]').onchange = (e) => { rig.walk.share = e.target.checked; };
+    $('[name=share]').onchange = (e) => { rig.walk.choose(e.target.checked); };
+    rig.walk.onShare = (on) => { $('[name=share]').checked = on; }; rig.walk.canShare = () => company.link.open;
     rig.onSpeed = (v) => { $('[name=speed]').value = v; };
     const invert = $('[name=invert]');
     // Keys and mouse work like a stick; a finger leads the way it moves. Each remembers its own choice.
@@ -191,6 +190,7 @@ export class HUD {
 
   async #answer(does, button) {
     if (does === 'retry') this.setMode('walk');
+    else if (does === 'show' || does === 'hide') this.rig.walk.choose(does === 'show');
     else if (does === 'stay') this.rig.walk.dismiss();
     else if (does === 'reload') { const url = new URL(location.href); url.searchParams.set('mode', 'walk'); if (url.href === location.href) location.reload(); else location.replace(url); }
     else if (does === 'copy') {
@@ -203,8 +203,6 @@ export class HUD {
     this.frames++;
     const e = camera.matrixWorld.elements; this.map.update(camera.position, Math.atan2(-e[8], e[10])); // it looks along its own -z
     const say = this.rig.walk.note;
-    const zoom = this.rig.mode === 'walk' ? this.rig.walk.zoom : 1, lens = zoom > 1.04 ? `${zoom.toFixed(1)}배 · 원래대로` : '';
-    if (lens !== this.lensed) { this.lensed = lens; this.lens.hidden = !lens; this.lens.textContent = lens; }
     if (say !== this.said) { this.said = say; this.note.hidden = !say; if (say) this.#tell(say); }
     const { boost } = this.rig.motion;
     if (boost !== this.shownBoost) { this.shownBoost = boost; this.keys.style.setProperty('--boost', boost.toFixed(3)); }

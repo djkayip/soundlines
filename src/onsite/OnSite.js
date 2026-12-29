@@ -20,6 +20,10 @@ const SAY = {                      // what the visitor is told, in Korean as the
   away: (home) => `지금 계신 곳은 이 골짜기 밖이라 ${home}에서 시작해요. 걸은 만큼 이곳에서도 움직여요.`,
   reach: '씨앗이 바로 앞에 있어요. 화면에서 씨앗을 눌러 보세요.',
   far: (m) => `씨앗까지 ${m} m예요. 조금 더 가까이 걸어가서 눌러 주세요.`,
+  ask: '지금 걷는 모습을 다른 방문자에게도 보일까요? 실제 위치와 보는 방향이 접속한 모두에게 전해져요.',
+  shown: '이제 다른 방문자에게도 보여요. Controls에서 언제든 끌 수 있어요.',
+  hidden: '다른 방문자에게 보이지 않아요. Controls에서 켤 수 있어요.',
+  met: (m) => `${m} m쯤 떨어진 곳에 다른 사람이 걷고 있어요. 화면으로 둘러보세요.`,
   still: '이 기기에는 방향 센서가 없거나 꺼져 있어요. 화면을 밀어 둘러보세요.',
 };
 
@@ -38,7 +42,8 @@ export class OnSite {
     this.home = { x: 0, z: 0 }; // where one begins who is not in the valley
     this.share = false;         // whether other visitors may see where one is
     this.placed = false; this.note = null;
-    this.zoom = 1;              // how many times nearer everything is drawn, as through a telescope
+    this.zoom = this.pull = 1;  // how many times nearer everything is drawn, as through a telescope, and what the fingers ask for
+    this.pinching = false; this.chosen = false; // whether they have said if they wish to be seen
     let finger = null, second = null, spread = 0; // two fingers pinch
     const apart = () => Math.max(20, Math.hypot(finger.x - second.x, finger.y - second.y));
     for (const k of ['gesturestart', 'gesturechange']) document.addEventListener(k, (e) => { if (this.on) e.preventDefault(); }, { passive: false }); // or Safari enlarges the page itself
@@ -53,14 +58,19 @@ export class OnSite {
       finger.still = false; const k = this.span / innerHeight; this.heading.nudge((e.clientX - finger.x) * k, (e.clientY - finger.y) * k); finger.x = e.clientX; finger.y = e.clientY;
     });
     for (const k of ['pointerup', 'pointercancel']) dom.addEventListener(k, (e) => {
-      if (second && (e.pointerId === second.id || e.pointerId === finger.id)) { if (e.pointerId === finger.id) finger = { ...finger, ...second }; second = null; return; } // the finger that stays goes on as before
+      if (second && (e.pointerId === second.id || e.pointerId === finger.id)) { if (e.pointerId === finger.id) finger = { ...finger, ...second }; second = null; this.release(); return; } // the finger that stays goes on as before
       if (finger?.id !== e.pointerId) return; if (k === 'pointerup' && this.on && finger.still && performance.now() - finger.since < 700) this.onTouch?.((e.clientX / innerWidth) * 2 - 1, 1 - (e.clientY / innerHeight) * 2); finger = null; });
     this.span = 1.1;            // radians from the bottom of the view to its top
     document.addEventListener('visibilitychange', () => { if (!this.on || document.hidden) return; this.#wake(); if (this.blind === 'denied') this.#locate(); }); // back from the settings, perhaps: it may be allowed now
   }
 
-  /** Draws the view nearer by so many times, within limits. */
-  closer(times) { const z = clamp(this.zoom * times, 1, CLOSEST); this.zoom = z; }
+  /** Draws the view nearer by so many times; past the limits it gives way less and less. */
+  closer(times) { this.pinching = true; const p = (this.pull = clamp(this.pull * times, 0.3, CLOSEST * 3)); this.zoom = p > CLOSEST ? CLOSEST * (p / CLOSEST) ** 0.2 : p < 1 ? p ** 0.2 : p; }
+  /** The fingers let go: it springs back. */
+  release() { this.pinching = false; this.zoom = this.pull = 1; }
+
+  /** Whether others may see them. Asked at every visit, and never taken for granted: it is a real place. */
+  choose(on) { this.share = on; this.chosen = true; this.onShare?.(on); if (this.on) this.#say(on ? 'shown' : 'hidden'); }
 
   /** Call straight from a press of a button: an iPhone asks for its sensors only then. */
   async start(heading = 0) {
@@ -92,7 +102,7 @@ export class OnSite {
   }
 
   stop() {
-    this.on = false; this.zoom = 1; this.turn = (this.turn ?? 0) + 1; this.ears?.abort(); this.ears = null;
+    this.on = false; this.release(); this.turn = (this.turn ?? 0) + 1; this.ears?.abort(); this.ears = null;
     if (this.watch !== undefined) navigator.geolocation.clearWatch(this.watch); this.watch = undefined;
     this.lock?.release?.().catch(() => {}); this.lock = null; this.note = null;
   }
@@ -145,6 +155,12 @@ export class OnSite {
   }
   touched(answer) { if (!answer) return; if (!answer.near) this.#say('far', false, Math.round(answer.away)); else if (this.what === 'reach' || this.what === 'far') this.note = null; }
 
+  /** Another one on foot has come near: metres to them. */
+  others(nearest) {
+    if (nearest > 110) this.greeted = false;
+    else if (nearest < 80 && !this.greeted && !this.note) { this.greeted = true; this.#say('met', false, Math.round(nearest)); }
+  }
+
   get facing() { return this.heading.facing; }
 
   /** While the land one is to be set down on is still being worked out. */
@@ -159,6 +175,7 @@ export class OnSite {
     if (this.on && this.since) { // what there is to say
       const vague = footing.accuracy > VAGUE && footing.fixed > 0 && !this.away;
       if (!heading.known && now - this.since > 2500 && !this.saidStill && this.what !== 'blind' && this.what !== 'tap' && !(this.barred && (!footing.known || now - this.told < 4000))) { this.saidStill = true; if (this.barred) this.#help('motion'); else this.#say('still'); }
+      else if (!this.chosen && (this.what === 'here' || this.what === 'away') && now - this.told > 3500 && this.canShare?.()) { this.#say('ask', true); Object.assign(this.note, { ask: true, buttons: [['show', '보이기'], ['hide', '숨기기']] }); }
       else if (this.what === 'here' && vague && now - this.told > 4000) this.#say('vague', false, footing.accuracy);
       else if (this.what === 'vague' && !vague) this.#say('here');
       else if (this.note && !this.note.press && this.what !== 'seek' && this.what !== 'vague' && this.what !== 'wait' && now - this.told > 9000) this.note = null;

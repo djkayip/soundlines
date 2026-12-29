@@ -11,10 +11,16 @@ import { Track } from './Track.js';
 import { Wakes } from './Wakes.js';
 import { FIN_TIP, whaleGeometry } from './whaleGeometry.js';
 import { whaleMaterial, whaleShadow } from './whaleMaterial.js';
+import { TALL, walkerGeometry } from './walkerGeometry.js';
+import { walkerMaterial, walkerShadow } from './walkerMaterial.js';
 
 const SOON = 20;                        // seconds until a seed that is always there (REGIONS) stands again for a visitor who gathers by themselves
 const FAR = 5000;                      // metres beyond which a craft is not drawn
 const TELL = { near: 100, far: 330, rest: 1000, alone: 12000 }; // milliseconds between two messages: with others close by, far off, while standing still, and with nobody there to see
+const STROLL = { near: 300, far: 1000, close: 400 }; // the same on foot, which is slower and goes on for longer; and what is close by then
+const HOVER = 0.32;                    // metres between the ground and one on foot
+const AWAY = 500;                      // metres
+const GONE = 2;                        // told in place of a gait by one who no longer wishes to be seen
 const CLOSE = 1200;                    // metres that count as close by
 const LOST = 9000;                     // milliseconds of silence after which a craft fades
 const GIFT = 3.2;                      // seconds the light of a seed stays in the craft that took it in
@@ -25,7 +31,8 @@ const GIFT = 3.2;                      // seconds the light of a seed stays in t
  *
  * Each computer flies its own craft and its own seeds and tells of them a few times a second; `Track`
  * makes a steady flight of what the others tell. A seed belongs to whoever tore it loose first, which the
- * room settles (server/Room.js); on all other screens it follows what its owner tells. Four draw calls.
+ * room settles (server/Room.js); on all other screens it follows what its owner tells. Who is on foot, and wishes to be
+ * seen, is an upright form that hovers where they really are and looks where they look. Six draw calls.
  */
 export class Company extends THREE.Group {
   constructor(world) {
@@ -37,9 +44,12 @@ export class Company extends THREE.Group {
     for (const [k, n] of [['aHull', 3], ['aLight', 3], ['aGift', 3], ['aLife', 4]]) g.setAttribute(k, each(n));
     this.craft = new THREE.InstancedMesh(g, whaleMaterial(), MOST);
     Object.assign(this.craft, { frustumCulled: false, castShadow: true, receiveShadow: true, customDepthMaterial: whaleShadow(), count: 0, visible: false }); this.craft.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.wakes = new Wakes(MOST); this.motes = new Motes(MOST * 5); this.wakes.visible = this.motes.visible = false;
-    this.add(this.craft, this.wakes, this.motes);
-    this.mine = { at: new THREE.Vector3(), velocity: new THREE.Vector3(), facing: new THREE.Quaternion(), boost: 0, when: 0, told: 0, moved: 0 };
+    const upright = walkerGeometry(); for (const [k, n] of [['aHull', 3], ['aLight', 3], ['aGift', 3], ['aLife', 4]]) upright.setAttribute(k, each(n));
+    this.walkers = new THREE.InstancedMesh(upright, walkerMaterial(), MOST);
+    Object.assign(this.walkers, { frustumCulled: false, castShadow: true, receiveShadow: true, customDepthMaterial: walkerShadow(), count: 0, visible: false }); this.walkers.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.wakes = new Wakes(MOST); this.motes = new Motes(MOST * 7); this.wakes.visible = this.motes.visible = false;
+    this.add(this.craft, this.walkers, this.wakes, this.motes);
+    this.mine = { at: new THREE.Vector3(), velocity: new THREE.Vector3(), facing: new THREE.Quaternion(), boost: 0, when: 0, told: 0, moved: 0, last: { at: new THREE.Vector3(), facing: new THREE.Quaternion() } };
     this.link = new Link({ hello: () => this.#hello(), hear: (m) => this.#hear(m), lost: () => this.#lost() });
   }
 
@@ -59,7 +69,7 @@ export class Company extends THREE.Group {
 
   #hear([word, ...m]) {
     const now = performance.now();
-    if (word === 'at') { const o = this.others.get(m[0]); if (o && m.length >= 14 && m.every(Number.isFinite)) { o.heard = now; o.track.hear(m.slice(1), now); } return; }
+    if (word === 'at') { const o = this.others.get(m[0]); if (o && m.length >= 14 && m.every(Number.isFinite)) this.#place(o, m.slice(1), now); return; }
     if (word === 'yes') {
       const [, slot, [ago, time, hour], others, gone, held] = m, first = !this.base;
       this.slot = slot; this.base = { now, time: time + ago, hour: hour + ago * (24 / DAY_SECONDS) };
@@ -80,6 +90,8 @@ export class Company extends THREE.Group {
     }
   }
 
+  #place(o, numbers, now) { o.heard = now; o.hidden = numbers[12] === GONE; if (!o.hidden) o.track.hear(numbers, now); }
+
   /** What another did is shown when their craft, which is seen a little late, gets there. */
   #when(o, run) { const last = o?.track.told.at(-1); if (last) o.due.push({ stamp: last.stamp, run }); else run(); }
 
@@ -89,7 +101,7 @@ export class Company extends THREE.Group {
   #meet(id, slot, print, last, now) {
     if (!Number.isInteger(slot) || slot < 0 || slot >= MOST) return;
     const o = { id, slot, print, color: COLOURS[slot], track: new Track(), heard: now, there: 0, gift: 0, tone: new THREE.Color(), due: [], tips: [Wakes.memory(), Wakes.memory()], phase: slot * 2.4 };
-    if (last) o.track.hear(last, now);
+    if (last) this.#place(o, last, now);
     this.others.set(id, o);
   }
 
@@ -131,18 +143,27 @@ export class Company extends THREE.Group {
     this.#tell(performance.now(), i); this.link.send('take', i); // its last place first, at the nose
   }
 
+  /** Each frame: whether the visitor is on foot, and wishes to be seen. Whoever does not is silent until they have flown well away from where they stood, or taking off would tell it. */
+  go(afoot, share) {
+    this.afoot = afoot; const { x, z } = this.mine.at;
+    if (afoot) { this.secret = !share; if (this.secret) (this.stood ??= {}, this.stood.x = x, this.stood.z = z); else this.stood = null; }
+    else if (this.stood && Math.hypot(x - this.stood.x, z - this.stood.z) > AWAY) { this.stood = null; this.secret = false; }
+    else this.secret = !!this.stood;
+  }
+
   /** Before the seeds move: where the others are now, and the seeds they are drawing in. */
   lead(dt) {
     const now = performance.now(), list = this.seeds?.list ?? [], led = new Set();
     for (const [i, until] of this.gone) if (now > until - (list[i]?.always && (this.secret || !this.base) ? (REGROW - SOON) * 1000 : 0)) { this.gone.delete(i); this.own.delete(i); this.seeds?.grow(i); }
     for (const o of this.others.values()) {
       o.track.update(now, dt);
-      const here = o.track.known && !o.left && now - o.heard < Math.max(LOST, o.track.told.length < 2 ? 20000 : 0);
+      const here = o.track.known && !o.left && !o.hidden && now - o.heard < Math.max(LOST, o.track.told.length < 2 ? 20000 : 0);
       o.there = clamp(o.there + (here ? dt / 0.8 : -dt / 0.8)); o.gift = Math.max(0, o.gift - dt / GIFT);
       if (o.left && !o.there) { this.others.delete(o.id); this.onMove?.(o.slot, o.track.at, 0); continue; }
       const { at, velocity, seeds } = o.track, when = o.track.moment(now);
       while (o.due.length && o.due[0].stamp <= when + 8) o.due.shift().run();
-      at.y = Math.max(at.y, this.world.field.heightAt(at.x, at.z) + 1.4);
+      if (o.track.afoot) { o.ground = this.world.field.heightAt(at.x, at.z); at.y = o.ground + 1.6; o.pace = (o.pace ?? 0) + (Math.min(1, Math.hypot(velocity.x, velocity.z) / 1.4) - (o.pace ?? 0)) * Math.min(1, 2 * dt); }
+      else at.y = Math.max(at.y, this.world.field.heightAt(at.x, at.z) + 1.4);
       if (o.left || o.print !== this.print) continue;
       for (const [i, s] of seeds) {
         const seed = list[i], b = seed?.body;
@@ -163,18 +184,18 @@ export class Company extends THREE.Group {
     const now = performance.now(), { mine, craft, wakes, motes } = this, p = goal.setFromMatrixPosition(camera.matrixWorld), pause = (now - mine.when) / 1000;
     if (pause > 0) { v.subVectors(p, mine.at).divideScalar(pause); if (v.length() > 400 || pause > 0.5) mine.velocity.set(0, 0, 0); else mine.velocity.lerp(v, 1 - Math.exp(-25 * pause)); }
     const facing = this.afoot ? level(camera.quaternion) : camera.quaternion; // others see a craft, and it does not nod with the phone in one's hand
-    if (this.afoot ? now - mine.moved > 400 && (p.distanceTo(mine.at) > 0.012 || facing.angleTo(mine.facing) > 0.03) : p.distanceTo(mine.at) > 0.02 || facing.angleTo(mine.facing) > 0.002) mine.moved = now;
+    if (this.afoot ? p.distanceTo(mine.last.at) > 0.15 || facing.angleTo(mine.last.facing) > 0.07 : p.distanceTo(mine.at) > 0.02 || facing.angleTo(mine.facing) > 0.002) mine.moved = now;
     mine.at.copy(p); mine.facing.copy(facing); mine.boost = boost; mine.when = now;
 
     frustum.setFromProjectionMatrix(view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
-    const night = shared.uGlow.value, { aHull, aLight, aGift, aLife } = craft.geometry.attributes; let n = 0, nearest = Infinity;
+    const night = shared.uGlow.value, { aHull, aLight, aGift, aLife } = craft.geometry.attributes; let n = 0, m = 0, nearest = Infinity; this.met = Infinity;
     wakes.begin(); motes.begin();
     for (const o of this.others.values()) {
       const { at, velocity, facing } = o.track, away = at.distanceTo(p), speed = velocity.length();
-      if (!o.left) nearest = Math.min(nearest, away);
-      this.onMove?.(o.slot, at, o.there * (0.55 + 0.5 * o.gift + 0.2 * o.track.boost));
+      if (!o.left && !o.hidden) { nearest = Math.min(nearest, away); if (o.track.afoot && o.there > 0.5) this.met = Math.min(this.met, away); }
+      this.onMove?.(o.slot, at, o.there * (o.track.afoot ? 0.3 : 0.55 + 0.5 * o.gift + 0.2 * o.track.boost));
       if (!o.there || away > FAR) continue;
-      o.tips.forEach((memory, k) => wakes.put(memory, tip.copy(FIN_TIP).setX(FIN_TIP.x * (k ? 1 : -1) * (1 - 0.2 * o.track.boost)).applyQuaternion(facing).add(at), dt, LIGHTS[o.slot], o.there * smoothstep(5, 24, speed) * (0.5 + 0.5 * o.track.boost)));
+      if (!o.track.afoot) o.tips.forEach((memory, k) => wakes.put(memory, tip.copy(FIN_TIP).setX(FIN_TIP.x * (k ? 1 : -1) * (1 - 0.2 * o.track.boost)).applyQuaternion(facing).add(at), dt, LIGHTS[o.slot], o.there * smoothstep(5, 24, speed) * (0.5 + 0.5 * o.track.boost)));
       if (o.gift > 0.01) { // the taking of a seed is seen from afar: its thread of light flares up from the craft and is drawn in, and two hoops in its colour run out round it
         const t = 1 - o.gift, near = smoothstep(6, 25, away);
         motes.put(at, 0.32, o.tone, near * smoothstep(0, 0.05, t) * o.gift ** 0.7, 120 * o.gift ** 1.5);
@@ -183,23 +204,39 @@ export class Company extends THREE.Group {
       }
       ball.center.copy(at); ball.radius = away < 260 ? 45 : 5; // one out of view may still cast its shadow into it
       if (!frustum.intersectsSphere(ball)) continue;
+      if (o.track.afoot) { this.#stand(o, m++, away, night); continue; }
       craft.setMatrixAt(n, matrix.compose(at, facing, ONE));
       HULLS[o.slot].toArray(aHull.array, n * 3); LIGHTS[o.slot].toArray(aLight.array, n * 3); o.tone.toArray(aGift.array, n * 3);
       aLife.array.set([o.phase, o.track.boost, o.gift, o.there], n * 4); n++;
       motes.put(at, 3.4 + 2 * o.gift, o.gift > 0.05 ? o.tone : LIGHTS[o.slot], o.there * (0.45 * Math.max(0.5 * night, smoothstep(120, 600, away)) + 0.4 * o.gift) * smoothstep(8, 30, away)); // from afar a point of light in its colour
     }
-    craft.count = n; craft.visible = n > 0;
+    craft.count = n; craft.visible = n > 0; this.walkers.count = m; this.walkers.visible = m > 0;
+    if (m) for (const a of [this.walkers.instanceMatrix, ...['aHull', 'aLight', 'aGift', 'aLife'].map((k) => this.walkers.geometry.attributes[k])]) a.needsUpdate = true;
     if (n) for (const a of [craft.instanceMatrix, aHull, aLight, aGift, aLife]) a.needsUpdate = true;
     wakes.end(); motes.end();
 
-    const busy = this.seeds?.list.some((s) => s.state === 'attracting' && !s.body.led), every = !this.others.size ? TELL.alone : busy || (nearest < CLOSE && now - mine.moved < 400) ? TELL.near : now - mine.moved > 400 ? TELL.rest : TELL.far;
-    if (this.link.open && now - mine.told >= every - 4) this.#tell(now);
+    const busy = this.seeds?.list.some((s) => s.state === 'attracting' && !s.body.led), every = !this.others.size ? TELL.alone : busy ? TELL.near : this.afoot ? (now - mine.moved > 400 ? TELL.rest : nearest < STROLL.close ? STROLL.near : STROLL.far) : (nearest < CLOSE && now - mine.moved < 400) ? TELL.near : now - mine.moved > 400 ? TELL.rest : TELL.far;
+    if (this.link.open && (now - mine.told >= every - 4 || (this.secret && this.seen))) this.#tell(now);
+  }
+
+  /** One on foot, over the true place: upright, turned as they turn, leaning a little into their way. */
+  #stand(o, i, away, night) {
+    const { at, facing } = o.track, { walkers, motes } = this, { aHull, aLight, aGift, aLife } = walkers.geometry.attributes, time = shared.uTime.value, h = (x, z) => this.world.field.heightAt(x, z);
+    flat.setFromQuaternion(facing, 'YXZ'); flat.set(-0.09 * (o.pace ?? 0) + 0.015 * Math.sin(time * 0.8 + o.phase), flat.y, 0.02 * Math.sin(time * 0.6 + o.phase * 2));
+    const over = HOVER + 0.05 * Math.sin(time * 1.1 + o.phase); goal.set(at.x, o.ground + over, at.z);
+    walkers.setMatrixAt(i, matrix.compose(goal, even.setFromEuler(flat), ONE));
+    HULLS[o.slot].toArray(aHull.array, i * 3); LIGHTS[o.slot].toArray(aLight.array, i * 3); o.tone.toArray(aGift.array, i * 3); aLife.array.set([o.phase, o.pace ?? 0, o.gift, o.there], i * 4);
+    v.set(h(at.x - 0.8, at.z) - h(at.x + 0.8, at.z), 1.6, h(at.x, at.z - 0.8) - h(at.x, at.z + 0.8)).normalize();
+    if (away < 500) motes.lay(tip.set(at.x, o.ground, at.z), 0.72, v, o.there * smoothstep(500, 250, away) * (night > 0.5 ? 0.35 : 0.6));
+    motes.put(tip.set(at.x, goal.y + 1.7, at.z), 0.9 + o.gift, o.gift > 0.05 ? o.tone : LIGHTS[o.slot], o.there * (0.4 * Math.max(0.6 * night, smoothstep(40, 200, away)) + 0.4 * o.gift) * smoothstep(2, 7, away));
+    motes.put(tip.setY(goal.y + TALL + 0.15), 0.035, LIGHTS[o.slot], o.there * smoothstep(18, 50, away) * smoothstep(1700, 1200, away), 26); // to be found from afar, as seeds are
   }
 
   #tell(now, last = -1) {
     if (!this.link.open) return;
+    if (this.secret && this.seen) { this.seen = false; this.mine.told = now; this.link.send('at', Math.round(now), 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, GONE); return; } // the room remembers the last place told, for newcomers: it must forget the real one
     if (this.secret) { if (now - this.mine.told >= TELL.alone) { this.mine.told = now; this.link.send('still'); } return; } // a real place is told to nobody unasked, only that one is still here
-    const { mine: m } = this, out = [Math.round(now), ...cm(m.at), ...fine(m.facing), ...cm(m.velocity), +m.boost.toFixed(2), 0];
+    const { mine: m } = this, out = [Math.round(now), ...cm(m.at), ...fine(m.facing), ...cm(m.velocity), +m.boost.toFixed(2), this.afoot ? 1 : 0]; this.seen = this.afoot; m.last.at.copy(m.at); m.last.facing.copy(m.facing);
     (this.seeds?.list ?? []).forEach((s, i) => { const b = s.body; if (b.loose && !b.led && (s.state !== 'collected' || i === last) && out.length < 13 + 36) out.push(i, ...cm(v.subVectors(b.at, m.at)), ...cm(v.subVectors(b.velocity, m.velocity)), ...fine(b.facing), +b.free.toFixed(2)); });
     m.told = now; this.link.send('at', ...out);
   }
@@ -220,7 +257,7 @@ export class Company extends THREE.Group {
   pools() { return LIGHTS.map((color, i) => ({ x: 0, z: 0, reach: 30, color, phase: i / MOST, period: 7, strength: 0 })); }
 
   /** For the map. */
-  get crowd() { return [...this.others.values()].filter((o) => o.there > 0.3).map((o) => { v.set(0, 0, -1).applyQuaternion(o.track.facing); return { x: o.track.at.x, z: o.track.at.z, heading: Math.atan2(v.x, -v.z), color: o.color }; }); }
+  get crowd() { return [...this.others.values()].filter((o) => o.there > 0.3).map((o) => { v.set(0, 0, -1).applyQuaternion(o.track.facing); return { x: o.track.at.x, z: o.track.at.z, heading: Math.atan2(v.x, -v.z), color: o.color, afoot: o.track.afoot }; }); }
   /** Colours of all who are here, one's own first; empty when alone for want of a line. */
   get colours() { return this.link.open && this.slot >= 0 ? [COLOURS[this.slot], ...[...this.others.values()].filter((o) => !o.left).map((o) => o.color)] : []; }
 }
