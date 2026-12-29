@@ -1,7 +1,6 @@
-/** A faceted pod with its fan of threads, the same form as in the world (seedGeometry.js). */
-const ICON = `<svg viewBox="0 0 24 32" aria-hidden="true">
-  <g fill="none" stroke="currentColor" stroke-width=".9" stroke-linecap="round"><path d="M12 13 5.4 4.4M12 13l-3-9.8M12 13l3-9.8M12 13l6.6-8.6"/></g>
-  <g fill="currentColor"><path d="m5.4 2.9 1 1.5-1 1.5-1-1.5zM9 1.6l1 1.5-1 1.5-1-1.5zM15 1.6l1 1.5-1 1.5-1-1.5zM18.6 2.9l1 1.5-1 1.5-1-1.5z"/>
+/** A faceted pod, the same form as in the world (seedGeometry.js). */
+const ICON = `<svg viewBox="3 10 18 23" aria-hidden="true">
+  <g fill="currentColor">
   <path opacity=".5" d="M12 12 6.2 20 12 31z"/><path opacity=".78" d="M12 12l5.8 8L12 31z"/></g>
   <path class="core" d="m12 16 2.3 4.6L12 26l-2.3-5.4z"/></svg>`;
 

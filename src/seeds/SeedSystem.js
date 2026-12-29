@@ -10,8 +10,10 @@ import { seedGeometry } from './seedGeometry.js';
 import { NOSE, TOUCH, release, seedBody, stepSeeds } from './seedPhysics.js';
 
 const FAR = 2400;               // metres beyond which a seed is lost in the haze
+const AFOOT = 0.26;              // its size for one on foot: some 1.5 m tall. At 6 m it looked like something small standing near, and the walk to it was endless
 const BEAM = { tall: 95, from: 60, to: 1700 };          // the thread of light above a waiting seed: its height, and from how far to how far it shows
 const SPARKS = Math.round(120 * quality.streaks), RIPPLE = 1.7; // sparks when a seed is taken in, and seconds the light takes to run out to the edge of the view
+const SHADE = { to: 700 };       // metres from which the shadow under a seed is seen
 const GOLDEN = 2.39996;
 
 /**
@@ -47,6 +49,7 @@ export class SeedSystem extends THREE.Group {
     this.pods.instanceMatrix.setUsage(THREE.DynamicDrawUsage); this.pods.frustumCulled = false; this.pods.count = 0;
     this.pods.castShadow = this.pods.receiveShadow = true; this.pods.customDepthMaterial = podShadow();
     this.motes = new Motes(n * 2 + 900);
+    this.small = 0; // 1 for one on foot
     this.sparks = []; // those in the air: { age, life, space, at, way, size, tone }
     this.eye = { position: new THREE.Vector3(), from: new THREE.Vector3(), right: new THREE.Vector3(), up: new THREE.Vector3(), ahead: new THREE.Vector3(), span: 1 };
     this.add(this.pods, this.motes);
@@ -76,7 +79,7 @@ export class SeedSystem extends THREE.Group {
       if (s.state !== 'idle' || s.body.taken) return;
       point.copy(s.position).applyMatrix4(camera.matrixWorldInverse); const deep = -point.z; if (deep < 0.5) return;
       const off = Math.hypot((point.x * tall) / deep - x * wide, (point.y * tall) / deep - y), away = point.length();
-      if (off < Math.max(most, (s.size * 0.55 * tall) / deep) && away < least) { least = away; found = s; }
+      if (off < Math.max(most, (s.size * this.sized * 0.55 * tall) / deep) && away < least) { least = away; found = s; }
     });
     if (!found) return null;
     const away = Math.hypot(found.position.x - this.eye.position.x, found.position.z - this.eye.position.z), near = away <= TOUCH;
@@ -86,6 +89,9 @@ export class SeedSystem extends THREE.Group {
 
   /** Metres to the nearest seed waiting to be touched. */
   nearest() { let least = Infinity; this.list.forEach((s) => { if (s.state === 'idle' && !s.body.taken) least = Math.min(least, Math.hypot(s.position.x - this.eye.position.x, s.position.z - this.eye.position.z)); }); return least; }
+
+  /** Size of the seeds, by how the visitor travels. */
+  get sized() { return lerp(1, AFOOT, smoothstep(0, 1, this.small)); }
 
   #craft() { const { eye } = this; return { from: eye.from, eye: eye.position, ahead: eye.ahead, up: eye.up, going, span: eye.span, sight: eye.sight, afoot: this.afoot }; }
   #air(time) { return { time, around: this.around, wind: shared.uWind.value, floor: this.surface }; }
@@ -97,6 +103,7 @@ export class SeedSystem extends THREE.Group {
     const { eye, motes, pods } = this, ripple = shared.uRipple.value;
     ripple.w = Math.min(1, ripple.w + dt / RIPPLE);
     if (!this.visible) return;
+    this.small = clamp(this.small + (this.afoot ? dt : -dt) / 1.2); const { small, sized } = this;
     eye.from.copy(eye.position);
     if (dt > 0) going.setFromMatrixPosition(camera.matrixWorld).sub(eye.position).divideScalar(dt);
     eye.position.setFromMatrixPosition(camera.matrixWorld);
@@ -104,6 +111,7 @@ export class SeedSystem extends THREE.Group {
     camera.matrixWorld.extractBasis(eye.right, eye.up, eye.ahead); eye.ahead.negate(); eye.span = 1 / camera.projectionMatrix.elements[0]; eye.sight = Math.max(eye.span, 1 / camera.projectionMatrix.elements[5]); // an upright phone sees farther up than aside
     frustum.setFromProjectionMatrix(view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     if (dt > 0) {
+      this.list.forEach((s) => { s.body.girth = s.size * 0.6 * sized; });
       this.list.forEach(({ state, body }) => { if (state === 'attracting' && !body.led && (body.look = (body.look ?? 0) - dt) <= 0) { body.look = 0.5; body.trees = this.around(body.at, 90); } });
       stepSeeds(this.list.filter((s) => s.state !== 'collected' && !s.body.led).map((s) => s.body), dt, this.#craft(), this.#air(this.time = time));
     }
@@ -120,16 +128,17 @@ export class SeedSystem extends THREE.Group {
       }
       if (body.caught) { this.onMove?.(i, s.position, 0); this.#gather(s, i); return; }
       if (s.sprout < 1) s.sprout = Math.min(1, s.sprout + dt / 5);
-      const size = s.size * smoothstep(0, 1, s.sprout ?? 1) * (this.afoot ? lerp(1, clamp((close - 0.5) / 7) ** 0.6, body.free) : clamp((close - 0.5) / 7) ** 0.6), calm = 1 - body.free; // it keeps its size, so it looms as it comes, and is taken in only at the last
+      const size = s.size * sized * smoothstep(0, 1, s.sprout ?? 1) * (this.afoot ? lerp(1, clamp((close - 0.5) / 7) ** 0.6, body.free) : clamp((close - 0.5) / 7) ** 0.6), calm = 1 - body.free; // it keeps its size, so it looms as it comes, and is taken in only at the last
       const light = lerp(0.8 + 0.25 * Math.sin((time / s.breath) * 6.283 + s.phase) + (this.afoot && away < TOUCH + 4 ? 0.45 + 0.35 * Math.sin(time * 4.2) : 0), 1.7, body.free * smoothstep(0.1, 1, body.near));
-      const thread = calm * smoothstep(BEAM.from, BEAM.from + 90, away) * smoothstep(BEAM.to, BEAM.to * 0.7, away);
-      if (thread > 0.01) motes.put(point.copy(s.position).setY(s.position.y + s.size * 0.8), 0.12, s.tone, thread * lerp(1, 0.6, night), BEAM.tall * (0.2 + 0.8 * calm));
+      const thread = calm * smoothstep(lerp(BEAM.from, 14, small), lerp(BEAM.from + 90, 45, small), away) * smoothstep(BEAM.to, BEAM.to * 0.7, away);
+      if (thread > 0.01) motes.put(point.copy(s.position).setY(s.position.y + s.size * sized * 0.8), 0.12 * sized, s.tone, thread * lerp(1, 0.6, night), lerp(BEAM.tall, 26, small) * (0.2 + 0.8 * calm));
       ball.center.copy(s.position); ball.radius = away < 160 ? 40 : 6; // one out of view may still cast its shadow into it
       if (body.loose || body.free > 0.01) this.onMove?.(i, s.position, Math.max(0, 0.5 + 0.5 * body.free)); // its light on the ground goes with it
+      if (away < SHADE.to) this.#shade(s.position, size, away, night);
       if (away > FAR || !frustum.intersectsSphere(ball)) return;
       pods.setMatrixAt(n, matrix.compose(s.position, body.facing, scale.setScalar(size)));
       s.tone.toArray(aTone.array, n * 3); aLife.array.set([s.phase, body.free * (0.5 + 0.5 * body.near), light], n * 3); n++;
-      motes.put(s.position, size * 1.25, s.tone, Math.min(light, 1.15) * 0.5 * Math.max(night, 0.6 * smoothstep(150, 500, away)) * lerp(0.35, 1, calm)); // a glow in the dark, or far off; by day and near there is only the thing itself
+      motes.put(s.position, size * 1.25, s.tone, Math.min(light, 1.15) * 0.5 * Math.max(night, 0.6 * smoothstep(lerp(150, 40, small), lerp(500, 160, small), away)) * lerp(0.35, 1, calm)); // a glow in the dark, or far off; by day and near there is only the thing itself
     });
     pods.count = n; pods.visible = n > 0;
     pods.instanceMatrix.needsUpdate = aTone.needsUpdate = aLife.needsUpdate = n > 0;
@@ -146,6 +155,13 @@ export class SeedSystem extends THREE.Group {
     }
     this.sparks.length = kept;
     motes.end();
+  }
+
+  /** The soft shadow right under it, whatever the sun does: it ties the seed to a place on the ground, by which the eye judges how far off it is. */
+  #shade({ x, y, z }, size, away, night) {
+    const h = (a, b) => this.field.heightAt(a, b), ground = this.surface(x, z, y), built = ground > h(x, z) + 0.5, over = Math.max(0, y - ground);
+    if (built) slant.set(0, 1, 0); else slant.set(h(x - 0.8, z) - h(x + 0.8, z), 1.6, h(x, z - 0.8) - h(x, z + 0.8)).normalize();
+    this.motes.lay(point.set(x, ground, z), size * 0.62 * (1 + Math.min(0.6, over * 0.03)), slant, smoothstep(SHADE.to, SHADE.to * 0.5, away) * lerp(0.62, 0.3, night) / (1 + over * 0.035));
   }
 
   /** Trees a loose seed has to go round, within so many metres of a place. */
@@ -186,12 +202,12 @@ export class SeedSystem extends THREE.Group {
   dispose() { this.pods.geometry.dispose(); this.pods.material.dispose(); this.pods.dispose(); this.motes.dispose(); }
 }
 const frustum = new THREE.Frustum(), view = new THREE.Matrix4(), ball = new THREE.Sphere(), matrix = new THREE.Matrix4(), scale = new THREE.Vector3();
-const going = new THREE.Vector3(), pole = new THREE.Vector3(), point = new THREE.Vector3(), PEARL = C('#fff4e6'), tint = new THREE.Color();
+const going = new THREE.Vector3(), pole = new THREE.Vector3(), point = new THREE.Vector3(), slant = new THREE.Vector3(), PEARL = C('#fff4e6'), tint = new THREE.Color();
 
 /** The seed's own movement within its body, for the drawing and for its shadow. */
 const stir = (shader) => shader
   .replace('#include <common>', `#include <common>
-    attribute vec3 aPart, aTone, aLife; attribute float aHoop; uniform float uTime; varying vec3 vTone, vPart, vLocal; // life: phase, how far folded for the journey, light
+    attribute vec2 aPart; attribute vec3 aTone, aLife; attribute float aHoop; uniform float uTime; varying vec3 vTone, vPart, vLocal; // life: phase, how far folded for the journey, light
     // The hoops turn about axes of their own, always crossing each other; on the journey they close round its waist as two belts, a little askew, so that its spin is seen.
     vec3 gimbal(vec3 p){
       float hand = aHoop * 2. - 3., open = 1. - smoothstep(0., .5, aLife.y), a = mix(.16 * hand, mod(uTime * .42 + aLife.x + aHoop * 2.1 + 3.14159, 6.28319) - 3.14159, open), b = mix(.1, (1.15 + .35 * sin(uTime * .3 + aLife.x * 2.)) * hand, open);
@@ -201,11 +217,9 @@ const stir = (shader) => shader
     vLocal = position * length(instanceMatrix[0].xyz);
     if (aHoop > .5) { float shut = smoothstep(0., .5, aLife.y); transformed = gimbal(transformed * (1. - mix(.6, .52, aHoop - 1.) * shut)); transformed.y += ((aHoop - 1.5) * .26 - .06) * shut; }
     else {
-      float shell = step(aPart.z, .5) * step(aPart.x, .9);
+      float shell = step(aPart.x, .9);
       transformed.xz *= 1. + shell * (.13 * sin(uTime * 1.1 + aLife.x) - .16 * aLife.y); // the facets breathe, and close for the journey
-      transformed.xz *= 1. - aPart.z * .1 * sin(uTime * .9 + aLife.x + position.x * 9.);
       transformed.y *= 1. + .16 * smoothstep(0., .5, aLife.y); // and it draws itself out
-      transformed = mix(transformed, vec3(0., .1, 0.), aPart.z * smoothstep(0., .6, aLife.y)); // the threads are drawn in
     }
     vTone = aTone; vPart = vec3(aPart.xy, aLife.z);`);
 

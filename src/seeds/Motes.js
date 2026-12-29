@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GLSL_HAZE } from '../atmosphere/mist.js';
 import { shared } from '../core/uniforms.js';
 
-/** Soft halos, fine diamond sparks, taut upright threads of light and hoops that run outward (`tall` below 0), listed anew each frame and drawn in one call. */
+/** Soft halos, fine diamond sparks, taut upright threads of light and hoops that run outward (`tall` below 0), listed anew each frame and drawn in one call; also soft shadows laid on the ground. */
 export class Motes extends THREE.Mesh {
   constructor(room) {
     const g = new THREE.InstancedBufferGeometry(), list = (n) => new THREE.InstancedBufferAttribute(new Float32Array(room * n), n).setUsage(THREE.DynamicDrawUsage);
@@ -28,15 +28,21 @@ export class Motes extends THREE.Mesh {
             float w = max(r, away * .0027); p.x += position.x * w; vQ = vec2(position.x, t);
             vInk.a = aInk.a * mix(1., r / w, .25) * (1. - .55 * hazeAt(uFogDensity, away, aSpot.y + aTall * t));
           }
+          if (aTall < -5.) { // a shadow, flat on ground that slopes as the normal in aInk says; drawn a little towards the eye, or the ground would cut into it
+            vec3 n = aInk.xyz, u = normalize(cross(n, vec3(0., 0., 1.))), w = cross(n, u);
+            p = viewMatrix * vec4(aSpot.xyz + (u * position.x + w * position.y) * aSpot.w, 1.); away = max(-p.z, .01); p.xyz *= 1. - min(.03, .3 / away);
+            vTall = -2.; vInk.a = aInk.a * (1. - hazeAt(uFogDensity, away, aSpot.y));
+          }
           gl_Position = projectionMatrix * p;
         }`,
       fragmentShader: /* glsl */`
         uniform float uGlow, uTime; varying vec2 vQ; varying vec4 vInk; varying float vSpark, vTall;
         void main(){
           float d = length(vQ), soft = max(1. - d, 0.), a, pale = 0.;
+          if (vTall < -1.5) { a = smoothstep(1., .15, d) * vInk.a; if (a < .003) discard; gl_FragColor = vec4(vec3(.012, .004, .05) * a, a); return; }
           if (vTall < -.5) { float w = max(.03, 1.6 * fwidth(d)); a = 1.5 * (1. - smoothstep(w * .45, w, abs(d - 1. + w))); }
-          else if (vTall > .5) { // pale at the foot, where trees and ground lie behind it, in the seed's colour above, against the sky; beads of light climb it
-            float climb = fract(vQ.y * 2.5 - uTime * .22 + vInk.r), bead = smoothstep(.86, .97, climb) * smoothstep(1., .985, climb), core = 1. - smoothstep(.25, 1., abs(vQ.x));
+          else if (vTall > .5) { // pale at the foot, where trees and ground lie behind it, in the seed's colour above, against the sky; on a craft's, beads of light climb
+            float climb = fract(vQ.y * 2.5 - uTime * .22 + vInk.r), bead = smoothstep(.86, .97, climb) * smoothstep(1., .985, climb), core = 1. - smoothstep(.25, 1., abs(vQ.x)); if (vTall < 1.5) bead = 0.;
             a = core * mix(.95, .5 + .9 * bead, uGlow) * smoothstep(1., .75, vQ.y) * smoothstep(0., .03, vQ.y); pale = vTall > 1.5 ? 0. : mix(.95, .1, smoothstep(.12, .5, vQ.y)) + bead;
           } else if (vSpark > .5) { float edge = abs(vQ.x) * 1.5 + abs(vQ.y); a = smoothstep(.62, .4, edge) + .4 * soft * soft; } else {
             a = soft * soft * (.55 + 1.1 * soft * soft); pale = .5 * soft * soft * (1. - .75 * uGlow);
@@ -57,6 +63,8 @@ export class Motes extends THREE.Mesh {
     aSpot.array[i] = x; aSpot.array[i + 1] = y; aSpot.array[i + 2] = z; aSpot.array[i + 3] = radius;
     aInk.array[i] = tone.r; aInk.array[i + 1] = tone.g; aInk.array[i + 2] = tone.b; aInk.array[i + 3] = strength;
   }
+  /** A soft shadow on ground of that slope. */
+  lay(at, radius, { x, y, z }, strength) { this.put(at, radius, { r: x, g: y, b: z }, strength, -9); }
   end() {
     this.geometry.instanceCount = this.n; this.visible = this.n > 0;
     if (this.n) for (const k of ['aSpot', 'aInk', 'aTall']) { const a = this.geometry.attributes[k]; a.clearUpdateRanges(); a.addUpdateRange(0, this.n * a.itemSize); a.needsUpdate = true; }

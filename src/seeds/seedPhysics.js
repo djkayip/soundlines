@@ -129,8 +129,8 @@ function step(b, h, bodies, craft, world, time) {
 
   if (!b.loose) { // the tether
     v.subVectors(b.home, at);
-    const apart = Math.hypot(at.x - eye.x, at.z - eye.z), low = waits ? smoothstep(48, 18, apart) : 0; // it sinks to meet one who comes on foot, until it all but stands on the ground, and grows calm, so that a finger finds it
-    if (low) { force.addScaledVector(velocity, -2.4 * low); v.y += (b.ground + b.girth + 0.5 - b.home.y) * low; force.y += 2.2 * v.y * low; if (apart < 7) { force.x += ((at.x - eye.x) / (apart + 0.1)) * 4 * (7 - apart); force.z += ((at.z - eye.z) / (apart + 0.1)) * 4 * (7 - apart); } } // and gives way rather than be walked into
+    const apart = Math.hypot(at.x - eye.x, at.z - eye.z), low = waits ? 1 : 0; // for one on foot it hangs at the height of their chest, however far off, and calm: over the ground it stands on, its distance can be read
+    if (low) { force.addScaledVector(velocity, -2.4 * low); v.y += (b.ground + b.girth + 0.5 - b.home.y) * low; force.y += 2.2 * v.y * low; if (apart < 2.5) { force.x += ((at.x - eye.x) / (apart + 0.1)) * 10 * (2.5 - apart); force.z += ((at.z - eye.z) / (apart + 0.1)) * 10 * (2.5 - apart); } } // and gives way rather than be walked into
     const stretch = v.length();
     if (stretch > 1e-4) force.addScaledVector(v, Math.min(TETHER.spring * stretch, TETHER.most) / stretch);
     if (past > 0 && past < 350 && beside < past * (craft.sight ?? craft.span ?? 0.8) * 0.9) b.seen += h; else b.seen = 0;

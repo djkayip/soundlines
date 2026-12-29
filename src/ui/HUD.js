@@ -219,7 +219,7 @@ export class HUD {
     const { x, z } = camera.position, [lon, lat] = worldToLonLat(x, z), f = this.world.field;
     const hub = f.hubs.reduce((a, b) => (Math.hypot(b.x - x, b.z - z) < Math.hypot(a.x - x, a.z - z) ? b : a));
     const [title, sub] = this.place.children;
-    title.textContent = this.rig.mode === 'cinematic' && this.rig.routeName ? this.rig.routeName : `${hub.nameKo ?? hub.name}${hub.place ? '' : '역'} 근처`;
+    title.textContent = this.rig.mode === 'cinematic' && this.rig.routeName ? this.rig.routeName : `${hub.nameKo ?? hub.name}${hub.place ? '' : '역'} 근처${this.rig.mode === 'walk' && this.world.seeds.visible && this.world.seeds.nearest() < 1000 ? `  ·  씨앗까지 ${Math.round(this.world.seeds.nearest())} m` : ''}`;
     sub.textContent = `북위 ${lat.toFixed(4)}°  동경 ${lon.toFixed(4)}°  해발 ${Math.round(f.heightAt(x, z) / VERTICAL + DATUM_M)} m${this.rig.mode === 'fly' ? `  ${Math.round((this.rig.motion.speed * METERS_PER_UNIT * 3.6) / 10) * 10} km/h` : this.rig.mode === 'walk' && this.rig.walk.footing.fixed > 0 && !this.rig.walk.away ? `  오차 ±${Math.round(this.rig.walk.footing.accuracy)} m` : ''}`;
   }
 }
