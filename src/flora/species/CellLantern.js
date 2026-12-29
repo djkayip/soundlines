@@ -6,10 +6,12 @@ import { TAU, smoothstep, lerp } from '../../core/math.js';
 const pal = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, C(v, 0.78)]));
 /** One family of colour to a tree: the ribs are its deep end, the cells its light one, the inside a shade lighter still, and they pass into each other. */
 const PALETTES = [
-  pal({ rib: '#b8264c', ridge: '#e8504e', cell: '#ff8a5e', shade: '#f2604f', inside: '#ffb070', deep: '#f9784e' }), // coral
-  pal({ rib: '#8e1a78', ridge: '#c93a98', cell: '#f272b4', shade: '#d44aa0', inside: '#ff9ac4', deep: '#e85a9e' }), // magenta
+  pal({ rib: '#3d2596', ridge: '#6a48c8', cell: '#ab8ef6', shade: '#7f60e2', inside: '#d0b8ff', deep: '#8f70ee' }), // violet
+  pal({ rib: '#14328c', ridge: '#2a5ed0', cell: '#64a0ff', shade: '#3c78e8', inside: '#a6ccff', deep: '#4f8cf5' }), // cobalt
   pal({ rib: '#0f6484', ridge: '#239aaa', cell: '#56d2c6', shade: '#2ba6b0', inside: '#9cf0dc', deep: '#3fbfc0' }), // turquoise
-  pal({ rib: '#c0601c', ridge: '#e88e28', cell: '#ffc650', shade: '#f2a036', inside: '#ffe08a', deep: '#f7a840' }), // gold
+  pal({ rib: '#b07a18', ridge: '#dcae2c', cell: '#ffe768', shade: '#f0c840', inside: '#fff3a8', deep: '#f7d050' }), // lemon
+  pal({ rib: '#56781a', ridge: '#88ae2e', cell: '#d0ec66', shade: '#a6cc46', inside: '#ecf8a8', deep: '#b8dc58' }), // lime
+  pal({ rib: '#8e1a78', ridge: '#c93a98', cell: '#f272b4', shade: '#d44aa0', inside: '#ff9ac4', deep: '#e85a9e' }), // magenta, seldom: the valley has enough of red
 ];
 /** aHinge.w of a cell: -(CELL + its beat in 64ths of a round). aHinge.xyz = the way a point goes as the cell shuts. */
 const CELL = 4194304;
@@ -25,16 +27,19 @@ const CELL = 4194304;
  * is widest, in having one body or up to three on one bundle, and in a crown that gathers or opens as a cup.
  */
 export class CellLantern extends TreeSpecies {
-  id = 'cell'; label = 'Cell lanterns'; swatch = '#ff7a9c'; share = 0; archetypes = 12;
-  late = true; crowd = 0.67;
+  id = 'cell'; label = 'Cell lanterns'; swatch = '#9f84f5'; share = 0; archetypes = 10;
+  late = true;
+  tints = ['#9f84f5', '#5c98ff', '#4fd6c8', '#ffe060', '#c8ec5c', '#f272b4']; // what each family sheds as light
+  /** Stature, how many in the valley, room in metres, heights, and how far those lean to the small end. From one a metre tall among the shards to one that rises over everything. */
+  sizes = [['colossus', 1, 30, [460, 600], 1], ['giant', 5, 28, [215, 390], 1], ['great', 12, 26, [100, 205], 1.3], ['grown', 42, 15, [17, 98], 1.2], ['sapling', 82, 4, [0.9, 17], 1.8]];
   motion = { twist: 0.3, pulse: 0.07 };
   shading = { sway: 0.7, streak: 0, glow: 0.35, night: 0.62 };
 
   constructor() {
     super({
       height: { min: 34, max: 78 },
-      ribs: { min: 9, max: 19, int: true, weight: 1.2 },
-      rows: { min: 4, max: 9, int: true, weight: 1.2 },
+      ribs: { min: 9, max: 19, old: 24, int: true, weight: 1.2 },
+      rows: { min: 4, max: 9, old: 14, int: true, weight: 1.2 },
       girth: { min: 0.15, max: 0.27, weight: 1.2 }, // radius of the body beside the height
       belly: { min: 0.68, max: 1.5, weight: 1.2 },  // below 1 it is widest low down, above it high up
       slant: { min: -1.8, max: 1.8, weight: 1.3 },  // in rows, from one rib to the next
@@ -44,7 +49,7 @@ export class CellLantern extends TreeSpecies {
       bodies: { min: 0.6, max: 3.2, weight: 1.2 },
       crown: { min: 0, max: 1, weight: 1.2 },       // from 0.6 on the ribs open again as a cup
       turn: { min: -1.1, max: 1.1 },
-      tint: { min: 0, max: 3, int: true, weight: 1.5 },
+      tint: { min: 0, max: 5, int: true, weight: 6 },
     });
   }
 
@@ -55,7 +60,7 @@ export class CellLantern extends TreeSpecies {
     super.adapt(g, site, rng);
     const near = 1 - smoothstep(25, 140, site.track);
     g.ribs += near * 3 - 1; g.rows += near * 1.5; g.girth += (1 - near) * 0.02;
-    const r = rng.next(); g.tint = site.water < 90 && r < 0.45 ? 2 : r < 0.32 ? 0 : r < 0.66 ? 1 : r < 0.84 ? 2 : 3;
+    const r = rng.next(); g.tint = site.water < 90 && r < 0.45 ? 2 : r < 0.27 ? 0 : r < 0.46 ? 1 : r < 0.62 ? 2 : r < 0.81 ? 3 : r < 0.93 ? 4 : 5;
   }
 
   build(g, rng, detail, mb) {

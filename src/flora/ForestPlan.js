@@ -70,20 +70,23 @@ export class ForestPlan {
     const f = this.field, { region } = f, { taken, claim, nearRuin, tooTall, planted, tree } = this.ground, { x: ox, z: oz } = region.start, aim = region.view.yaw;
     for (const sp of this.species.filter((s) => s.late)) {
       const rng = new RNG(hashSeed(seed, 'late', sp.id, ...region.salt)), mine = [], towers = [];
-      for (const [stage, share, room] of LATE) for (let n = 0, tries = 0, most = region.portion(Math.round(share * (sp.crowd ?? 1))); n < most && tries < most * 260; tries++) {
+      for (const [stage, share, room, heights, skew] of sp.sizes ?? LATE) for (let n = 0, tries = 0, most = region.portion(Math.round(share * (sp.crowd ?? 1))); n < most && tries < most * (heights ? 1500 : 260); tries++) {
         const first = n < 3 && (stage === 'great' || stage === 'grown'), a = aim + rng.sign() * rng.range(0.2, 0.62), d = rng.range(170, 620); // the first of these stand in the first view
-        const [x, z] = first ? [ox + Math.cos(a) * d, oz + Math.sin(a) * d] : region.anywhere(rng, INSET), big = stage === 'giant', tall = big ? lerp(...LATE_TALL, rng.next()) : 0;
+        const big = stage === 'giant' || stage === 'colossus', elder = heights && stage === 'sapling' && towers.length + mine.length > 0 && rng.chance(0.55) ? rng.pick(mine) : null, near = elder && elder.room + room + rng.range(1, 34); // small ones gather round larger ones, by which one sees how large those are
+        const [x, z] = first ? [ox + Math.cos(a) * d, oz + Math.sin(a) * d] : elder ? [elder.site.x + Math.cos(a * 9) * near, elder.site.z + Math.sin(a * 9) * near] : region.anywhere(rng, INSET), tall = heights ? lerp(...heights, rng.next() ** skew) : big ? lerp(...LATE_TALL, rng.next()) : 0;
         const track = f.distToTrack(x, z);
-        if (!planted(x, z) || f.isMountain(x, z) || f.distToWater(x, z) < 10 || track < (stage === 'sapling' ? 9 : 22) || (track > 260 && rng.chance(0.8)) || taken(x, z, big ? 40 : room) || this.ruins.blocked(x, z, 12)) continue;
+        if (!planted(x, z) || f.isMountain(x, z) || f.distToWater(x, z) < 10 || track < (stage === 'sapling' ? 9 : 22) || (track > 260 && rng.chance(0.8)) || taken(x, z, big && !heights ? 40 : room) || this.ruins.blocked(x, z, 12)) continue;
         const site = this.site(x, z);
         if (site.slope > 0.45 || tooTall(x, z, site.y + (tall || (stage === 'great' ? 170 : 70)))) continue;
         if (big && (Math.hypot(x - ox, z - oz) < tall * 1.4 || towers.some((o) => Math.hypot(o.x - x, o.z - z) < 700))) continue;
         const keep = big ? 60 : stage === 'great' ? 34 : stage === 'grown' ? 24 : 12;
         if (seeds.some((s) => Math.hypot(s.at[0] - x, s.at[2] - z) < keep) || this.trees.some((t) => Math.hypot(t.position.x - x, t.position.z - z) < t.foot + room * 0.5) || (big && nearRuin(x, z, 30))) continue;
+        if (big && heights && this.trees.some((t) => t.height > 100 && Math.hypot(t.position.x - x, t.position.z - z) < tall * 0.2 + t.height * 0.15)) continue; // their bodies would meet high up
         const t = tree(sp, site, stage, rng.next() * Math.PI * 2, this.trees.length + mine.length), { tall: range, scale } = STATURE[stage];
-        if (range) t.tall = tall || lerp(...range, rng.next() ** 1.5); else t.size = lerp(...scale, 0.25 + 0.75 * rng.next());
+        t.room = room;
+        if (heights) t.tall = tall; else if (range) t.tall = tall || lerp(...range, rng.next() ** 1.5); else t.size = lerp(...scale, 0.25 + 0.75 * rng.next());
         if (big) towers.push(site);
-        if (stage !== 'sapling') claim(x, z, big ? 40 : room);
+        if (stage !== 'sapling') claim(x, z, big && !heights ? 40 : room);
         mine.push(t); n++;
       }
       this.#realise(sp, mine, this.forms);
@@ -240,7 +243,7 @@ export class ForestPlan {
    */
   #realise(sp, all, forms) {
     for (const t of all.filter((t) => t.cut)) { t.form = t.cut.form ??= forms.push(t.cut.geometry) - 1; t.layer = sp.layer ?? sp.id; delete t.cut; }
-    for (const [stage, { archetypes }] of Object.entries(STATURE)) this.#cast(sp, all.filter((t) => t.stage === stage && t.form === undefined), Math.max(3, Math.round((archetypes ?? sp.archetypes) * Math.min(1, this.field.region.share * 2))), forms);
+    for (const [stage, { archetypes }] of Object.entries(STATURE)) this.#cast(sp, all.filter((t) => t.stage === stage && t.form === undefined), Math.max(3, Math.round((sp.sizes ? sp.archetypes : archetypes ?? sp.archetypes) * Math.min(1, this.field.region.share * 2))), forms);
   }
 
   #cast(sp, trees, archetypes, forms) {
@@ -259,7 +262,7 @@ export class ForestPlan {
       const mine = trees.filter((t, i) => owner[i] === c && this.#settle(t, genome, geometry));
       delete geometry.userData.form; // needed no more, and large
       if (!mine.length) { geometry.dispose(); return; }
-      for (const t of mine) { t.form = forms.length; t.layer = sp.layer ?? sp.id; }
+      for (const t of mine) { if (sp.tints) t.genome.genes.tint = genome.genes.tint; t.form = forms.length; t.layer = sp.layer ?? sp.id; }
       forms.push(geometry);
     });
   }
@@ -311,7 +314,7 @@ export class ForestPlan {
     const { trees } = this, data = new Float32Array(trees.length * TREE_TEXELS * 4);
     const forms = this.forms.map((g) => ({ levels: g.userData.levels, index: Uint32Array.from(g.index.array), attributes: Object.entries(g.attributes).map(([name, a]) => ({ name, size: a.itemSize, array: a.array })) }));
     const list = trees.map((t, id) => {
-      const { shading: s, motion: m } = t.species, tone = C(t.species.swatch), peak = Math.max(tone.r, tone.g, tone.b);
+      const { shading: s, motion: m } = t.species, tone = C(t.species.tints ? signature(t) : t.species.swatch), peak = Math.max(tone.r, tone.g, tone.b);
       data.set([
         ...t.gene, ...t.tint,
         ...[tone.r, tone.g, tone.b].map((v) => Math.max(0, v) / peak), s.night ?? 1,
@@ -335,7 +338,7 @@ const rhythm = (t) => { const rng = t.genome.rng(3); t.phase = rng.next(); t.per
 /** Discs come in three glazes; everything else spills its species colour. */
 const DISC_TINTS = ['#ff9bb4', '#e9dcff', '#7fe6f2'];
 /** The colour a tree is known by, as seen on screen. */
-export const signature = ({ species: sp, genome }) => (sp.id === 'disc' ? DISC_TINTS[genome.genes.tint] : sp.swatch);
+export const signature = ({ species: sp, genome }) => (sp.id === 'disc' ? DISC_TINTS[genome.genes.tint] : sp.tints?.[genome.genes.tint] ?? sp.swatch);
 const poolColor = (tree) => { const c = C(signature(tree), 0.7); return [c.r, c.g, c.b].map((v) => Math.max(0, v)); };
 
 /** Outline of a tree at one height: x and z of both ends of each piece, in the world. For whoever walks among the trees; it decides nothing about the world. */

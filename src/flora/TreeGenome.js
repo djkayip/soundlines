@@ -26,9 +26,9 @@ export class TreeGenome {
     }
   }
 
-  /** Young trees are simple and old ones elaborate: `age` -1..1 moves every counted gene (tiers, blades, forks) toward its least or most. */
+  /** Young trees are simple and old ones elaborate: `age` -1..1 moves every counted gene (tiers, blades, forks) toward its least or most (`old`, if giants have more of it). */
   ripen(age) {
-    for (const [name, g] of Object.entries(this.species.genes)) if (g.int && name !== 'tint') this.genes[name] = Math.round(lerp(this.genes[name], age < 0 ? g.min : g.max, Math.abs(age)));
+    for (const [name, g] of Object.entries(this.species.genes)) if (g.int && name !== 'tint') this.genes[name] = Math.round(lerp(this.genes[name], age < 0 ? g.min : g.old ?? g.max, Math.abs(age)));
     return this;
   }
 
