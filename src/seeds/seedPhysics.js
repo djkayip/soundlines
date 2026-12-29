@@ -46,6 +46,7 @@ export function breeze(out, { x, y, z }, time, strength) {
  * @param {{from:Vector3, eye:Vector3, ahead:Vector3, up:Vector3, going:Vector3}} craft  where the visitor was a frame ago and is now, the way they look, their velocity
  * @param {{time:number, wind:number, floor:(x:number, z:number, y:number)=>number}} world
  */
+export const TOUCH = 15;            // metres within which a visitor on foot can touch a seed
 export function stepSeeds(bodies, dt, craft, world) {
   const n = Math.max(1, Math.ceil(Math.min(dt, 0.1) / STEP - 1e-6)), h = Math.min(dt, 0.1) / n;
   for (let i = 1; i <= n; i++) {
@@ -84,12 +85,15 @@ function chart(b, off, speed, { ahead, span = 0.8 }, { floor, around }) {
   return best;
 }
 
+/** A visitor on foot has laid a finger on it: it lets go and comes to them, by the same forces as to a craft. */
+export function release(b, craft, world) { eye.copy(craft.eye); b.loose = true; b.age = 0; b.course.set(0, 0, 0); b.way = chart(b, b.at.distanceTo(eye), 0, craft, world); b.way.sway *= 0.35; b.velocity.y += 1.5; } // in one gentle bend: a phone held upright sees little to either side
+
 function step(b, h, bodies, craft, world, time) {
   const { ahead, up, going } = craft, { wind, floor } = world;
   const { at, velocity, whirl, facing } = b, speed = going.length();
   // The lines of the field bunch together before the nose: a seed far off is led to a point ahead, on the way the craft will come, and only then in to the pole.
   const off = to.subVectors(at, eye).length(), past = to.dot(ahead), beside = Math.sqrt(Math.max(0, off * off - past * past)), lead = (Math.max(0, off - 9) * speed) / (speed + 14); // where the two will meet, if it comes at 14 m/s
-  if (b.loose && (Math.hypot(past - NOSE, beside) < 2.6 || (b.past > NOSE && past <= NOSE && past > -4 && beside < CATCH))) { b.caught = true; return; }
+  if (b.loose && (Math.hypot(past - NOSE, beside) < 2.6 || (b.past > NOSE && past <= NOSE && past > -4 && beside < CATCH) || (craft.afoot && b.age > 1.6 && off < NOSE + 1.5))) { b.caught = true; return; } // on foot one may have turned away meanwhile
   b.past = past;
   to.copy(eye).addScaledVector(ahead, NOSE + lead).addScaledVector(up, -0.4); to.y = Math.max(to.y, b.ground + b.girth); to.sub(at);
   const d = to.length() || 1e-3; to.divideScalar(d);
@@ -97,7 +101,7 @@ function step(b, h, bodies, craft, world, time) {
   b.free += ((b.loose ? 1 : 0) - b.free) * Math.min(1, h * 2.5); b.wait = Math.max(0, b.wait - h);
   if (b.loose) b.age += h;
 
-  const pull = PULL * FORCES.pull * near * (1 + 0.1 * b.age);
+  const waits = craft.afoot && !b.loose, pull = PULL * FORCES.pull * near * (1 + 0.1 * b.age) * (waits ? 0.05 : 1); // one on foot is no magnet: it only leans to them a little, and waits to be touched
   if (!b.loose || past < 0) force.copy(to).multiplyScalar(pull);
   else { // along the field: on to where the two will meet, and across it: into the trough of its winding lines
     const { way } = b, low = b.ground + b.girth + 0.8, s = Math.min(1, off / way.from);
@@ -124,10 +128,13 @@ function step(b, h, bodies, craft, world, time) {
   force.addScaledVector(rel, -ACROSS * thick).addScaledVector(tip, along * (ACROSS - ALONG) * thick);
 
   if (!b.loose) { // the tether
-    v.subVectors(b.home, at); const stretch = v.length();
+    v.subVectors(b.home, at);
+    const apart = Math.hypot(at.x - eye.x, at.z - eye.z), low = waits ? smoothstep(48, 18, apart) : 0; // it sinks to meet one who comes on foot, until it all but stands on the ground, and grows calm, so that a finger finds it
+    if (low) { force.addScaledVector(velocity, -2.4 * low); v.y += (b.ground + b.girth + 0.5 - b.home.y) * low; force.y += 2.2 * v.y * low; if (apart < 7) { force.x += ((at.x - eye.x) / (apart + 0.1)) * 4 * (7 - apart); force.z += ((at.z - eye.z) / (apart + 0.1)) * 4 * (7 - apart); } } // and gives way rather than be walked into
+    const stretch = v.length();
     if (stretch > 1e-4) force.addScaledVector(v, Math.min(TETHER.spring * stretch, TETHER.most) / stretch);
     if (past > 0 && past < 350 && beside < past * (craft.sight ?? craft.span ?? 0.8) * 0.9) b.seen += h; else b.seen = 0;
-    if (((stretch > TETHER.holds && pull > 2.5) || pull > 4.5) && !b.wait && !b.taken && b.seen > TETHER.seen) { // it snaps, and flings the seed up and to one side, as a pass is thrown; the field then bends that way round to the craft
+    if (((stretch > TETHER.holds && pull > 2.5) || pull > 4.5) && !waits && !b.wait && !b.taken && b.seen > TETHER.seen) { // it snaps, and flings the seed up and to one side, as a pass is thrown; the field then bends that way round to the craft
       b.loose = true; b.age = 0; b.course.set(0, 0, 0); b.way = chart(b, off, speed, craft, world);
       const fling = TETHER.recoil * leisure(speed) * Math.min(1.5, 0.4 + 0.6 * FORCES.swirl), first = bend(b.way, off * 0.9) > b.way.beside ? 1 : -1;
       velocity.addScaledVector(v.crossVectors(ahead, UP).normalize(), first * fling).addScaledVector(up, fling * 0.6);
@@ -146,7 +153,7 @@ function step(b, h, bodies, craft, world, time) {
   // The ground: a cushion of air under it, and then the ground itself, which nothing of the seed ever enters.
   if (b.loose || b.free > 0.02 || velocity.lengthSq() > 30) b.ground = Math.max(floor(at.x, at.z, at.y + 4), floor(at.x + velocity.x * 0.15, at.z + velocity.z * 0.15, at.y + 4));
   const girth = b.loose ? b.girth * clamp((off - NOSE) / 7, 0.1) : b.girth, room = at.y - b.ground - girth; // it is taken in as it nears the pole, and needs less room
-  if (room < 3 && !(b.loose && off < 40)) { force.y += 9 * (3 - Math.max(room, 0)); if (velocity.y < 0) force.y -= velocity.y * 2; }
+  if (room < 3 && !(b.loose && off < 40) && !waits) { force.y += 9 * (3 - Math.max(room, 0)); if (velocity.y < 0) force.y -= velocity.y * 2; }
   velocity.addScaledVector(force, h); at.addScaledVector(velocity, h);
   if (at.y < b.ground + girth) { at.y = b.ground + girth; if (velocity.y < 0) { whirl.addScaledVector(v.set(velocity.z, 0, -velocity.x), 0.05); velocity.y *= -0.35; velocity.x *= 0.97; velocity.z *= 0.97; } } // it bounces, and the touch sets it rolling
 

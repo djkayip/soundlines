@@ -12,6 +12,7 @@ import { Wakes } from './Wakes.js';
 import { FIN_TIP, whaleGeometry } from './whaleGeometry.js';
 import { whaleMaterial, whaleShadow } from './whaleMaterial.js';
 
+const SOON = 20;                        // seconds until a seed that is always there (REGIONS) stands again for a visitor who gathers by themselves
 const FAR = 5000;                      // metres beyond which a craft is not drawn
 const TELL = { near: 100, far: 330, rest: 1000, alone: 12000 }; // milliseconds between two messages: with others close by, far off, while standing still, and with nobody there to see
 const CLOSE = 1200;                    // metres that count as close by
@@ -31,7 +32,7 @@ export class Company extends THREE.Group {
     super();
     this.name = 'company'; this.world = world;
     /** @type {Map<number, object>} */
-    this.others = new Map(); this.held = new Map(); this.gone = new Map(); this.slot = -1; this.base = null; this.print = 0;
+    this.others = new Map(); this.held = new Map(); this.gone = new Map(); this.own = new Map(); this.drawn = new Set(); this.slot = -1; this.base = null; this.print = 0;
     const g = whaleGeometry(), each = (size) => new THREE.InstancedBufferAttribute(new Float32Array(MOST * size), size).setUsage(THREE.DynamicDrawUsage);
     for (const [k, n] of [['aHull', 3], ['aLight', 3], ['aGift', 3], ['aLife', 4]]) g.setAttribute(k, each(n));
     this.craft = new THREE.InstancedMesh(g, whaleMaterial(), MOST);
@@ -105,16 +106,18 @@ export class Company extends THREE.Group {
   #learn(gone, held) {
     const now = performance.now();
     this.gone = new Map(gone.map(([i, left]) => [i, now + left * 1000])); this.held = new Map(held);
+    for (const [i, until] of this.own) if (until > now) { if (!(this.gone.get(i) > until)) this.gone.set(i, until); } else this.own.delete(i);
     this.seeds?.list.forEach((s, i) => { s.body.taken = this.held.has(i); if (this.gone.has(i)) this.seeds.vanish(i); else if (s.state === 'collected') this.seeds.grow(i); });
   }
 
   /** A world has been grown anew, this one's seeds with it. `print` is the same for all in whose world the same things stand, whichever regions they have open. */
   adopt(seeds, print) {
     this.seeds = seeds;
-    seeds.onLoose = (i) => { this.link.send('loose', i); this.mine.told = 0; };
-    seeds.onHome = (i) => this.link.send('home', i);
+    // Whoever keeps their real place to themselves takes seeds by themselves too: to tell of one would tell where they stand.
+    seeds.onLoose = (i) => { if (this.secret) return; this.drawn.add(i); this.link.send('loose', i); this.mine.told = 0; };
+    seeds.onHome = (i) => { if (this.drawn.delete(i)) this.link.send('home', i); };
     if (print === this.print) return;
-    this.print = print; this.gone.clear(); this.held.clear(); this.link.send('world', print);
+    this.print = print; this.own.clear(); this.drawn.clear(); this.gone.clear(); this.held.clear(); this.link.send('world', print);
   }
 
   /** The seeds of a region have taken their places: which of them others have, and which are gone, is known already. */
@@ -122,15 +125,16 @@ export class Company extends THREE.Group {
 
   /** The visitor has taken in a seed. */
   gathered(i) {
-    if (!this.base) return; // alone it stays gone for the visit
-    this.gone.set(i, performance.now() + REGROW * 1000);
+    if (!this.base && !this.#seed(i)?.always) return; // alone it stays gone for the visit
+    const until = performance.now() + REGROW * 1000, known = this.drawn.delete(i); this.gone.set(i, until);
+    if (this.secret || !known) { this.own.set(i, until); if (known) this.link.send('home', i); return; }
     this.#tell(performance.now(), i); this.link.send('take', i); // its last place first, at the nose
   }
 
   /** Before the seeds move: where the others are now, and the seeds they are drawing in. */
   lead(dt) {
     const now = performance.now(), list = this.seeds?.list ?? [], led = new Set();
-    for (const [i, until] of this.gone) if (now > until) { this.gone.delete(i); this.seeds?.grow(i); }
+    for (const [i, until] of this.gone) if (now > until - (list[i]?.always && (this.secret || !this.base) ? (REGROW - SOON) * 1000 : 0)) { this.gone.delete(i); this.own.delete(i); this.seeds?.grow(i); }
     for (const o of this.others.values()) {
       o.track.update(now, dt);
       const here = o.track.known && !o.left && now - o.heard < Math.max(LOST, o.track.told.length < 2 ? 20000 : 0);
@@ -188,7 +192,7 @@ export class Company extends THREE.Group {
     if (n) for (const a of [craft.instanceMatrix, aHull, aLight, aGift, aLife]) a.needsUpdate = true;
     wakes.end(); motes.end();
 
-    const busy = this.seeds?.list.some((s) => s.body.loose && !s.body.led), every = !this.others.size ? TELL.alone : busy || (nearest < CLOSE && now - mine.moved < 400) ? TELL.near : now - mine.moved > 400 ? TELL.rest : TELL.far;
+    const busy = this.seeds?.list.some((s) => s.state === 'attracting' && !s.body.led), every = !this.others.size ? TELL.alone : busy || (nearest < CLOSE && now - mine.moved < 400) ? TELL.near : now - mine.moved > 400 ? TELL.rest : TELL.far;
     if (this.link.open && now - mine.told >= every - 4) this.#tell(now);
   }
 

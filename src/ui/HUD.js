@@ -13,7 +13,7 @@ const STYLE_NAMES = { mixed: 'Mixed', inverted: 'Inverted', cluster: 'Cluster', 
 const DECAY_NAMES = { collapse: ['Collapse', 'How much has come down'], erosion: ['Erosion', 'Worn edges and fallen facing stone'], burial: ['Burial', 'Sunk and drifted over'], overgrowth: ['Overgrowth', 'Lichen, and trees rooted in the stone'] };
 const HINTS = {
   cinematic: 'Gliding along the soundlines',
-  walk: 'On a phone, out there: your real place and the way you look, shown in this world. Drag to set the direction right',
+  walk: 'On a phone, out there: your real place and the way you look, shown in this world. Drag to set the direction right; walk up to a seed and touch it',
   orbit: 'Drag to orbit, scroll to zoom, right-drag to pan',
   fly: 'Drag to steer, scroll for throttle, Q and E to sink and rise, Shift to slow down',
 };

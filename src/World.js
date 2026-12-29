@@ -237,7 +237,7 @@ export class World {
     }
     this.pollen.update(dt);
     this.company.lead(dt);
-    this.seeds.update(dt, this.time, camera);
+    this.seeds.afoot = this.company.afoot; this.seeds.update(dt, this.time, camera);
     this.company.update(dt, camera, boost);
 
     // Thin the haze with altitude so the valley stays saturated from the air.

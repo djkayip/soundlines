@@ -15,6 +15,8 @@ const SAY = {                      // what the visitor is told, in Korean as the
   wait: '이곳의 숲을 불러오고 있어요. 잠시만 기다려 주세요.',
   away: '지금 계신 곳은 이 골짜기 밖이라 원흥역에서 시작해요. 걸은 만큼 이곳에서도 움직여요.',
   blind: '위치를 알 수 없어 원흥역에 서 있어요. 휴대폰 설정에서 위치를 허용한 뒤 다시 눌러 주세요.',
+  reach: '씨앗이 바로 앞에 있어요. 화면에서 씨앗을 눌러 보세요.',
+  far: (m) => `씨앗까지 ${m} m예요. 조금 더 가까이 걸어가서 눌러 주세요.`,
   still: '이 기기에는 방향 센서가 없거나 꺼져 있어요. 화면을 밀어 둘러보세요.',
 };
 
@@ -34,12 +36,13 @@ export class OnSite {
     this.share = false;         // whether other visitors may see where one is
     this.placed = false; this.note = null;
     let finger = null;
-    dom.addEventListener('pointerdown', (e) => { if (this.on && !finger) { finger = { id: e.pointerId, x: e.clientX, y: e.clientY }; dom.setPointerCapture(e.pointerId); } });
+    dom.addEventListener('pointerdown', (e) => { if (this.on && !finger) { finger = { id: e.pointerId, x: e.clientX, y: e.clientY, from: [e.clientX, e.clientY], since: performance.now(), still: true }; dom.setPointerCapture(e.pointerId); } });
     dom.addEventListener('pointermove', (e) => {
       if (finger?.id !== e.pointerId) return;
-      const k = this.span / innerHeight; this.heading.nudge((e.clientX - finger.x) * k, (e.clientY - finger.y) * k); finger.x = e.clientX; finger.y = e.clientY;
+      if (finger.still && Math.hypot(e.clientX - finger.from[0], e.clientY - finger.from[1]) < 12) return; // a finger laid down is never quite still
+      finger.still = false; const k = this.span / innerHeight; this.heading.nudge((e.clientX - finger.x) * k, (e.clientY - finger.y) * k); finger.x = e.clientX; finger.y = e.clientY;
     });
-    for (const k of ['pointerup', 'pointercancel']) dom.addEventListener(k, (e) => { if (finger?.id === e.pointerId) finger = null; });
+    for (const k of ['pointerup', 'pointercancel']) dom.addEventListener(k, (e) => { if (finger?.id !== e.pointerId) return; if (k === 'pointerup' && this.on && finger.still && performance.now() - finger.since < 700) this.onTouch?.((e.clientX / innerWidth) * 2 - 1, 1 - (e.clientY / innerHeight) * 2); finger = null; });
     this.span = 1.1;            // radians from the bottom of the view to its top
     document.addEventListener('visibilitychange', () => { if (this.on && !document.hidden) this.#wake(); });
   }
@@ -99,6 +102,13 @@ export class OnSite {
   #lost() { if (this.blind) return; this.blind = true; this.footing.begin(this.home.x, this.home.z, performance.now()); this.#say('blind', true); }
 
   #say(what, press = false, ...rest) { this.what = what; this.told = performance.now(); this.note = { text: typeof SAY[what] === 'function' ? SAY[what](...rest) : SAY[what], press }; }
+
+  /** How far off the nearest seed is, and what a finger laid on one has done. */
+  seeds(nearest, reach) {
+    if (nearest > reach + 6) { this.met = false; if (this.what === 'reach') this.note = null; }
+    else if (nearest < reach && !this.met && !this.note?.press && this.what !== 'wait') { this.met = true; this.#say('reach'); }
+  }
+  touched(answer) { if (!answer) return; if (!answer.near) this.#say('far', false, Math.round(answer.away)); else if (this.what === 'reach' || this.what === 'far') this.note = null; }
 
   get facing() { return this.heading.facing; }
 

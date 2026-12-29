@@ -4,6 +4,7 @@ import { clamp, smoothstep } from '../core/math.js';
 import { FLY } from '../config.js';
 import { FlightController, FLIGHT, damp } from './FlightController.js';
 import { FlightInput } from './FlightInput.js';
+import { TOUCH } from '../seeds/seedPhysics.js';
 import { OnSite } from '../onsite/OnSite.js';
 
 const EYE = 6, SPEED = 26, SPACING = 5;
@@ -29,6 +30,7 @@ export class CameraRig {
     this.shakeTime = 0;
 
     this.walk = new OnSite(dom, (x, z) => field.heightAt(x, z), (x, z, near) => world.openAt(x, z, near));
+    this.walk.onTouch = (x, y) => { if (!this.hop && world.seeds.visible) this.walk.touched(world.seeds.touch(x, y, this.camera, 80 / innerHeight)); }; // 40 points round it: a fingertip
     this.orbit = new OrbitControls(camera, dom);
     Object.assign(this.orbit, { enabled: false, enableDamping: true, dampingFactor: 0.06, minDistance: 12, maxDistance: 2600, maxPolarAngle: Math.PI * 0.497, zoomSpeed: 0.7 });
     dom.addEventListener('wheel', (e) => { // in flight the wheel is the throttle
@@ -143,7 +145,7 @@ export class CameraRig {
       if (t < 0.5) return;
       if (t > 1.7) { this.hop = null; this.fade = 0; }
     }
-    if (walk.placed) cam.position.copy(walk.position);
+    if (walk.placed) { cam.position.copy(walk.position); if (this.world.seeds.visible) walk.seeds(this.world.seeds.nearest(), TOUCH); }
   }
 
   #cinematic(dt) {

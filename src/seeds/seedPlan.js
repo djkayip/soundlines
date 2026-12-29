@@ -1,5 +1,6 @@
 import { Vector3 } from 'three';
 import { RNG, hashSeed } from '../core/prng.js';
+import { lonLatToWorld } from '../data/projection.js';
 import { signature } from '../flora/ForestPlan.js';
 
 /** Chooses where the seeds of one region hover: some within the first view of a visit, the others spread over the land, each species with its share. */
@@ -16,12 +17,35 @@ export function scatterSeeds(seed, trees, field, ruins) {
     const at = beside(t, trees, field, ruins, rng);
     if (at) { found.push({ tree: t, at }); kinds.set(kind, (kinds.get(kind) ?? 0) + 1); }
   } };
+  const fixed = region.always ?? [], rest = count - fixed.reduce((n, f) => n + f.count, 0);
   sow(near, home, 120);
-  for (const gap of [520, 420, 320, 200]) sow(hosts, count, gap);
-  return found.map(({ tree: t, at }, i) => ({
-    slot: first + i, id: `${seed}-${first + i}`, speciesId: t.species.id, color: signature(t), parent: { seed: t.genome.seed, genes: { ...t.genome.genes }, x: t.site.x, z: t.site.z },
+  for (const gap of [520, 420, 320, 200]) sow(hosts, rest, gap);
+  found.length = Math.min(found.length, rest);
+  for (const f of fixed) found.push(...standing(f, trees, field, ruins, found, rng));
+  return found.map(({ tree: t, at, always = false }, i) => ({
+    slot: first + i, id: `${seed}-${first + i}`, always, speciesId: t.species.id, color: signature(t), parent: { seed: t.genome.seed, genes: { ...t.genome.genes }, x: t.site.x, z: t.site.z },
     at: [at.x, at.y, at.z], ground: field.heightAt(at.x, at.z), phase: rng.next() * 6.283, size: rng.range(5, 6.4), spin: rng.range(0.25, 0.5) * rng.sign(), breath: t.period,
   }));
+}
+
+/** Seeds that are to stand on certain streets, wherever the forest leaves room on them: real places one can walk to. */
+function standing({ at: [lon, lat], count, streets }, trees, f, ruins, found, rng) {
+  const [mx, mz] = lonLatToWorld(lon, lat), spots = [], out = [];
+  for (const street of streets) { const line = street.map(([a, b]) => lonLatToWorld(a, b)); for (let k = 1; k < line.length; k++) {
+    const [ax, az] = line[k - 1], [bx, bz] = line[k], n = Math.ceil(Math.hypot(bx - ax, bz - az) / 2);
+    for (let i = 0; i < n; i++) { const x = ax + ((bx - ax) * i) / n, z = az + ((bz - az) * i) / n; spots.push({ x, z, far: Math.hypot(x - mx, z - mz) }); }
+  } }
+  spots.sort((a, b) => a.far - b.far);
+  for (const [room, gap, steep] of [[0.6, 30, 8], [0.3, 25, 8], [0, 15, Infinity]]) for (const { x, z } of spots) { // less and less room round them, rather than none
+    if (out.length >= count) return out;
+    const around = [0, 1, 2, 3, 4, 5, 6, 7].map((k) => f.heightAt(x + 14 * Math.cos(k * 0.785), z + 14 * Math.sin(k * 0.785))); // on a steep slope one would have to look for it overhead
+    if (Math.max(...around) - Math.min(...around) > steep) continue;
+    if (ruins.blocked(x, z, 3 + 6 * room) || ruins.roofed(x, z, 12, 5) || [...found, ...out].some((s) => Math.hypot(s.at.x - x, s.at.z - z) < gap)) continue;
+    if (trees.some((t) => Math.hypot(t.position.x - x, t.position.z - z) < Math.max(t.foot + 5 + 9 * room, Math.min(24, t.sphere.radius * 0.6) * room))) continue;
+    const near = (t) => Math.hypot(t.site.x - x, t.site.z - z) + (out.some((s) => s.tree.species === t.species) ? 60 : 0), tree = trees.reduce((a, b) => (b.height > 14 && b.height < 220 && near(b) < near(a) ? b : a)); // another kind each, if there is one near
+    out.push({ tree, at: new Vector3(x, f.heightAt(x, z) + rng.range(7, 9.5), z), always: true });
+  }
+  return out;
 }
 
 /** An open spot near a tree and within sight of a track, clear of crowns and masonry. */

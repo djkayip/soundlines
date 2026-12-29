@@ -7,7 +7,7 @@ import { shared } from '../core/uniforms.js';
 import { mist } from '../atmosphere/mist.js';
 import { Motes } from './Motes.js';
 import { seedGeometry } from './seedGeometry.js';
-import { NOSE, seedBody, stepSeeds } from './seedPhysics.js';
+import { NOSE, TOUCH, release, seedBody, stepSeeds } from './seedPhysics.js';
 
 const FAR = 2400;               // metres beyond which a seed is lost in the haze
 const BEAM = { tall: 95, from: 60, to: 1700 };          // the thread of light above a waiting seed: its height, and from how far to how far it shows
@@ -59,12 +59,36 @@ export class SeedSystem extends THREE.Group {
       for (const k of ['r', 'g', 'b']) tone[k] = Math.max(tone[k], peak * 0.04);
       tone.multiplyScalar(Math.min(1, 0.34 / (tone.r * 0.25 + tone.g * 0.6 + tone.b * 0.15))); // pale ones must not dazzle
       const body = seedBody(at, phase > 3.1 ? 1 : -1, spin, size * 0.6, ground);
-      this.list[slot] = { ...p, originPos: at, position: body.at, body, state: this.gathered.has(p.id) ? 'collected' : 'idle', tone, size, phase };
+      this.list[slot] = { ...p, originPos: at, position: body.at, body, state: this.gathered.has(p.id) && !p.always ? 'collected' : 'idle', tone, size, phase };
     }
   }
 
   /** The seeds of a region that is closed go with it. */
   clear({ first, count }) { for (let i = first; i < first + count; i++) { if (this.list[i]?.body.loose) this.onHome?.(i); delete this.list[i]; } }
+
+  /**
+   * On foot a finger is laid on the view, at (x, y) from -1 to 1. Returns the seed there and how many metres off it stands,
+   * or null; if it is within reach it lets go and comes.
+   */
+  touch(x, y, camera, most = 0.1) {
+    let found = null, least = Infinity; const wide = camera.aspect, tall = camera.projectionMatrix.elements[5];
+    this.list.forEach((s) => {
+      if (s.state !== 'idle' || s.body.taken) return;
+      point.copy(s.position).applyMatrix4(camera.matrixWorldInverse); const deep = -point.z; if (deep < 0.5) return;
+      const off = Math.hypot((point.x * tall) / deep - x * wide, (point.y * tall) / deep - y), away = point.length();
+      if (off < Math.max(most, (s.size * 0.55 * tall) / deep) && away < least) { least = away; found = s; }
+    });
+    if (!found) return null;
+    const away = Math.hypot(found.position.x - this.eye.position.x, found.position.z - this.eye.position.z), near = away <= TOUCH;
+    if (near) release(found.body, this.#craft(), this.#air(this.time ?? 0));
+    return { seed: found, away, near };
+  }
+
+  /** Metres to the nearest seed waiting to be touched. */
+  nearest() { let least = Infinity; this.list.forEach((s) => { if (s.state === 'idle' && !s.body.taken) least = Math.min(least, Math.hypot(s.position.x - this.eye.position.x, s.position.z - this.eye.position.z)); }); return least; }
+
+  #craft() { const { eye } = this; return { from: eye.from, eye: eye.position, ahead: eye.ahead, up: eye.up, going, span: eye.span, sight: eye.sight, afoot: this.afoot }; }
+  #air(time) { return { time, around: this.around, wind: shared.uWind.value, floor: this.surface }; }
 
   /** Light each waiting seed sheds on the ground after dark, for GlowField. */
   pools() { return Array.from({ length: SLOTS }, (_, i) => { const s = this.list[i]; return s ? { x: s.originPos.x, z: s.originPos.z, reach: 24, color: s.tone, phase: s.phase / 6.283, period: s.breath, strength: s.state === 'idle' ? 0.5 : 0 } : { x: 0, z: 0, reach: 24, color: PEARL, phase: 0, period: 5, strength: 0 }; }); }
@@ -81,7 +105,7 @@ export class SeedSystem extends THREE.Group {
     frustum.setFromProjectionMatrix(view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     if (dt > 0) {
       this.list.forEach(({ state, body }) => { if (state === 'attracting' && !body.led && (body.look = (body.look ?? 0) - dt) <= 0) { body.look = 0.5; body.trees = this.around(body.at, 90); } });
-      stepSeeds(this.list.filter((s) => s.state !== 'collected' && !s.body.led).map((s) => s.body), dt, { from: eye.from, eye: eye.position, ahead: eye.ahead, up: eye.up, going, span: eye.span, sight: eye.sight }, { time, around: this.around, wind: shared.uWind.value, floor: this.surface });
+      stepSeeds(this.list.filter((s) => s.state !== 'collected' && !s.body.led).map((s) => s.body), dt, this.#craft(), this.#air(this.time = time));
     }
     pole.copy(eye.position).addScaledVector(eye.ahead, NOSE);
     motes.begin();
@@ -96,8 +120,8 @@ export class SeedSystem extends THREE.Group {
       }
       if (body.caught) { this.onMove?.(i, s.position, 0); this.#gather(s, i); return; }
       if (s.sprout < 1) s.sprout = Math.min(1, s.sprout + dt / 5);
-      const size = s.size * smoothstep(0, 1, s.sprout ?? 1) * clamp((close - 0.5) / 7) ** 0.6, calm = 1 - body.free; // it keeps its size, so it looms as it comes, and is taken in only at the last
-      const light = lerp(0.8 + 0.25 * Math.sin((time / s.breath) * 6.283 + s.phase), 1.7, body.free * smoothstep(0.1, 1, body.near));
+      const size = s.size * smoothstep(0, 1, s.sprout ?? 1) * (this.afoot ? lerp(1, clamp((close - 0.5) / 7) ** 0.6, body.free) : clamp((close - 0.5) / 7) ** 0.6), calm = 1 - body.free; // it keeps its size, so it looms as it comes, and is taken in only at the last
+      const light = lerp(0.8 + 0.25 * Math.sin((time / s.breath) * 6.283 + s.phase) + (this.afoot && away < TOUCH + 4 ? 0.45 + 0.35 * Math.sin(time * 4.2) : 0), 1.7, body.free * smoothstep(0.1, 1, body.near));
       const thread = calm * smoothstep(BEAM.from, BEAM.from + 90, away) * smoothstep(BEAM.to, BEAM.to * 0.7, away);
       if (thread > 0.01) motes.put(point.copy(s.position).setY(s.position.y + s.size * 0.8), 0.12, s.tone, thread * lerp(1, 0.6, night), BEAM.tall * (0.2 + 0.8 * calm));
       ball.center.copy(s.position); ball.radius = away < 160 ? 40 : 6; // one out of view may still cast its shadow into it

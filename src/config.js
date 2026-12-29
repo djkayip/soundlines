@@ -30,14 +30,24 @@ export const CELL = 5;           // ground raster cell size
  * near and closed when they are gone (src/open/). `land`: its fine ground, [west, north, width, depth] in metres, whole
  * tiles of 1,300 m that share edges with those next door but never overlap. Planted is either a rectangle `core` about
  * the middle of the land (half-sizes) or all within `radius` of `middle`. `start`: where one is set down, with an open
- * view to Bukhansan. `seeds` are numbered from `first`; the relay knows 64 of them in all (SEEDS in server/Room.js).
+ * view to Bukhansan. `always`: public streets, as lon/lat, on which some of the seeds stand whatever the world seed, for trials
+ * on foot: `count` of them, as near to `at` as there is room. `seeds` are numbered from `first`; the relay knows 64 of them in all (SEEDS in server/Room.js).
  */
 export const REGIONS = [
-  { id: 'valley', ko: '원흥 · 구파발', land: [-WORLD.x, -WORLD.z, WORLD.x * 2, WORLD.z * 2], core: CORE, start: START, seeds: { first: 0, count: 36, home: 7 } },
-  { id: 'seobuk', ko: '서북병원', land: [-650, 3250, 3900, 3900], middle: { lon: 126.9063, lat: 37.6048 }, radius: 1500, start: { lon: 126.9063, lat: 37.6048 }, seeds: { first: 36, count: 14, home: 5 }, places: [{ name: 'Seobuk Hospital', nameKo: '서북병원', lon: 126.9045, lat: 37.6041 }] },
+  { id: 'valley', ko: '원흥 · 구파발', land: [-WORLD.x, -WORLD.z, WORLD.x * 2, WORLD.z * 2], core: CORE, start: START, seeds: { first: 0, count: 36, home: 7 }, always: [
+    { at: [126.9231, 37.65124], count: 3, streets: [[[126.92172, 37.64839], [126.92164, 37.64989], [126.92226, 37.64996], [126.9227, 37.65028], [126.92276, 37.65057], [126.92251, 37.65073], [126.92345, 37.65133]],
+      [[126.92095, 37.65145], [126.92102, 37.6515], [126.9211, 37.65154], [126.92124, 37.65158], [126.92148, 37.65166], [126.92183, 37.65177], [126.92228, 37.65193]],
+      [[126.92228, 37.65193], [126.92237, 37.65194], [126.92245, 37.65194], [126.92263, 37.65195], [126.92275, 37.65194], [126.92291, 37.65191], [126.92307, 37.65188], [126.92322, 37.65185], [126.92331, 37.65183], [126.92342, 37.65175], [126.92359, 37.65163], [126.9237, 37.65152]],
+      [[126.92345, 37.65133], [126.92355, 37.65141], [126.92364, 37.65147], [126.9237, 37.65152], [126.9237, 37.65156], [126.92368, 37.65162], [126.9236, 37.65179], [126.92357, 37.65184], [126.92356, 37.65188], [126.92356, 37.65191], [126.92359, 37.65195], [126.92363, 37.65201], [126.92371, 37.65206]],
+      [[126.92228, 37.65193], [126.9223, 37.65196], [126.9223, 37.652], [126.92224, 37.65211], [126.92215, 37.65229], [126.92212, 37.65231], [126.92207, 37.65232], [126.92199, 37.65232]],
+      [[126.9237, 37.65152], [126.92394, 37.65134], [126.92411, 37.65122], [126.92451, 37.65117], [126.92473, 37.65112], [126.92493, 37.65103], [126.92501, 37.65093], [126.92511, 37.65078]]] }, // Jichuk 3-ro, by number 37, and Gomssari-gil next to it
+  ] },
+  { id: 'seobuk', ko: '서북병원', land: [-650, 3250, 3900, 3900], middle: { lon: 126.9063, lat: 37.6048 }, radius: 1500, start: { lon: 126.9063, lat: 37.6048 }, seeds: { first: 36, count: 14, home: 5 }, always: [
+    { at: [126.9045, 37.6041], count: 3, streets: [[[126.90308, 37.60555], [126.90354, 37.60514], [126.90386, 37.60495], [126.9041, 37.60495], [126.90459, 37.60472], [126.90485, 37.60471], [126.90537, 37.60472], [126.90553, 37.6046], [126.90578, 37.60458], [126.90627, 37.60461], [126.90671, 37.60469], [126.90697, 37.60474], [126.90727, 37.60472], [126.90787, 37.60442]]] }, // Garhyeon-ro 7-gil, the street before its gate
+  ], places: [{ name: 'Seobuk Hospital', nameKo: '서북병원', lon: 126.9045, lat: 37.6041 }] },
 ];
 /** Goes up whenever the same seeds would grow another world: only visitors with the same one share seeds. */
-export const EDITION = 1;
+export const EDITION = 2;
 
 /** World height where smooth valley floor hands over to faceted hill: 49 m above the sea, so the low hills around Wonheung count too. */
 export const FACET_LINE = 44;
