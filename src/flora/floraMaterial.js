@@ -6,6 +6,7 @@ import { GLSL_SWELL } from './swell.js';
 import { GLSL_RUNNING } from './running.js';
 import { GLSL_CELL } from './species/CellLantern.js';
 import { mist } from '../atmosphere/mist.js';
+import { clay, matt } from '../core/clay.js';
 import { shared } from '../core/uniforms.js';
 
 /*
@@ -110,9 +111,9 @@ const animate = (sh, trees) => {
 
 /** Two-sided painted sheets with brush streaks, back-light glow, wind and night glow. */
 export function createFloraMaterial(trees) {
-  const mat = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide, shadowSide: THREE.DoubleSide });
+  const mat = clay({ roughness: 0.83, side: THREE.DoubleSide, shadowSide: THREE.DoubleSide });
   mat.onBeforeCompile = (sh) => {
-    animate(sh, trees);
+    animate(sh, trees); matt(sh, { wrap: 0.18, sheen: 0.55, grit: true });
     for (const k of ['uFill', 'uLit', 'uGlow', 'uGlowMap', 'uGlowAt']) sh.uniforms[k] = shared[k];
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
@@ -144,23 +145,25 @@ export function createFloraMaterial(trees) {
         float bristleFade = 1. - smoothstep(.25, 1.2, fwidth(vSt.y) * 5.);
         if (bristleFade > .005) {
           float bristle = fNoise(vec2(vSt.x * .16, vSt.y * 5.)) * .65 + fNoise(vec2(vSt.x * .4, vSt.y * 13.)) * .35 - .5;
-          diffuseColor.rgb *= 1. + bristle * vStyle.x * 2.4 * bristleFade;
+          diffuseColor.rgb *= 1. + bristle * vStyle.x * 1.0 * bristleFade;
         }
         float bodyPx = max(length(dFdx(vBody)), length(dFdy(vBody))), inlay = 0.;
+        grit = grain(vBody, bodyPx); diffuseColor.rgb *= .97 + .06 * grit;
         if (vStyle.w > .5) {
           vec2 mark = floraMarks(vStyle.w, vBody, bodyPx) * clamp((fract(vStyle.w) - .05) * 2.5, 0., 1.); inlay = mark.y;
-          diffuseColor.rgb *= max(.4, 1. + mark.x);
+          diffuseColor.rgb *= max(.45, 1. + mark.x * .5); // pressed into the clay, not painted on
           diffuseColor.rgb = mix(diffuseColor.rgb, max(diffuseColor.rgb, 0.) * 1.25 + vec3(.2, .17, .18), min(1., inlay) * .55);
         }`)
       .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
-        if (vRhythm.z > .5) normal = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition)));`)
+        if (vRhythm.z > .5) normal = facet(vViewPosition);`)
       .replace('#include <opaque_fragment>', `
         #if NUM_DIR_LIGHTS > 0
           float through = max(-dot(normal, directionalLights[0].direction), 0.);
           outgoingLight += diffuseColor.rgb * through * vStyle.y * uLit;
         #endif
         // Pigment-tinted bounce: shaded coral stays coral instead of going brown.
-        outgoingLight += diffuseColor.rgb * (max(diffuseColor.rgb, 0.) * .26 + vStyle.z) * uFill;
+        outgoingLight += diffuseColor.rgb * (max(diffuseColor.rgb, 0.) * .14 + vStyle.z * .4) * uFill;
+        outgoingLight *= mix(.62, 1., smoothstep(0., .06, vLife.x)); // the foot stands in its own shade
         // After dusk each tree shines in its own colour, to its own slow rhythm, root before crown.
         if (uGlow > .003) {
           vec3 pig = max(diffuseColor.rgb, 0.); float lum = dot(pig, vec3(.3, .5, .2));
@@ -169,14 +172,14 @@ export function createFloraMaterial(trees) {
           outgoingLight += own * uGlow * vSignature.w * beat * (1. + .8 * inlay) * (vRhythm.z > 1.5 ? .1 + 1.05 * vLife.y * vLife.y + (gl_FrontFacing ? 0. : .5) // a cell that is shut stays dark among its shining neighbours
             : .26 + .62 * vLife.x * vLife.x + .5 * vLife.y + .95 * rim + (vRhythm.z > .5 && !gl_FrontFacing ? .85 : 0.)); // a lattice is lit from within
           // Light arriving from neighbours, on the side that faces them.
-          vec3 out3 = vRhythm.z > .5 ? normalize(cross(dFdx(vPlace), dFdy(vPlace))) : normalize(vPlaceN) * (gl_FrontFacing ? 1. : -1.);
+          vec3 out3 = vRhythm.z > .5 ? facet(vPlace) : normalize(vPlaceN) * (gl_FrontFacing ? 1. : -1.);
           outgoingLight += (pig + .12) * glowLight(vPlace + vec3(out3.x, 0., out3.z) * 15., out3) * uGlow * .5 * (1. - .55 * vLife.x);
         }
         // A lattice has bare flat sides: one light from the side tells them apart, and sweeps over them as the tower turns.
         if (vRhythm.z > .5) {
-          vec3 side = normalize(cross(dFdx(vPlace), dFdy(vPlace))), key = vec3(.78, .2, .59), eye = normalize(cameraPosition - vPlace);
-          float lit = smoothstep(-.85, .95, dot(side, key)), sheen = pow(max(dot(side, normalize(key + eye)), 0.), 7.);
-          outgoingLight *= (gl_FrontFacing ? mix(.36, 1.6, lit * lit) : mix(.95, 1.6, lit)) + .5 * sheen; // the inside stays bright in the shade
+          vec3 side = facet(vPlace), key = vec3(.78, .2, .59), eye = normalize(cameraPosition - vPlace);
+          float lit = smoothstep(-.85, .95, dot(side, key)), sheen = pow(max(dot(side, normalize(key + eye)), 0.), 3.);
+          outgoingLight *= (gl_FrontFacing ? mix(.36, 1.6, lit * lit) : mix(.95, 1.6, lit)) + .22 * sheen; // the inside stays bright in the shade
           outgoingLight += diffuseColor.rgb * vLife.y * .3 * uLit;
         }
         #include <opaque_fragment>`);

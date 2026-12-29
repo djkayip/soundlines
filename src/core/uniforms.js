@@ -16,6 +16,8 @@ export const shared = {
   uLightDir: { value: new Vector3(0, 1, 0) },                      // whichever of the two casts shadows
   uKeyed: { value: 1 },                                            // how firmly shadows are drawn
   uLit: { value: 1 },                                              // strength of that light, 0 at the changeover
+  uTop: { value: new Color() }, uLow: { value: new Color() }, uKey: { value: new Color() }, // light from the sky, from the valley, and from sun or moon: see atmosphere/Ambience.js
+  uExposure: { value: 1 },
   uGround: { value: new Color(1, 1, 1) }, uShade: { value: new Color() }, uLine: { value: new Color(1, 1, 1) },
   uVeil: { value: new Color() },                                   // haze as a display colour
   uFill: { value: 1 }, uStars: { value: 0 },

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RNG, hashSeed } from '../core/prng.js';
 import { C } from '../core/color.js';
 import { quality } from '../core/quality.js';
+import { clay, matt } from '../core/clay.js';
 import { shared } from '../core/uniforms.js';
 import { GLSL_GLOW } from '../atmosphere/GlowField.js';
 import { mist } from '../atmosphere/mist.js';
@@ -21,14 +22,14 @@ export class Undergrowth extends Strewn {
     super(plan);
     this.name = 'undergrowth'; this.tones = TONES.map(([hex]) => C(hex, 0.72));
     const { variants, small } = shards(seed); this.variants = variants; this.small = small;
-    this.material = new THREE.MeshLambertMaterial({ flatShading: true, side: THREE.DoubleSide });
+    this.material = clay({ roughness: 0.84, flatShading: true, side: THREE.DoubleSide });
     this.material.onBeforeCompile = (sh) => {
-      pickForm(sh);
+      pickForm(sh); matt(sh, { wrap: 0.18, sheen: 0.5 });
       for (const k of ['uFill', 'uGlow', 'uGlowMap', 'uGlowAt']) sh.uniforms[k] = shared[k];
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vPlace; varying float vSeed;').replace('#include <project_vertex>', 'vColor.rgb *= mix(vec3(.78, .6, .62), vec3(1.12, 1.3, 1.35), min(1., shardForm.y / 1.1));\nvPlace = (instanceMatrix * vec4(transformed, 1.)).xyz; vSeed = shardSeed;\n#include <project_vertex>');
       // Same pigment bounce as the trees.
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nuniform float uFill, uGlow, uTime; varying vec3 vPlace; varying float vSeed; ${GLSL_GLOW}`).replace('#include <opaque_fragment>', `
-        outgoingLight += diffuseColor.rgb * .3 * uFill;
+        outgoingLight += diffuseColor.rgb * .14 * uFill;
         // Each shard smoulders to its own rhythm and catches the trees' light.
         if (uGlow > .003) {
           vec3 pig = max(diffuseColor.rgb, 0.);

@@ -33,7 +33,7 @@ URL options: `?seed=77`, `?ruins=3` (ruin seed), `?size=8` (building threshold i
 `?style=inverted|cluster|shell`, `?collapse=60&erosion=65&burial=45&overgrowth=75` (state of the ruins, 0 to 100; these are the defaults),
 `?time=18.3` (hold the clock at that hour), `?mode=fly|cinematic|walk|orbit`, `?start=seobuk` (begin by Seobuk Hospital), `?route=1&d=900` (start point of the flythrough), `?hud=0` (clean frame for captures),
 `?room=friends` (a valley of your own to meet in), `?alone=1` (no other visitors),
-`?perf=1` (frame rate, script time and triangles on screen), `?perf=test` (about a minute of measurements: which part costs this device how much, with the margin of error), `?quality=phone|full` (a touch device gets `phone`: coarser forms far away, fewer pixels, held at an even 30 fps if it cannot reach 60).
+`?perf=1` (frame rate, script time and triangles on screen), `?perf=test` (about a minute of measurements: which part costs this device how much, with the margin of error), `?quality=phone|full` (a touch device gets `phone`: coarser forms far away, fewer pixels, held at an even 30 fps if it cannot reach 60), `?contact=0|1` (shade where things meet; off on phones unless asked for).
 
 ## Shaping the ruins
 
@@ -85,7 +85,7 @@ building can be followed from new to remnant. Ruins are recut in the background,
 - `src/camera/FlightController` is the flight model, with no DOM or rendering in it. It runs in fixed
   small steps, so it handles the same at any frame rate. The nose sits on a spring (`FLIGHT.spring`,
   `damping`, `give`): let go of up or down and it swings back once, just past the line, and rests.
-- `src/core/color.js` authors palette colours as they should look on screen, inverted through ACES.
+- `src/core/color.js` authors palette colours as they should look on screen, inverted through AgX with the look of this world. Everything solid is matt (`src/core/clay.js`) and lit from all round by `src/atmosphere/Ambience.js`.
 
 ## Visitors together
 

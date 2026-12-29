@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RNG, hashSeed } from '../core/prng.js';
 import { C } from '../core/color.js';
 import { mist } from './mist.js';
+import { matt } from '../core/clay.js';
 import { shared } from '../core/uniforms.js';
 
 const PODS = 124, POD = 4, HOME = 16; // in the valley; a smaller region has its share
@@ -120,7 +121,7 @@ function gliderGeometry() {
 function gliderMaterial() {
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
   mat.onBeforeCompile = (sh) => {
-    mist(sh);
+    mist(sh); matt(sh, { wrap: 0.12, sheen: 0.4 });
     sh.uniforms.uTime = shared.uTime;
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec2 aFlex; attribute float aPhase; uniform float uTime;')

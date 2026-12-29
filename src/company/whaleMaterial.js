@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mist } from '../atmosphere/mist.js';
+import { matt } from '../core/clay.js';
 import { shared } from '../core/uniforms.js';
 
 /** The beat of fins and tail, for the drawing and for its shadow. aLife: phase, turbo, how much of a seed's light is still in it, how far it is there. */
@@ -20,7 +21,7 @@ export function whaleMaterial() {
   const mat = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide });
   mat.onBeforeCompile = (sh) => {
     for (const k of ['uTime', 'uGlow', 'uFill']) sh.uniforms[k] = shared[k];
-    sh.vertexShader = beat(sh.vertexShader);
+    matt(sh, { wrap: 0.14, sheen: 0.35 }); sh.vertexShader = beat(sh.vertexShader);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
         uniform float uGlow, uFill, uTime; varying vec3 vHull, vLight, vGift, vPart, vLocal; varying vec4 vLife;

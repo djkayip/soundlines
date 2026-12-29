@@ -11,6 +11,7 @@ import { DECAY } from './ruins/decay.js';
 import { Quarry } from './ruins/Quarry.js';
 import { within } from './flora/Forest.js';
 import { createSpecies } from './flora/species/index.js';
+import { Ambience } from './atmosphere/Ambience.js';
 import { DayCycle } from './atmosphere/DayCycle.js';
 import { GlowField } from './atmosphere/GlowField.js';
 import { SkyDome } from './atmosphere/SkyDome.js';
@@ -43,17 +44,18 @@ export class World {
     this.visibility = new Map();
     this.gathered = new Set(); // ids of the seeds collected in this visit, in whichever world
     this.harvest = 0;          // and how many: new ones grow back while others are here
+    this.contact = quality.contact; // shade where things meet, see post/Contact.js
     this.time = 0; this.beat = 0; this.turn = 0; this.eye = new THREE.Vector3();
 
     this.sun = new THREE.DirectionalLight(0xffffff, 1); // the moon too, after dark
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.setScalar(quality.shadowMap);
     Object.assign(this.sun.shadow.camera, { left: -SHADOW_HALF, right: SHADOW_HALF, top: SHADOW_HALF, bottom: -SHADOW_HALF, near: 10, far: 4200 });
-    this.sun.shadow.bias = -0.00028; this.sun.shadow.normalBias = 0.35; this.sun.shadow.intensity = 0.92; this.sun.shadow.radius = 2;
-    const hemisphere = new THREE.HemisphereLight(0xffffff, 0xffffff, 1);
-    this.scene.add(this.sun, this.sun.target, hemisphere);
+    this.sun.shadow.bias = -0.00028; this.sun.shadow.normalBias = 0.35; this.sun.shadow.intensity = 0.92; this.sun.shadow.radius = quality.taps > 5 ? 3 : 2; // the last two in metres and texels
+    this.scene.add(this.sun, this.sun.target);
+    this.ambience = new Ambience(this.scene);
     this.glow = new GlowField();
-    this.cycle = new DayCycle({ light: this.sun, hemisphere, fog: this.scene.fog });
+    this.cycle = new DayCycle({ light: this.sun, scene: this.scene });
     this.company = new Company(this); // other visitors
     this.company.onMove = (slot, at, strength) => { if (!this.poolsStale) this.glow.move(this.treePools + this.seedPools + slot, at.x, at.z, strength); };
     this.cycle.common = () => this.company.hour;
@@ -208,6 +210,7 @@ export class World {
     this.visibility.set(layer, on);
     for (const place of this.places.values()) this.#set(place, layer, on);
     if (layer === 'seeds' || layer === 'company') this[layer].visible = on;
+    if (layer === 'contact') this.contact = on;
     if (layer === 'wind') this.pollen.visible = on;
     if (layer === 'mountains') this.horizon.mountains.visible = on;
   }
@@ -255,6 +258,7 @@ export class World {
     focus.copy(camera.position).addScaledVector(fwd, box.right * 0.62);
     focus.y = this.field.heightAt(focus.x, focus.z);
     const texel = (box.right * 2) / quality.shadowMap;
+    this.sun.shadow.normalBias = Math.max(0.3, texel * 2.4); // no more than its softness needs, or shadows part from what casts them
     basis.lookAt(this.cycle.lightDir, ORIGIN, UP);
     local.copy(focus).applyMatrix4(inverse.copy(basis).invert());
     local.x = Math.round(local.x / texel) * texel; local.y = Math.round(local.y / texel) * texel;

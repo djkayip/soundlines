@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RNG, hashSeed } from '../core/prng.js';
 import { C } from '../core/color.js';
+import { clay, matt } from '../core/clay.js';
 import { shared } from '../core/uniforms.js';
 import { GLSL_GLOW } from '../atmosphere/GlowField.js';
 import { mist } from '../atmosphere/mist.js';
@@ -17,9 +18,9 @@ export class Rocks extends Strewn {
     super(plan);
     this.name = 'rocks'; this.tones = TONES.map((h) => C(h, 0.8));
     this.forms = made?.seed === seed ? made.forms : (made = { seed, forms: Array.from({ length: FORMS }, (_, i) => stone(new RNG(hashSeed(seed, 'stone', i)))) }).forms;
-    this.material = new THREE.MeshLambertMaterial({ flatShading: true });
+    this.material = clay({ roughness: 0.92, flatShading: true });
     this.material.onBeforeCompile = (sh) => {
-      pickForm(sh); mist(sh);
+      pickForm(sh); mist(sh); matt(sh, { wrap: 0.12, sheen: 0.4 });
       for (const k of ['uFill', 'uGlow', 'uGlowMap', 'uGlowAt']) sh.uniforms[k] = shared[k];
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vPlace;').replace('#include <project_vertex>', 'vPlace = (instanceMatrix * vec4(transformed, 1.)).xyz;\n#include <project_vertex>');
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nuniform float uFill, uGlow; varying vec3 vPlace; ${GLSL_GLOW}`).replace('#include <opaque_fragment>', `

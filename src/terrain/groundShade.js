@@ -2,7 +2,7 @@ import { C, glslVec3 } from '../core/color.js';
 
 const STOPS = [
   [0.0, '#9fe3cd'], [0.045, '#c4dfba'], [0.085, '#7fdcc0'], [0.13, '#1fd2c4'],
-  [0.19, '#00bcc8'], [0.27, '#0592c6'], [0.36, '#0a66b8'], [0.52, '#0a48a4'], [0.8, '#083a90'],
+  [0.19, '#00bcc8'], [0.27, '#0f98c6'], [0.36, '#1c78be'], [0.52, '#2160b0'], [0.8, '#22529f'],
 ].map(([t, h]) => [t, glslVec3(C(h))]);
 const RAMP = STOPS.slice(1).map(([t, c], i) => `c = mix(c, ${c}, smoothstep(${STOPS[i][0].toFixed(3)}, ${t.toFixed(3)}, s));`).join('\n');
 
@@ -48,7 +48,7 @@ vec3 groundMarks(vec2 p, float px) {
   if (fine > .01) { float w = along * 13.96 + slNoise(p * 1.3) * 3.; m.xy += vec2(.86, .51) * cos(w) * .14 * fine * (.35 + .65 * sand); m.z += (slNoise(p * 5.) - .5) * .12 * fine; }
   // Dry plates, only between the fields of sand.
   float bare = 1. - smoothstep(.4, .54, zone), dry = bare * slSeen(1., px), wide = bare * slSeen(5., px);
-  if (wide > .01) { vec2 c = slPlates(p / 13. + slNoise(p * .16) * .4); float w = .014 + px / 13.; m.z -= (1. - smoothstep(0., w, c.x)) * .34 * wide * min(1., .02 / w); m.z += (c.y - .5) * .07 * wide; }
+  if (wide > .01) { vec2 c = slPlates(p / 13. + slNoise(p * .16) * .4); float w = .014 + px / 13.; m.z -= (1. - smoothstep(0., w, c.x)) * .22 * wide * min(1., .02 / w); m.z += (c.y - .5) * .07 * wide; }
   if (dry > .01) { vec2 c = slPlates(p / 2.4 + slNoise(p * .75) * .35); m.z -= (1. - smoothstep(.0, .035 + px / 2.4, c.x)) * .3 * dry * min(1., .035 / (px / 2.4 + .02)); m.z += (c.y - .5) * .07 * dry; }
   // Pebbles: long facetted stones, lit on one side and throwing a short shadow.
   float near = slSeen(.17, px);
@@ -79,10 +79,9 @@ vec3 groundShade(vec3 at, vec3 n, float lit, float px) {
   float k = mix(1., smoothstep(.05, .85, lit), uKeyed);
   float facing = dot(vec3(marks.x, 0., marks.y), uLightDir); // relief shows where the sun rakes across it
   vec3 c = grad * uGround * mix(uShade, vec3(1.), k) * max(.4, 1. + marks.z + facing * .55 * k * uKeyed);
-  // Soft moving sheen, strongest at grazing angles.
-  vec3 H = normalize(V + uLightDir);
-  float sheen = pow(max(dot(normalize(n + vec3(silk - .5, 0., broad - .5) * .35), H), 0.), 42.);
-  c += vec3(.35, .5, .5) * sheen * k * .5 * (.3 + .7 * uFill) * uKeyed; // gone while sun and moon change over
+  // Nap of clay: folds turned from the eye are paler, broadly, with no point of light anywhere.
+  float away = 1. - max(dot(V, n), 0.);
+  c += (grad * .5 + .06) * uGround * away * away * away * .16 * mix(uShade, vec3(1.), k);
   // Light spilled by glowing trees, broken up by the silk of the surface.
   if (uGlow > .003) c += glowLight(at, normalize(n * vec3(2.2, 1., 2.2))) * uGlow * (.5 + .8 * silk);
   return c;

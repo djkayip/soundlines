@@ -3,6 +3,7 @@ import { SEEDS as SLOTS } from '../../server/Room.js';
 import { clamp, lerp, smoothstep } from '../core/math.js';
 import { C } from '../core/color.js';
 import { quality } from '../core/quality.js';
+import { matt } from '../core/clay.js';
 import { shared } from '../core/uniforms.js';
 import { mist } from '../atmosphere/mist.js';
 import { Motes } from './Motes.js';
@@ -227,7 +228,7 @@ function podMaterial() {
   const mat = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide });
   mat.onBeforeCompile = (sh) => {
     for (const k of ['uTime', 'uGlow', 'uFill']) sh.uniforms[k] = shared[k];
-    sh.vertexShader = stir(sh.vertexShader);
+    matt(sh, { wrap: 0.16, sheen: 0.4 }); sh.vertexShader = stir(sh.vertexShader);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\nuniform float uGlow, uFill; varying vec3 vTone, vPart, vLocal;')
       .replace('#include <color_fragment>', `

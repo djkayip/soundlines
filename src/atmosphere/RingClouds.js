@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RNG, hashSeed } from '../core/prng.js';
+import { matt } from '../core/clay.js';
 import { C } from '../core/color.js';
 import { mist } from './mist.js';
 
@@ -17,7 +18,7 @@ export class RingClouds extends THREE.Group {
     this.name = 'ringClouds';
     const rng = new RNG(hashSeed(seed, 'rings', ...region.salt));
     this.material = new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: 0.72, side: THREE.DoubleSide, emissive: C('#dfe8f6'), emissiveIntensity: 0.3 });
-    this.material.onBeforeCompile = mist;
+    this.material.onBeforeCompile = (sh) => { mist(sh); matt(sh, { wrap: 0.2, sheen: 0.3 }); };
     this.items = []; this.stacks = [];
     const roads = field.paths.filter((p) => p.kind === 'road');
     const per = Array.from({ length: VARIANTS }, () => []);

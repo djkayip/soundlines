@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mist } from '../atmosphere/mist.js';
+import { matt } from '../core/clay.js';
 import { shared } from '../core/uniforms.js';
 
 /** It breathes: the bundles slide apart and together, the outer ones further. aLife: phase, pace, how much of a seed's light is still in it, how far it is there. */
@@ -18,7 +19,7 @@ export function walkerMaterial() {
   const mat = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide });
   mat.onBeforeCompile = (sh) => {
     for (const k of ['uTime', 'uGlow', 'uFill']) sh.uniforms[k] = shared[k];
-    sh.vertexShader = breathe(sh.vertexShader);
+    matt(sh, { wrap: 0.14, sheen: 0.3 }); sh.vertexShader = breathe(sh.vertexShader);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
         uniform float uGlow, uFill, uTime; varying vec3 vHull, vLight, vGift, vPart, vLocal; varying vec2 vFlex; varying vec4 vLife;`)

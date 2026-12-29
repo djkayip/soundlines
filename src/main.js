@@ -11,6 +11,7 @@ import { STYLES } from './ruins/sculpt.js';
 import { shared } from './core/uniforms.js';
 import { quality } from './core/quality.js';
 import { Pace } from './core/Pace.js';
+import { softenShadows } from './core/softShadows.js';
 import { drawOnce } from './core/drawOnce.js';
 import { regionOf, regions } from './open/Region.js';
 import { Readout } from './ui/Readout.js';
@@ -21,9 +22,10 @@ const veil = document.getElementById('veil'), stage = document.getElementById('s
 const step = (text) => { stage.textContent = text; return new Promise((r) => setTimeout(r, 30)); };
 
 async function start() {
+  softenShadows();
   const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
-  renderer.toneMapping = THREE.ACESFilmicToneMapping; // applied by OutputPass
-  renderer.toneMappingExposure = 1;
+  renderer.toneMapping = THREE.AgXToneMapping; // put on by PostFX with the look of core/color.js; exposure follows the hour
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.shadowMap.autoUpdate = false; // drawn when frame() says so
@@ -51,6 +53,8 @@ async function start() {
   const streaks = new TurboStreaks();
   world.scene.add(streaks);
   const post = new PostFX(renderer, world.scene, camera);
+  world.ambience.update(renderer, world.cycle.hour); // the first by itself, the others when all else of a frame is drawn: between shadows and scene they had the chip keep 440 MB twice
+  post.after = () => world.ambience.update(renderer, world.cycle.hour);
   camera.position.set(start.start.x, 0, start.start.z); // the flythrough follows the tracks of the region the camera is in
   if (params.has('route') || params.has('d')) rig.seek(Math.max(0, num('route', 0)), num('d', 60));
 
@@ -79,7 +83,7 @@ async function start() {
     renderer.info.reset();
     rig.update(dt); world.company.go(rig.mode === 'walk', rig.walk.share); world.update(dt, camera, elapsed, rig.motion.boost); streaks.update(dt, rig.motion, camera.aspect);
     world.castLight(renderer);
-    post.render(world.time, rig.fade, rig.motion.boost); hud.update(camera);
+    post.contact = world.contact; post.render(world.time, rig.fade, rig.motion.boost); hud.update(camera);
   };
   if (params.get('perf') === 'test') { // ?perf=test: what this device spends its time on
     veil.classList.add('gone');

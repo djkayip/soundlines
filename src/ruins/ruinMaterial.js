@@ -3,6 +3,7 @@ import { GLSL_GLOW } from '../atmosphere/GlowField.js';
 import { mist } from '../atmosphere/mist.js';
 import { C, glslVec3 } from '../core/color.js';
 import { GLSL_NOISE } from '../core/noise.js';
+import { clay, matt } from '../core/clay.js';
 import { shared } from '../core/uniforms.js';
 import { GLSL_GROUND, GLSL_LIT, GROUND_UNIFORMS } from '../terrain/groundShade.js';
 
@@ -13,8 +14,9 @@ import { GLSL_GROUND, GLSL_LIT, GROUND_UNIFORMS } from '../terrain/groundShade.j
  * on screen, so it dissolves into plain colour with distance instead of shimmering.
  */
 export function createRuinMaterial({ erosion, overgrowth }) {
-  const mat = new THREE.MeshLambertMaterial();
+  const mat = clay({ roughness: 0.94 });
   mat.onBeforeCompile = (sh) => {
+    matt(sh, { wrap: 0.16, sheen: 0.42, grit: true });
     for (const k of GROUND_UNIFORMS) sh.uniforms[k] = shared[k];
     sh.uniforms.uWorn = { value: erosion }; sh.uniforms.uMoss = { value: overgrowth };
     sh.vertexShader = sh.vertexShader
@@ -91,13 +93,15 @@ export function createRuinMaterial({ erosion, overgrowth }) {
         }
         if (px < .09) vary += (slNoise(vec2(u, v) * 7.) - .5) * .12 * seen(.15, px); // grit, for whoever comes close
 
-        vec3 deep = diffuseColor.rgb * vec3(.56, .55, .64), bare = diffuseColor.rgb * vec3(.8, .7, .665) * .9;
+        grit = grain(p, px); vary += (grit - .5) * .1;
+
+        vec3 deep = diffuseColor.rgb * vec3(.7, .69, .76), bare = diffuseColor.rgb * vec3(.82, .74, .71) * .94;
         vec3 body = mix(diffuseColor.rgb, deep, tone);
         body = mix(body, bare, raw * .8);
         // Long weather: rain draws dark tongues down the walls, dust pales whatever lies level.
         float patchy = slFbm(p.xz * .045 + p.y * .021), tongue = slNoise(vec2(u * .42, v * .035)) * slNoise(vec2(u * 1.3 + 9., v * .06));
-        body *= 1. - uWorn * wall * .55 * smoothstep(.22, .62, tongue);
-        body *= 1. + uWorn * (patchy - .5) * .42;
+        body *= 1. - uWorn * wall * .32 * smoothstep(.18, .7, tongue);
+        body *= 1. + uWorn * (patchy - .5) * .24;
         body = mix(body, body * 1.12 + .02, uWorn * (1. - wall) * step(0., n.y) * .6);
         // Lichen the colour of the valley settles on ledges, in joints and around the foot.
         float foot = 1. - smoothstep(-2., 26., p.y), ledge = smoothstep(.45, .9, n.y);
@@ -108,9 +112,9 @@ export function createRuinMaterial({ erosion, overgrowth }) {
         // Each plane has its own value: level faces palest, one flank cool, the other warm, soffits deep.
         float up = vRuinN.y, heading = n.x * .8 + n.z * .6, rise = smoothstep(-4., 90., p.y);
         vec3 plane = mix(vec3(.86, .9, 1.), vec3(1.03, 1., .965), heading * .5 + .5);
-        plane = mix(plane, up > 0. ? vec3(1.09, 1.07, 1.05) : vec3(.66, .7, .86), smoothstep(.25, .9, abs(up)));
+        plane = mix(plane, up > 0. ? vec3(1.09, 1.07, 1.05) : vec3(.76, .78, .9), smoothstep(.25, .9, abs(up)));
         float hollow = ao * ao * .55 + ao * .45;
-        diffuseColor.rgb = body * plane * mix(vec3(.84, .87, .95), vec3(1.05, 1.035, 1.02), rise) * mix(vec3(.13, .15, .24), vec3(1.), hollow);`)
+        diffuseColor.rgb = body * plane * mix(vec3(.93, .95, 1.), vec3(1.05, 1.035, 1.02), rise) * mix(vec3(.15, .16, .25), vec3(1.), hollow);`)
       .replace('#include <opaque_fragment>', /* glsl */`
         // Drifted earth is the valley floor itself. Its edge is found per pixel, so it runs clean across large faces.
         float bank = vEarth + (slNoise(vRuin.xz * .7) - .5) * .05, soft = fwidth(vEarth) + .008;

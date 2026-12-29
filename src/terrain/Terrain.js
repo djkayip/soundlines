@@ -3,6 +3,7 @@ import { GLSL_GROUND, GLSL_LIT, GROUND_UNIFORMS } from './groundShade.js';
 import { GLSL_NOISE } from '../core/noise.js';
 import { clamp } from '../core/math.js';
 import { quality } from '../core/quality.js';
+import { clay, matt } from '../core/clay.js';
 import { shared } from '../core/uniforms.js';
 import { GLSL_GLOW } from '../atmosphere/GlowField.js';
 import { addLevels, drawList, drop, sealed } from '../core/drawList.js';
@@ -121,8 +122,9 @@ const groundMaterial = once(() => {
 
 /** Painted facets. After dark their planes show only where trees nearby light them. */
 const mountainMaterial = once(() => {
-  const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const mat = clay({ roughness: 0.9, vertexColors: true });
   mat.onBeforeCompile = (sh) => {
+    matt(sh, { wrap: 0.12, sheen: 0.4 });
     sh.uniforms.uGlow = shared.uGlow; sh.uniforms.uGlowMap = shared.uGlowMap; sh.uniforms.uGlowAt = shared.uGlowAt;
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWorld; varying vec3 vWN;')
