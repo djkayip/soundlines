@@ -5,7 +5,7 @@
  * small tree shows only the finer ones. They are abstract on purpose, one language for all: parallel lines that swell,
  * break off and start again, like the soundlines on the ground. Only their course differs.
  *   1 ribbon: along the stroke   2 frond: barbs off a midrib
- *   3 cap: rings round the axis, like the levels of a map   4 disc: grooves of a record
+ *   3 cap: rings round the axis, like the levels of a map   4 disc: grooves of a record   5 drop: the same, but only its finer lines: from afar it is bare
  * Needs fHash and fNoise.
  */
 export const GLSL_MARKS = /* glsl */`
@@ -33,6 +33,7 @@ vec2 floraMarks(float kind, vec3 at, float px){
   mid *= drawn; thin *= drawn; big *= drawn;
   if (kind < 1.5) big *= .5; // the course of a stroke counts for more than the bands across it
   if (kind > 1.5 && kind < 2.5) { mid *= .3; big *= .5; } // blades are narrow: broad lanes would chop them into blocks
+  if (kind > 4.9) { big = 0.; mid *= .22; }
   vec2 m = vec2(0.);
   if (big > .01) { float p = plate / 2.6, i = floor(p), f = p - i; m.x += ((fHash(vec2(i, 3.)) - .5) * .3 + (f - .5) * .16 * smoothstep(0., .06 + px / 2.6, 1. - f)) * big; }
   if (mid > .01) { vec3 l = markLanes(x, y, lane, px, 1.); m += vec2(l.x * .16 + l.z * .15 + min(l.y, 0.) * .34, max(l.y, 0.)) * mid; }

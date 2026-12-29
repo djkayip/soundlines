@@ -25,7 +25,7 @@ const STATURE = {
   giant: { tall: [250, 440], slim: 0.8, detail: 1.45, age: 0.8 },
   colossus: { tall: [580, 860], slim: 0.6, detail: 1.8, age: 1 },
 };
-const SWEEPING = ['disc', 'cap', 'helical']; // made of wide curves, on which corners show from kilometres off: tall ones are cut as fine on a phone as anywhere, and there are few of them
+const SWEEPING = ['disc', 'cap', 'helical', 'drop']; // made of wide curves, on which corners show from kilometres off: tall ones are cut as fine on a phone as anywhere, and there are few of them
 const PLAIN = 0.45; // detail at which a tree's room is measured, whatever it is drawn at: that of a phone, for which it costs nothing
 const MARKED = [9, 38]; // height in metres at which the drawn marks of floraMarks.js begin, and are at full strength
 const COUNT = { grown: 1080, outer: 240, sapling: 2600 };

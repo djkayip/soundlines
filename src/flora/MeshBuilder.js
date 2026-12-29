@@ -17,7 +17,7 @@ const SOLID = 0.88; // no sheet may lose more of its area than this leaves, or d
  * surface, aSt brush coordinates, aFlex = (height 0..1, tip flexibility 0..1) and
  * aHinge = (pivot xyz, tier + tilt in radians) for parts that rock on a joint,
  * (swelling, sinking, winding, PRESSED) for a body that sinks into itself, or
- * (way to where a band draws shut, -(1 + number of the band + 0.8 if it folds in)) for a lattice.
+ * (way to where a band draws shut, -(1 + number of the band + 0.8 if it folds in)) for a lattice; for drops see swell.js.
  */
 export class MeshBuilder {
   constructor() {
@@ -273,7 +273,7 @@ export class MeshBuilder {
     let height = 1e-3, radius = 0;
     for (let i = 0; i < this.count; i++) {
       height = Math.max(height, this.pos[i * 3 + 1]);
-      radius = Math.max(radius, Math.hypot(this.pos[i * 3], this.pos[i * 3 + 2]) * (this.hinges[i * 4 + 3] === PRESSED ? 1 + this.hinges[i * 4] : this.hinges[i * 4 + 3] < 0 ? 1.5 : 1)); // at its widest
+      radius = Math.max(radius, Math.hypot(this.pos[i * 3], this.pos[i * 3 + 2]) * (this.hinges[i * 4 + 3] === PRESSED ? 1 + this.hinges[i * 4] : this.hinges[i * 4 + 3] < 0 ? (this.hinges[i * 4 + 3] < -50 ? 1.25 : 1.5) : 1)); // at its widest
     }
     return { points: this.pos, hinges: this.hinges, height, radius, stands: Math.max(height, this.headroom ?? 0) }; // stands: the height it is planted by
   }
