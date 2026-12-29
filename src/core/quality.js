@@ -6,6 +6,7 @@
  * `ratio`    canvas pixels per CSS pixel, at most
  * `samples`  antialiasing samples per pixel
  * `stray`    pixels by which a distant tree or hill may differ from its full mesh
+ * `tall`     share of `stray` allowed to trees over 100 m
  * `shadowMap`, `shade`  size of the shadow map, and its texels by which a shadow may differ from its full mesh
  * `hewn`     how many times `stray` a ruin may differ: its figure for that is the very worst case
  * `glowEvery`  frames from one drawing of the light that trees cast at night to the next; shadows need every frame, for the sun moves 2 degrees a second
@@ -15,8 +16,8 @@
  * `dust`     metres beyond which shards on the ground are too small to see, however high one flies
  * `sprouts`, `streaks`        share of the smallest ground plants and of the particles in each flock
  */
-const FULL = { name: 'full', detail: 1, ratio: 1.75, samples: 4, stray: 0.6, hewn: 1, shadowMap: 3072, shade: 0.7, glowEvery: 1, plain: 560, cast: 360, bloom: 1, glow: 1, whole: 1100, dust: 1700, sprouts: 1, streaks: 1 };
-const PHONE = { name: 'phone', detail: 0.45, ratio: 1.3, samples: 2, stray: 2.2, hewn: 2.5, shadowMap: 1536, shade: 1.5, glowEvery: 2, plain: 300, cast: 300, bloom: 0.5, glow: 0.5, whole: 620, dust: 1050, sprouts: 0.4, streaks: 0.6 };
+const FULL = { name: 'full', detail: 1, ratio: 1.75, samples: 4, stray: 0.6, tall: 0.5, hewn: 1, shadowMap: 3072, shade: 0.7, glowEvery: 1, plain: 560, cast: 360, bloom: 1, glow: 1, whole: 1100, dust: 1700, sprouts: 1, streaks: 1 };
+const PHONE = { name: 'phone', detail: 0.45, ratio: 1.3, samples: 2, stray: 2.2, tall: 0.3, hewn: 2.5, shadowMap: 1536, shade: 1.5, glowEvery: 2, plain: 300, cast: 300, bloom: 0.5, glow: 0.5, whole: 620, dust: 1050, sprouts: 0.4, streaks: 0.6 };
 
 const asked = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('quality'); // ?quality=phone | full
 /** Steered with a finger: a phone or a tablet. */

@@ -67,16 +67,27 @@ const sampler = ({ x0, z0, step, nx, nz, data }) => (x, z) => {
  *   `light`: only its coarser drawings are wanted, to be seen from afar, along with `points`, what the rest of the world bumps into
  */
 export function sculpt(job) {
-  const { f, cells, tris, lie } = cut(job), mesh = withLevels(finish(f, cells, tris), job.voxel, job.steps);
-  return job.light ? { ...lighter(mesh), points: touch(cells, tris, lie) } : mesh;
+  if (job.light) { const { points, rest } = rough(job); return { ...rest(), points }; }
+  const { f, cells, tris } = cut(job), { shade, ...bare } = finish(f, cells, tris);
+  return { ...withLevels(bare, job.voxel, job.steps), stone: shade() };
 }
 
-/** The mesh without its finest drawing, and without the vertices that only that one used. */
-function lighter({ position, normal, stone, index, levels }) {
+/** A light form in two goes: first `points`, for which the rest of the world waits, and whenever there is time `rest()`, the mesh. */
+export function rough(job) {
+  const { f, cells, tris, lie } = cut(job), points = touch(cells, tris, lie), at = new Float64Array(cells.length * 3), faces = Uint32Array.from(tris); // kept as small as can be meanwhile
+  cells.forEach(({ p }, i) => at.set(p, i * 3));
+  return { points, rest: () => {
+    const { shade, ...bare } = finish(f, Array.from({ length: at.length / 3 }, (_, i) => ({ p: [at[i * 3], at[i * 3 + 1], at[i * 3 + 2]] })), faces), { used, ...light } = lighter(withLevels(bare, job.voxel, job.steps));
+    return { ...light, stone: shade(used) };
+  } };
+}
+
+/** The mesh without its finest drawing, and without the vertices that only that one used; `used`: which are left. */
+function lighter({ position, normal, index, levels }) {
   const kept = levels.length > 1 ? levels.slice(1) : levels, from = kept[0].start, idx = index.slice(from), at = new Int32Array(position.length / 3).fill(-1), used = [];
   for (let i = 0; i < idx.length; i++) { const v = idx[i]; if (at[v] < 0) at[v] = used.push(v) - 1; idx[i] = at[v]; }
   const pick = (a, size) => { const out = new a.constructor(used.length * size); used.forEach((v, i) => { for (let k = 0; k < size; k++) out[i * size + k] = a[v * size + k]; }); return out; };
-  return { position: pick(position, 3), normal: pick(normal, 4), stone: pick(stone, 4), index: idx, levels: kept.map((l) => ({ ...l, start: l.start - from })) };
+  return { position: pick(position, 3), normal: pick(normal, 4), used, index: idx, levels: kept.map((l) => ({ ...l, start: l.start - from })) };
 }
 
 function cut(job) {
@@ -116,7 +127,10 @@ function touch(cells, tris, lie) {
   return new Float32Array(points);
 }
 
-/** Normals creased at real edges, occlusion read from the field, and what each face is made of. */
+/**
+ * Normals creased at real edges, and what each face is made of. `shade(used)` reads the occlusion from the field, the
+ * costliest part, for all vertices or only for those that will be drawn.
+ */
 function finish(f, cells, tris) {
   const n = tris.length / 3, face = new Float32Array(n * 3), kinds = new Uint8Array(n), around = new Map(), paint = {}, near = bricks(f);
   const earth = cells.map(({ p }) => f.paint(p[0], p[1], p[2], near(p), paint).earth);
@@ -127,7 +141,7 @@ function finish(f, cells, tris) {
     kinds[t] = Math.min(earth[tris[t * 3]], earth[tris[t * 3 + 1]], earth[tris[t * 3 + 2]]) > 0.8 ? KIND.earth : f.paint(m[0], m[1], m[2], near(m), paint).kind;
     for (let k = 0; k < 3; k++) { const v = tris[t * 3 + k]; around.has(v) ? around.get(v).push(t) : around.set(v, [t]); }
   }
-  const position = [], normal = [], stone = [], index = new Uint32Array(tris.length), CREASE = 0.8;
+  const position = [], normal = [], owner = [], index = new Uint32Array(tris.length), CREASE = 0.8;
   for (const [v, list] of around) {
     const { p } = cells[v], groups = [];
     for (const t of list) {
@@ -141,17 +155,24 @@ function finish(f, cells, tris) {
     for (const o of groups) {
       const l = Math.hypot(...o.n) || 1, q = o.n.map((c) => c / l), id = position.length / 3;
       position.push(...p); normal.push(...q.map((c) => Math.round(c * 127)), 0);
-      let shade = 0, weight = 0;
-      for (const [r, w] of [[1.6, 0.8], [4.2, 1], [8.5, 1.1], [15, 0.9]]) {
-        const e = [p[0] + q[0] * r, p[1] + q[1] * r, p[2] + q[2] * r];
-        shade += w * Math.min(1, Math.max(0, 1 - f.at(e[0], e[1], e[2], near(e)) / (r * 0.92))); weight += w;
-      }
-      const m = f.paint(p[0] - q[0] * 0.05, p[1] - q[1] * 0.05, p[2] - q[2] * 0.05, near(p), paint);
-      stone.push(Math.round(255 * Math.max(0, 1 - (shade / weight) * 1.08)), Math.round(255 * m.core), o.kind * 32 + Math.round(earth[v] * 31), Math.round(255 * Math.min(1, Math.max(0, m.tone))));
+      owner.push([p, q, o.kind * 32 + Math.round(earth[v] * 31)]);
       for (const t of o.tris) for (let k = 0; k < 3; k++) if (tris[t * 3 + k] === v) index[t * 3 + k] = id;
     }
   }
-  return { position: new Float32Array(position), normal: new Int8Array(normal), stone: new Uint8Array(stone), index };
+  const shade = (used = owner.keys()) => {
+    const stone = [];
+    for (const id of used) {
+      const [p, q, kind] = owner[id]; let dark = 0, weight = 0;
+      for (const [r, w] of [[1.6, 0.8], [4.2, 1], [8.5, 1.1], [15, 0.9]]) {
+        const e = [p[0] + q[0] * r, p[1] + q[1] * r, p[2] + q[2] * r];
+        dark += w * Math.min(1, Math.max(0, 1 - f.at(e[0], e[1], e[2], near(e)) / (r * 0.92))); weight += w;
+      }
+      const m = f.paint(p[0] - q[0] * 0.05, p[1] - q[1] * 0.05, p[2] - q[2] * 0.05, near(p), paint);
+      stone.push(Math.round(255 * Math.max(0, 1 - (dark / weight) * 1.08)), Math.round(255 * m.core), kind, Math.round(255 * Math.min(1, Math.max(0, m.tone))));
+    }
+    return new Uint8Array(stone);
+  };
+  return { position: new Float32Array(position), normal: new Int8Array(normal), index, shade };
 }
 
 /** Short lists of operations, one per 9-unit brick of space, for the many lookups made after meshing. */

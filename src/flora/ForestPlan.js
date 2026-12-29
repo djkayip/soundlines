@@ -25,6 +25,7 @@ const STATURE = {
   giant: { tall: [250, 440], slim: 0.8, detail: 1.45, age: 0.8 },
   colossus: { tall: [580, 860], slim: 0.6, detail: 1.8, age: 1 },
 };
+const SWEEPING = ['disc', 'cap', 'helical']; // made of wide curves, on which corners show from kilometres off: tall ones are cut as fine on a phone as anywhere, and there are few of them
 const PLAIN = 0.45; // detail at which a tree's room is measured, whatever it is drawn at: that of a phone, for which it costs nothing
 const MARKED = [9, 38]; // height in metres at which the drawn marks of floraMarks.js begin, and are at full strength
 const COUNT = { grown: 1080, outer: 240, sapling: 2600 };
@@ -192,7 +193,7 @@ export class ForestPlan {
    */
   #grow({ species, genome, stage }) {
     const cut = (detail) => { const mb = new MeshBuilder(); species.build(genome.genes, genome.rng(1), Math.max(0.1, detail), mb); return mb; };
-    const full = STATURE[stage].detail, plain = stage === 'sapling' ? 1 : PLAIN, drawn = stage === 'sapling' ? 1 : this.detail, geometry = cut(full * drawn).build();
+    const full = STATURE[stage].detail, plain = stage === 'sapling' ? 1 : PLAIN, drawn = stage === 'sapling' || (full > 1 && SWEEPING.includes(species.id)) ? 1 : this.detail, geometry = cut(full * drawn).build();
     geometry.userData.form = drawn !== plain ? cut(full * plain).measure() : { points: geometry.attributes.position.array, hinges: geometry.attributes.aHinge.array, height: geometry.userData.height, radius: geometry.userData.radius };
     return geometry;
   }

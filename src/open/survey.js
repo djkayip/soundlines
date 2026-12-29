@@ -23,9 +23,9 @@ export async function survey({ id, seed, ruins: wish, detail, land, far }, tell,
   const region = regionOf(id), dataset = await new GeoDataLoader().load();
   if (!far) { const { tris, ...data } = FarLand.survey(dataset); far = data; tell('far', { ...data, tiles: farTiles({ ...data, tris }) }); }
   const field = new HeightField(dataset, region, new FarLand(far));
+  const ruins = new RuinPlan(dataset.buildings, field, wish), cuts = cut(ruins.jobs()); // the longest part goes to other hands first, and the ground is made ready meanwhile
   if (land) tell('land', { patch: field.pack(), ground: groundTiles(field), hills: hillTiles(field), lines: lineParts(field) });
-  const ruins = new RuinPlan(dataset.buildings, field, wish);
-  ruins.settle(await cut(ruins.jobs()));
+  ruins.settle(await cuts);
   const forest = new ForestPlan(field, seed, ruins, detail), trees = forest.pack(); // first: it settles each tree's rhythm
   tell('life', { under: growUnder(field, forest.trees, seed, ruins), rocks: strewRocks(field, seed, ruins), seeds: scatterSeeds(seed, forest.trees, field, ruins), trees, ruins: ruins.pack() });
 }

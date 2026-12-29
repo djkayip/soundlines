@@ -6,6 +6,8 @@ export const PRESSED = 0.25; // in the place of a tier, which starts at 1
 
 /** How far the lighter drawings of a tree may stray from its full mesh, as shares of its size. */
 const STRAY = [1 / 420, 1 / 150, 1 / 60, 1 / 26];
+const ROUND = 0.22; // share of that by which the outline of anything round may stray: the eye finds the corners of a circle long before those of a leaf
+const PROFILE = 0.45; // and its profile from foot to top
 const SOLID = 0.88; // no sheet may lose more of its area than this leaves, or distant crowns would thin out
 
 /**
@@ -199,7 +201,7 @@ export class MeshBuilder {
       const at = (i, k) => start + i * row + k, all = (n) => Array.from({ length: n }, (_, i) => i), R = all(rows), K = all(row);
       const whole = this.#area(at, R, K);
       for (let e = stray, tries = 0; ; e *= 0.5, tries++) {
-        const last = tries > 5, r = last ? R : this.#lines(at, rows, K, e), k = last ? K : this.#lines((i, j) => at(j, i), row, R, e, round ? 3 : 1);
+        const last = tries > 5, r = last ? R : this.#lines(at, rows, K, round ? e * PROFILE : e), k = last ? K : this.#lines((i, j) => at(j, i), row, R, round ? e * ROUND : e, round ? 8 : 1);
         if (!last && this.#area(at, r, k) < whole * SOLID) continue;
         for (let i = 1; i < r.length; i++) for (let j = 1; j < k.length; j++) {
           const a = at(r[i - 1], k[j - 1]), b = at(r[i - 1], k[j]), c = at(r[i], k[j - 1]), d = at(r[i], k[j]);

@@ -1,4 +1,4 @@
-import { sculpt } from './sculpt.js';
+import { rough, sculpt } from './sculpt.js';
 
 /**
  * Cuts ruins to shape on every spare core. Without workers (Node, or a browser that
@@ -31,14 +31,43 @@ export class Quarry {
     return dropped ? null : out;
   }
 
+  /**
+   * Light forms, in two goes: `points` resolves as soon as all have been cut roughly, which is all that trees need to know to
+   * find their places, and `meshes` when they are finished, each by the hands that began it. Both null if dropped.
+   */
+  outline(jobs, onProgress = () => {}) {
+    const points = new Array(jobs.length), meshes = new Array(jobs.length), bulk = ({ genome: g }) => g.L * g.H, order = jobs.map((_, i) => i).sort((a, b) => bulk(jobs[b]) - bulk(jobs[a]));
+    let next = 0, done = 0, dropped = false, ready; const all = new Promise((r) => { ready = r; }), crew = this.#hire(Math.min(this.size, jobs.length));
+    if (!jobs.length) ready(points);
+    const work = async (worker) => {
+      const mine = [];
+      while (next < jobs.length && !dropped) {
+        const i = order[next++], here = () => { const { points: p, rest } = rough(jobs[i]); mine.push([i, rest]); return p; };
+        points[i] = worker ? await ask(worker, i, jobs[i], 'points').then((m) => { mine.push([i, null]); return m.points; }, () => { worker = null; return here(); }) : here();
+        if (onProgress(++done, jobs.length) === false) { dropped = true; ready(null); } else if (done === jobs.length) ready(points);
+        if (!worker) await new Promise((r) => setTimeout(r));
+      }
+      for (const [i, rest] of mine) {
+        if (dropped) break;
+        const again = () => { const { points: _, ...mesh } = sculpt(jobs[i]); return mesh; };
+        meshes[i] = rest ? rest() : worker ? await ask(worker, i, null, 'rest').catch(() => { worker = null; return again(); }) : again();
+        if (!worker) await new Promise((r) => setTimeout(r));
+      }
+      worker?.terminate();
+    };
+    const finished = Promise.all(crew.length ? crew.map(work) : [work(null)]).then(() => { crew.forEach((w) => w.terminate()); return dropped ? null : meshes; });
+    finished.catch((err) => ready(Promise.reject(err)));
+    return { points: all, meshes: finished, drop: () => { dropped = true; ready(null); crew.forEach((w) => w.terminate()); } };
+  }
+
   #hire(n) {
     if (typeof Worker === 'undefined' || typeof document === 'undefined') return [];
     try { return Array.from({ length: n }, () => new Worker(new URL('./sculptor.worker.js', import.meta.url), { type: 'module' })); } catch { return []; }
   }
 }
 
-const ask = (worker, id, job) => new Promise((resolve, reject) => {
+const ask = (worker, id, job, part) => new Promise((resolve, reject) => {
   worker.onmessage = ({ data }) => (data.error ? reject(new Error(data.error)) : resolve(data.mesh));
   worker.onerror = (e) => reject(new Error(e.message));
-  worker.postMessage({ id, job });
+  worker.postMessage({ id, job, part });
 });

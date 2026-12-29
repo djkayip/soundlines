@@ -52,7 +52,7 @@ export class Turns {
  * command: on a phone a thousand commands cost more than all the triangles in them.
  *
  * @param {THREE.BatchedMesh} mesh  prepared by sealed()
- * @param {{id:number, sphere:THREE.Sphere, levels:{start:number, count:number, stray:number}[], scale?:number, shown?:boolean}[]} items  `start` in bytes
+ * @param {{id:number, sphere:THREE.Sphere, levels:{start:number, count:number, stray:number}[], scale?:number, fine?:number, shown?:boolean}[]} items  `start` in bytes; `fine`: share of `quality.stray` allowed to this one
  * @param {THREE.Camera} camera   the visitor's eye, by which fineness is judged
  * @param {{through?:THREE.Camera, texel?:number, skip?:(item:object, away:number)=>boolean}} [o]  `through`: what sees them, the eye or a light whose shadow map has texels of `texel` metres
  */
@@ -64,7 +64,7 @@ export function drawList(mesh, items, renderer, camera, { through = camera, texe
     if (item.shown === false) continue;
     const { center: c, radius } = item.sphere, dx = c.x - x, dy = c.y - y, dz = c.z - z, away = Math.sqrt(dx * dx + dy * dy + dz * dz); // Math.hypot is many times slower
     if (skip?.(item, away) || !frustum.intersectsSphere(item.sphere)) continue;
-    const { levels } = item, loose = Math.max((quality.stray * Math.max(1, away - radius)) / perMetre, texel * quality.shade) / (item.scale ?? 1);
+    const { levels } = item, loose = Math.max((quality.stray * (item.fine ?? 1) * Math.max(1, away - radius)) / perMetre, texel * quality.shade) / (item.scale ?? 1);
     let k = levels.length - 1;
     while (k && levels[k].stray > loose) k--;
     const level = share ? levels[k] : { ...levels[k], copies: 0 };

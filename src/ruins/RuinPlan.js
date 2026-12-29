@@ -138,7 +138,7 @@ export class RuinPlan extends Occupied {
   }
 
   /** Everything the sculptor needs, as plain data: the genome, the decay and the lie of the land in the ruin's own frame. */
-  #job({ genome, matrix }) {
+  #job({ genome, matrix, x, z, reach }) {
     const m = 34 + genome.H * 0.5, x0 = -genome.L / 2 - m, z0 = -genome.W / 2 - m, nx = Math.ceil((-2 * x0) / GRID) + 1, nz = Math.ceil((-2 * z0) / GRID) + 1;
     const ground = new Float32Array(nx * nz), room = new Float32Array(nx * nz), p = new THREE.Vector3(), f = this.field, up = matrix.elements[5];
     for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
@@ -148,7 +148,7 @@ export class RuinPlan extends Occupied {
     }
     const grid = (data) => ({ x0, z0, step: GRID, nx, nz, data });
     // Trees and seeds are planted round what is measured, so that is done alike on every device: everyone must share one valley.
-    return { genome, decay: this.decay, ground: grid(ground), room: grid(room), voxel: 2.2 * (genome.style === 'shell' ? 0.86 : 1), tolerance: 0.2, steps: [1.5, 2.2, 4.5, 9] };
+    return { genome, x, z, reach, decay: this.decay, ground: grid(ground), room: grid(room), voxel: 2.2 * (genome.style === 'shell' ? 0.86 : 1), tolerance: 0.2, steps: [1.5, 2.2, 4.5, 9] };
   }
 
   /** Level to build at: the mean of the ground below. */

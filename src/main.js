@@ -32,7 +32,7 @@ async function start() {
   const camera = new THREE.PerspectiveCamera(52, 1, 1, 17000);
 
   const start = regionOf(params.get('start')) ?? regions[0]; // ?start=seobuk
-  const [dataset] = await Promise.all([new GeoDataLoader().load(), step('Raising ridges')]);
+  await step('Raising ridges');
   const world = new World();
   const fixed = ONE_WORLD && !!world.company.link.url && params.get('perf') !== 'test'; // everyone in the same world: what would shape another is left aside
   const num = (key, fallback) => (Number.isFinite(parseFloat(params.get(key))) ? parseFloat(params.get(key)) : fallback);
@@ -42,7 +42,9 @@ async function start() {
     ruins: fixed ? { threshold: RUINS.threshold, seed: 1, style: 'mixed', decay } : { threshold: num('size', RUINS.threshold * 100) / 100, seed: num('ruins', 1) >>> 0, style: STYLES.includes(params.get('style')) ? params.get('style') : 'mixed', decay },
   });
   if (params.has('time')) { world.cycle.seek(num('time', 11)); world.cycle.playing = false; } // a fixed hour for captures
-  await world.open(start, (text) => { stage.textContent = text; });
+  let map; // the map in the corner reads the same files, once the worker has brought them: not twice over the line
+  await world.open(start, (text) => { map ??= new GeoDataLoader().load(); stage.textContent = text; });
+  const dataset = await (map ?? new GeoDataLoader().load());
   await step('Tuning the lines');
 
   const rig = new CameraRig(camera, renderer.domElement, world);

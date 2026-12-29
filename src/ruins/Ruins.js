@@ -19,11 +19,12 @@ export class Ruins extends THREE.Group {
    * @param {object[]} jobs   what to cut, one for each ruin
    * @param {object[]} far    their light forms
    * @param {import('./Quarry.js').Quarry} quarry
+   * @param {Map<number, Promise<object>>} [early]  those near the start, being cut in full already
    */
-  constructor(field, { list, occupied, stats }, jobs, far, quarry, decay) {
+  constructor(field, { list, occupied, stats }, jobs, far, quarry, decay, early = null) {
     super();
     this.name = 'ruins';
-    this.stats = stats; this.jobs = jobs; this.quarry = quarry;
+    this.stats = stats; this.jobs = jobs; this.quarry = quarry; this.early = early;
     this.occupied = new Occupied(field, occupied);
     this.material = createRuinMaterial(decay);
     this.list = list.map((r) => ({ ...r, matrix: new THREE.Matrix4().fromArray(r.matrix), near: null }));
@@ -56,10 +57,16 @@ export class Ruins extends THREE.Group {
     for (const r of this.list) r.away = Math.hypot(r.x - x, r.z - z) - r.reach;
     this.list.forEach((r, i) => { if (r.near && r.away > quality.whole * 1.3) { this.#swap(r, i, null); } });
     if (this.busy) return;
+    const { early } = this; this.early = null;
     const wanted = this.list.map((r, i) => i).filter((i) => !this.list[i].near && this.list[i].away < quality.whole).sort((a, b) => this.list[a].away - this.list[b].away);
     if (!wanted.length) return;
     this.busy = true;
     try {
+      if (early) {
+        await Promise.all(wanted.filter((i) => early.has(i)).map(async (i) => { const mesh = await early.get(i); if (mesh && !this.gone) this.#swap(this.list[i], i, mesh); }));
+        for (let k = wanted.length; k--;) if (this.list[wanted[k]].near) wanted.splice(k, 1);
+        if (!wanted.length) return;
+      }
       await this.quarry.cut(wanted.map((i) => whole(this.jobs[i])), (done, of) => onProgress?.(done, of) !== false && !this.gone, (k, mesh) => { const r = this.list[wanted[k]]; if (!this.gone && r.away < quality.whole * 1.3) this.#swap(r, wanted[k], mesh); });
     } finally { this.busy = false; }
   }
@@ -74,7 +81,7 @@ export class Ruins extends THREE.Group {
 }
 
 /** The same ruin as fine as this device draws it. The largest are cut a little coarser, or they alone would fill the memory. */
-const whole = ({ ...job }) => {
+export const whole = ({ ...job }) => {
   const { L, H, style } = job.genome;
   return quality.detail < 1 ? job : { ...job, steps: undefined, voxel: 1.5 * Math.min(1.28, Math.max(1, ((L * H) / 6000) ** 0.25)) * (style === 'shell' ? 0.86 : 1), tolerance: 0.12 };
 };

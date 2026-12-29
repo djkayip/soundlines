@@ -46,10 +46,11 @@ export class GeoDataLoader {
     let elevation = null;
     const lineSources = [], buildingSources = [];
 
-    for (const [path, resolve] of Object.entries(FILES)) {
+    const files = Object.entries(FILES).map(([path, resolve]) => { const res = Promise.resolve(resolve()).then((url) => fetch(url)); res.catch(() => {}); return [path, res]; }); // all at once, not one after another
+    for (const [path, coming] of files) {
       const file = path.split('/').pop();
       try {
-        const res = await fetch(await resolve());
+        const res = await coming;
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         if (/\.tiff?$/i.test(path)) {
           elevation ??= await parseGeoTiff(await res.arrayBuffer(), file);

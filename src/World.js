@@ -75,6 +75,7 @@ export class World {
         if (turn !== this.turn) return false;
         if (name === 'far') { const { tiles, ...data } = part; this.far = data; this.field = new Land(new FarLand(data)); this.horizon = still(new Horizon(this.field.far, tiles)); this.scene.add(this.horizon); } else if (name === 'land') { say('Uncovering ruins'); this.#later(() => { place.settle(part); this.places.set(region.id, place); this.#lay(); this.#show(place); }); } else life = part;
       },
+      from: this.running ? null : region.start,
       onProgress: (n, of) => { say(n < of ? `Uncovering ruins, ${n} of ${of}` : 'Growing trees'); return turn === this.turn; },
     });
     if (!cuts || turn !== this.turn) { this.#later(() => this.#close(place)); return false; } // the world was grown anew meanwhile

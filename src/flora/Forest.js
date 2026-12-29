@@ -6,6 +6,7 @@ import { createFloraMaterial, createFloraDepthMaterial } from './floraMaterial.j
 import { TREE_TEXELS } from './ForestPlan.js';
 
 const LEAST = 0.006;          // a tree smaller than this share of its distance, a few hazy pixels, is not drawn
+const TALL = 100;             // metres above which a tree is a landmark, seen from everywhere against the sky, and drawn more truly from afar
 const LOST = 1.7;             // nor is one below 100 m that lies so deep in the haze that 5 % of it would show (distance x fog density)
 
 /** Draws the trees of one region, planned in ForestPlan.js. They stand there always, near or far: this is what one flies towards. */
@@ -33,7 +34,7 @@ export class Forest extends THREE.Group {
       for (const { name, size, array } of f.attributes) g.setAttribute(name, new THREE.BufferAttribute(array, size));
       return addLevels(mesh, g);
     });
-    for (const t of trees) { mesh.addInstance(cuts[t.form].geometryId); t.levels = cuts[t.form].levels; mesh.setMatrixAt(t.id, m.fromArray(t.matrix)); delete t.matrix; }
+    for (const t of trees) { mesh.addInstance(cuts[t.form].geometryId); t.levels = cuts[t.form].levels; t.fine = t.height > TALL ? quality.tall : 1; mesh.setMatrixAt(t.id, m.fromArray(t.matrix)); delete t.matrix; }
     this.mesh.castShadow = this.mesh.receiveShadow = true;
     this.mesh.customDepthMaterial = this.depthMaterial;
     // Only the trees inside the light's own box cast shadows; without this every tree in view would be drawn twice.
