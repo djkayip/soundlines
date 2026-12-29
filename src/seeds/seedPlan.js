@@ -41,7 +41,7 @@ function standing({ at, count, streets = [], spots: listed = [] }, trees, f, rui
     if (out.length >= count) return out;
     const around = [0, 1, 2, 3, 4, 5, 6, 7].map((k) => f.heightAt(x + 14 * Math.cos(k * 0.785), z + 14 * Math.sin(k * 0.785))); // on a steep slope one would have to look for it overhead
     if (Math.max(...around) - Math.min(...around) > steep) continue;
-    if (ruins.blocked(x, z, 3 + 6 * room) || ruins.roofed(x, z, 12, 5) || [...(listed.length ? [] : found), ...out].some((s) => Math.hypot(s.at.x - x, s.at.z - z) < gap)) continue;
+    if (ruins.blocked(x, z, 3 + 6 * room) || ruins.roofed(x, z, 12, 5) || [...found.filter((s) => s.always || !listed.length), ...out].some((s) => Math.hypot(s.at.x - x, s.at.z - z) < gap)) continue;
     if (trees.some((t) => Math.hypot(t.position.x - x, t.position.z - z) < Math.max(t.foot + 5 + 9 * room, Math.min(24, t.sphere.radius * 0.6) * room))) continue;
     const near = (t) => Math.hypot(t.site.x - x, t.site.z - z) + (out.some((s) => s.tree.species === t.species) ? 60 : 0), tree = trees.reduce((a, b) => (b.height > 14 && b.height < 220 && near(b) < near(a) ? b : a)); // another kind each, if there is one near
     out.push({ tree, at: new Vector3(x, f.heightAt(x, z) + rng.range(7, 9.5), z), always: true });
