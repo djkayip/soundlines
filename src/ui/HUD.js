@@ -67,6 +67,8 @@ export class HUD {
     this.note = document.createElement('div');
     this.note.id = 'note'; this.note.lang = 'ko'; this.note.setAttribute('role', 'status'); this.note.hidden = true;
     this.note.onclick = (e) => { const does = e.target.dataset?.does; if (does) this.#answer(does, e.target); };
+    this.lens = Object.assign(document.createElement('button'), { id: 'lens', type: 'button', hidden: true, lang: 'ko', title: '원래 크기로' });
+    this.lens.onclick = () => { rig.walk.zoom = 1; };
     this.map = new MiniMap(dataset);
     this.map.seeds = () => (world.seeds.visible ? world.seeds.list : []);
     this.seeds = new SeedCounter(world.harvest);
@@ -75,7 +77,7 @@ export class HUD {
     this.company = new CompanyList(); this.map.others = () => (company.visible ? company.crowd : []);
     company.onChange = () => { this.company.show(company.colours); this.map.own = company.colours[0]; }; company.onChange();
     company.onGift = (whose, color) => { this.company.gather(whose.color, color); this.map.mark(whose.track.at, color); };
-    document.body.append(this.el, this.place, this.keys, this.note, this.map.el, this.seeds.el, this.company.el);
+    document.body.append(this.el, this.place, this.keys, this.note, this.lens, this.map.el, this.seeds.el, this.company.el);
 
     const $ = (s) => this.el.querySelector(s);
     this.fps = $('.fps'); this.seedInput = $('#seed'); this.hint = $('.hint');
@@ -158,7 +160,7 @@ export class HUD {
   setMode(mode) {
     this.rig.setMode(mode);
     this.hint.textContent = HINTS[mode];
-    this.el.querySelector('.share').hidden = mode !== 'walk'; this.map.near = mode === 'walk' ? 700 : undefined;
+    this.el.querySelector('.share').hidden = mode !== 'walk'; this.map.afoot = mode === 'walk';
     this.keys.classList.toggle('on', mode === 'fly');
     this.el.querySelectorAll('[data-mode]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.mode === mode));
   }
@@ -201,6 +203,8 @@ export class HUD {
     this.frames++;
     const e = camera.matrixWorld.elements; this.map.update(camera.position, Math.atan2(-e[8], e[10])); // it looks along its own -z
     const say = this.rig.walk.note;
+    const zoom = this.rig.mode === 'walk' ? this.rig.walk.zoom : 1, lens = zoom > 1.04 ? `${zoom.toFixed(1)}배 · 원래대로` : '';
+    if (lens !== this.lensed) { this.lensed = lens; this.lens.hidden = !lens; this.lens.textContent = lens; }
     if (say !== this.said) { this.said = say; this.note.hidden = !say; if (say) this.#tell(say); }
     const { boost } = this.rig.motion;
     if (boost !== this.shownBoost) { this.shownBoost = boost; this.keys.style.setProperty('--boost', boost.toFixed(3)); }

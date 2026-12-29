@@ -31,9 +31,11 @@ export class CameraRig {
 
     this.walk = new OnSite(dom, (x, z) => field.heightAt(x, z), (x, z, near) => world.openAt(x, z, near));
     this.walk.onTouch = (x, y) => { if (!this.hop && world.seeds.visible) this.walk.touched(world.seeds.touch(x, y, this.camera, 80 / innerHeight)); }; // 40 points round it: a fingertip
+    this.zoom = 1; // eased after walk.zoom
     this.orbit = new OrbitControls(camera, dom);
     Object.assign(this.orbit, { enabled: false, enableDamping: true, dampingFactor: 0.06, minDistance: 12, maxDistance: 2600, maxPolarAngle: Math.PI * 0.497, zoomSpeed: 0.7 });
     dom.addEventListener('wheel', (e) => { // in flight the wheel is the throttle
+      if (this.mode === 'walk') { e.preventDefault(); this.walk.closer(Math.exp(-e.deltaY * 0.002)); }
       if (this.mode !== 'fly') return;
       e.preventDefault(); this.speed = clamp(this.speed - e.deltaY * 0.0012, 0, 3); this.onSpeed?.(this.speed);
     }, { passive: false });
@@ -128,8 +130,10 @@ export class CameraRig {
     if (flying) Object.assign(m, { boost: f.boost, speed: f.speed, roll: f.roll, turn: -f.yawVel });
     else for (const k of Object.keys(m)) m[k] -= m[k] * damp(3, dt);
     if (m.boost < 1e-4) m.boost = 0;
-    const s = m.boost * m.boost * (3 - 2 * m.boost), fov = (this.camera.aspect < 1 ? TALL_FOV : FOV) + (this.calm ? 5 : TURBO_WIDER) * s;
-    if (Math.abs(fov - this.camera.fov) > 1e-3) { this.camera.fov = fov; this.camera.updateProjectionMatrix(); }
+    const s = m.boost * m.boost * (3 - 2 * m.boost), fov = (this.camera.aspect < 1 ? TALL_FOV : FOV) + (this.calm ? 5 : TURBO_WIDER) * s, aim = this.mode === 'walk' ? this.walk.zoom : 1;
+    this.zoom += (aim - this.zoom) * damp(14, dt); if (Math.abs(aim - this.zoom) < 2e-3) this.zoom = aim;
+    const lens = this.zoom === 1 ? fov : (Math.atan(Math.tan((fov * Math.PI) / 360) / this.zoom) * 360) / Math.PI;
+    if (Math.abs(lens - this.camera.fov) > 1e-3) { this.camera.fov = lens; this.camera.updateProjectionMatrix(); }
   }
 
   /** The phone looks into the world. Set down far off, the view goes there through the haze. */

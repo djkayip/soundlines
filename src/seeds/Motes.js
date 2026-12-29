@@ -18,14 +18,14 @@ export class Motes extends THREE.Mesh {
         void main(){
           vec4 p = viewMatrix * vec4(aSpot.xyz, 1.); float away = max(-p.z, .01), r = abs(aSpot.w);
           vSpark = step(aSpot.w, 0.);
-          float least = away * mix(.0058, .0016, vSpark), shown = max(r, least); // from afar a seed stays a point of light
+          float sight = min(1., 2.06 / projectionMatrix[1][1]), least = away * sight * mix(.0058, .0016, vSpark), shown = max(r, least); // from afar a seed stays a point of light
           p.xyz *= 1. + (1. - vSpark) * step(0., aTall) * r * .3 / away; // a halo stands behind its seed, whose edges stay crisp
           p.xy += position.xy * shown; vQ = position.xy;
           vInk = aInk; vInk.a *= mix(1., r / shown, .5) * smoothstep(1.1, 2.2, away) * (1. - .85 * hazeAt(uFogDensity, away, aSpot.y));
           vTall = step(.01, aTall) * (1. + step(.25, r)) - step(aTall, -.01); // 1 a seed's thread, 2 a craft's, in its full colour; -1 a hoop
           if (vTall > .5) { // a thread as tall as aTall, never thinner than can be seen
             float t = position.y * .5 + .5; p = viewMatrix * vec4(aSpot.xyz + vec3(0., aTall * t, 0.), 1.); away = max(-p.z, .01);
-            float w = max(r, away * .0027); p.x += position.x * w; vQ = vec2(position.x, t);
+            float w = max(r, away * sight * .0027); p.x += position.x * w; vQ = vec2(position.x, t);
             vInk.a = aInk.a * mix(1., r / w, .25) * (1. - .55 * hazeAt(uFogDensity, away, aSpot.y + aTall * t));
           }
           if (aTall < -5.) { // a shadow, flat on ground that slopes as the normal in aInk says; drawn a little towards the eye, or the ground would cut into it

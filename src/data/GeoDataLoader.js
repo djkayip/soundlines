@@ -36,7 +36,14 @@ import { projectionFor } from './projection.js';
 
 // Vite resolves this at build time, so there are no speculative 404 requests
 // and any file dropped into ./data is picked up in both dev and build.
-const FILES = import.meta.glob('/data/**/*.{json,geojson,tif,tiff}', { query: '?url', import: 'default' });
+const FILES = import.meta.glob(['/data/**/*.{json,geojson,tif,tiff}', '!/data/lanes.json'], { query: '?url', import: 'default' });
+
+const LANES = import.meta.glob('/data/lanes.json', { query: '?url', import: 'default' });
+
+/** Lanes and footpaths for the map of one who walks, read only then; none without the file. @returns {Promise<{foot:boolean, coords:number[][]}[]>} */
+export async function loadLanes() {
+  try { const [find] = Object.values(LANES); return find ? (await (await fetch(await find())).json()).lanes : []; } catch (err) { console.warn('[data] no lanes:', err); return []; }
+}
 
 export class GeoDataLoader {
   /** @returns {Promise<GeoDataset>} */

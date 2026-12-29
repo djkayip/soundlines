@@ -9,6 +9,7 @@ import { deviceOf, helpFor } from './help.js';
 
 const EYE = 1.6;                   // metres above the ground
 const PATIENCE = 20;               // seconds without a sign from the satellites before one is told
+const CLOSEST = 4;                 // times two fingers can draw the view nearer: a seed 100 m off then looks as if it were 25 m away
 const VAGUE = 40;                  // metres of uncertainty worth telling
 const SAY = {                      // what the visitor is told, in Korean as the place names are
   tap: '눌러서 걷기를 시작하세요. 위치와 동작 사용을 허용해 주세요.',
@@ -37,17 +38,29 @@ export class OnSite {
     this.home = { x: 0, z: 0 }; // where one begins who is not in the valley
     this.share = false;         // whether other visitors may see where one is
     this.placed = false; this.note = null;
-    let finger = null;
-    dom.addEventListener('pointerdown', (e) => { if (this.on && !finger) { finger = { id: e.pointerId, x: e.clientX, y: e.clientY, from: [e.clientX, e.clientY], since: performance.now(), still: true }; dom.setPointerCapture(e.pointerId); } });
+    this.zoom = 1;              // how many times nearer everything is drawn, as through a telescope
+    let finger = null, second = null, spread = 0; // two fingers pinch
+    const apart = () => Math.max(20, Math.hypot(finger.x - second.x, finger.y - second.y));
+    for (const k of ['gesturestart', 'gesturechange']) document.addEventListener(k, (e) => { if (this.on) e.preventDefault(); }, { passive: false }); // or Safari enlarges the page itself
+    dom.addEventListener('pointerdown', (e) => { if (this.on && finger && !second && e.pointerId !== finger.id) { second = { id: e.pointerId, x: e.clientX, y: e.clientY }; finger.still = false; spread = apart(); dom.setPointerCapture(e.pointerId); } else if (this.on && !finger) { finger = { id: e.pointerId, x: e.clientX, y: e.clientY, from: [e.clientX, e.clientY], since: performance.now(), still: true }; dom.setPointerCapture(e.pointerId); } });
     dom.addEventListener('pointermove', (e) => {
+      if (second && (e.pointerId === second.id || e.pointerId === finger.id)) {
+        const one = e.pointerId === second.id ? second : finger; one.x = e.clientX; one.y = e.clientY;
+        const now = apart(); this.closer(now / spread); spread = now; return;
+      }
       if (finger?.id !== e.pointerId) return;
       if (finger.still && Math.hypot(e.clientX - finger.from[0], e.clientY - finger.from[1]) < 12) return; // a finger laid down is never quite still
       finger.still = false; const k = this.span / innerHeight; this.heading.nudge((e.clientX - finger.x) * k, (e.clientY - finger.y) * k); finger.x = e.clientX; finger.y = e.clientY;
     });
-    for (const k of ['pointerup', 'pointercancel']) dom.addEventListener(k, (e) => { if (finger?.id !== e.pointerId) return; if (k === 'pointerup' && this.on && finger.still && performance.now() - finger.since < 700) this.onTouch?.((e.clientX / innerWidth) * 2 - 1, 1 - (e.clientY / innerHeight) * 2); finger = null; });
+    for (const k of ['pointerup', 'pointercancel']) dom.addEventListener(k, (e) => {
+      if (second && (e.pointerId === second.id || e.pointerId === finger.id)) { if (e.pointerId === finger.id) finger = { ...finger, ...second }; second = null; return; } // the finger that stays goes on as before
+      if (finger?.id !== e.pointerId) return; if (k === 'pointerup' && this.on && finger.still && performance.now() - finger.since < 700) this.onTouch?.((e.clientX / innerWidth) * 2 - 1, 1 - (e.clientY / innerHeight) * 2); finger = null; });
     this.span = 1.1;            // radians from the bottom of the view to its top
     document.addEventListener('visibilitychange', () => { if (!this.on || document.hidden) return; this.#wake(); if (this.blind === 'denied') this.#locate(); }); // back from the settings, perhaps: it may be allowed now
   }
+
+  /** Draws the view nearer by so many times, within limits. */
+  closer(times) { const z = clamp(this.zoom * times, 1, CLOSEST); this.zoom = z; }
 
   /** Call straight from a press of a button: an iPhone asks for its sensors only then. */
   async start(heading = 0) {
@@ -79,7 +92,7 @@ export class OnSite {
   }
 
   stop() {
-    this.on = false; this.turn = (this.turn ?? 0) + 1; this.ears?.abort(); this.ears = null;
+    this.on = false; this.zoom = 1; this.turn = (this.turn ?? 0) + 1; this.ears?.abort(); this.ears = null;
     if (this.watch !== undefined) navigator.geolocation.clearWatch(this.watch); this.watch = undefined;
     this.lock?.release?.().catch(() => {}); this.lock = null; this.note = null;
   }

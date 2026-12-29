@@ -25,7 +25,7 @@ npm run dev
 | H | Show or hide the panel |
 | M | Closer or wider map (or click the map). The way ahead is always up; the coral half of the needle points north |
 
-**Walk** is for a phone out in the valley: allow location and motion, and the world shows the very place you stand on and the way you look, and moves as you walk. It needs `https`. If the direction is off, drag sideways. Seeds do not come by themselves there: walk up to one (15 m) and touch it on the screen. Three always stand near Jichuk 3-ro 37 and three by Seobuk Hospital. Anywhere else you start at Wonheung station and your steps carry you from there. Your real place stays on your phone unless you tick "Let other visitors see where I am".
+**Walk** is for a phone out in the valley: allow location and motion, and the world shows the very place you stand on and the way you look, and moves as you walk. It needs `https`. If the direction is off, drag sideways. Two fingers draw the view nearer. Seeds do not come by themselves there: walk up to one (15 m) and touch it on the screen. Three always stand near Jichuk 3-ro 37 and three by Seobuk Hospital. Anywhere else you start at Wonheung station and your steps carry you from there. Your real place stays on your phone unless you tick "Let other visitors see where I am".
 
 It starts in flight, 5 m above a road by Wonheung station, facing Bukhansan (in orbit, if the system asks for reduced motion). You ride a craft 7 to 8 m long, at about 147 km/h, or 540 in turbo; the Speed slider goes up to three times that. In flight, dragging works as a stick, the wheel is the throttle, and a second finger is the turbo.
 
@@ -78,7 +78,7 @@ building can be followed from new to remnant. Ruins are recut in the background,
   One light plays sun and moon, changing over while it is dark. It also times the dawn mist (`mist.js`).
 - `src/atmosphere/GlowField` lets the trees light the land at night. Each tree adds a pool of its colour,
   at its current brightness, to a small map that ground, ridges, ruins and plants sample. One draw call.
-- `src/seeds/SeedSystem` sets 36 seeds hovering between trees and tracks, each in its parent's colour and carrying its genome.
+- `src/seeds/SeedSystem` sets 50 seeds hovering between trees and tracks, each in its parent's colour and carrying its genome.
   A tall thread of light marks each from afar.
   Fly close and your craft pulls at a seed like a magnet until it tears loose and is drawn in, winding between the trees like a river, moved by the field, the wind and what stands in its way (sliders: Attraction, Swirl, Air drag); the number at the top counts them, and
   the map shows those still waiting. With none in sight the nearest shows at the map's rim.

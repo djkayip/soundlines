@@ -1,7 +1,7 @@
 /**
  * Downloads real terrain and map data for the Gupabal–Jichuk area into ./data.
  *   npm run fetch-data            everything
- *   npm run fetch-data buildings  just one of: elevation, map, buildings
+ *   npm run fetch-data buildings  just one of: elevation, map, buildings, lanes
  */
 import { mkdir, writeFile } from 'node:fs/promises';
 import { fromUrl } from 'geotiff';
@@ -77,7 +77,16 @@ async function buildings() {
   }));
 }
 
+/** Lanes and footpaths where one walks on site: only for the map in the corner, which reads them when a walk begins. */
+const WALKS = ['37.6430,126.9110,37.6565,126.9310', '37.5945,126.8930,37.6150,126.9200']; // Jichuk-dong; round Seobuk Hospital
+async function lanes() {
+  const elements = await overpass(`[out:json][timeout:60];(${WALKS.map((b) => `way[highway~"^(tertiary|unclassified|residential|living_street|service|pedestrian|footway|path|cycleway|track|steps)$"][access!~"^(private|no)$"][service!~"^(parking_aisle|driveway)$"][footway!~"^(crossing|sidewalk)$"](${b});`).join('')});out geom;`);
+  const foot = /^(pedestrian|footway|path|cycleway|track|steps)$/, five = (v) => Math.round(v * 1e5) / 1e5;
+  await writeFile(new URL('lanes.json', DATA), JSON.stringify({ attribution: '© OpenStreetMap contributors (ODbL)', lanes: elements.map((e) => ({ foot: foot.test(e.tags.highway), coords: e.geometry.map((p) => [five(p.lon), five(p.lat)]) })) }));
+  console.log(`lanes.json: ${elements.length} lanes`);
+}
+
 await mkdir(DATA, { recursive: true });
-const jobs = Object.entries({ elevation, map, buildings }).filter(([name]) => !only || only === name);
+const jobs = Object.entries({ elevation, map, buildings, lanes }).filter(([name]) => !only || only === name);
 const results = await Promise.allSettled(jobs.map(([, run]) => run()));
 results.forEach((r, i) => { if (r.status === 'rejected') { console.error(`${jobs[i][0]} failed:`, r.reason.message); process.exitCode = 1; } });

@@ -4,6 +4,7 @@
 `npm run fetch-data`. You can replace them or add your own.
 
 Files placed here are picked up automatically by `npm run dev` and `npm run build`.
+`lanes.json` (`npm run fetch-data lanes`) holds lanes and footpaths where one walks on site; only the map in the corner uses it, from the start of a walk.
 With nothing here, the world uses the built-in procedural model. Elevation, lines and
 buildings fall back independently, so you can supply just one.
 

@@ -1,8 +1,10 @@
 import { lonLatToWorld } from '../data/projection.js';
 import { FLY, REGIONS, SUMMIT } from '../config.js';
+import { loadLanes } from '../data/GeoDataLoader.js';
 
 const DRAWN = 0.06;               // pixels per metre of the sheet of everything, drawn once at the start
-const SHARP = 0.3, AROUND = 3400; // the same for the sheet of the surroundings, and its width in metres
+const SHARP = { flying: { scale: 0.3, around: 3400 }, afoot: { scale: 1.15, around: 900 } }; // the same for the sheet of the surroundings, and its width in metres
+const STROLL = [320, 1300];       // metres across on foot: the next few streets, or the whole neighbourhood
 const NEAR = 1500, WIDE = 17600;  // metres across, following the visitor and with everything in it whichever way it is turned
 const SEAT = 0.68;                // how far down the map the visitor sits: more is shown ahead than behind. The wide map turns about its middle
 const LINE = { road: [[7, 0.62], [4.5, 0.46], [3.5, 0.36]], rail: [[7, 1], [7, 1], [7, 1]], water: [[13, 0.3], [9, 0.26], [7, 0.24]] }; // width on the ground in units of 6 m, opacity
@@ -34,6 +36,17 @@ export class MiniMap {
     for (const _ of this.#draw(this.sheet, box, DRAWN));
   }
 
+  /** On foot the lanes and paths of the neighbourhood are shown too: they are fetched the first time. */
+  set afoot(on) {
+    this.strolls = on; if (!on || this.asked) return;
+    this.asked = true;
+    loadLanes().then((lanes) => { this.lanes = lanes.map(({ foot, coords }) => {
+      const points = coords.map(([lon, lat]) => lonLatToWorld(lon, lat)), xs = points.map((q) => q[0]), zs = points.map((q) => q[1]), x = (Math.min(...xs) + Math.max(...xs)) / 2, z = (Math.min(...zs) + Math.max(...zs)) / 2;
+      return { foot, points, x, z, reach: Math.max(Math.max(...xs) - x, Math.max(...zs) - z) + 10 };
+    }); this.work = null; this.sharp.box = null; });
+  }
+  get afoot() { return !!this.strolls; }
+
   /** Draws a stretch of the map on a canvas, in several short turns so that no frame is held up. */
   *#draw(sheet, box, scale) {
     sheet.width = Math.round(box.w * scale); sheet.height = Math.round(box.h * scale); // this also wipes it
@@ -50,6 +63,11 @@ export class MiniMap {
       g.fill(); yield;
     }
     g.lineCap = g.lineJoin = 'round';
+    if (this.afoot && scale >= SHARP.flying.scale) for (const foot of [true, false]) { // footpaths as fine dashes
+      g.strokeStyle = `rgb(${INK.road} / ${foot ? 0.5 : 0.36})`; g.lineWidth = Math.max(1, (foot ? 1.6 : 6) * scale); g.setLineDash(foot && scale > 0.5 ? [5 * scale, 4 * scale] : []); g.beginPath();
+      for (const s of this.lanes ?? []) if (s.foot === foot && near(s, s.reach)) s.points.forEach(([x, z], k) => g[k ? 'lineTo' : 'moveTo']((x - box.x) * scale, (z - box.z) * scale));
+      g.stroke(); g.setLineDash([]); yield;
+    }
     for (const kind of ['water', 'road', 'rail']) {
       for (let rank = 3; rank > 0; rank--) {
         const [width, alpha] = LINE[kind][rank - 1];
@@ -67,10 +85,10 @@ export class MiniMap {
   /** Keeps a sharp sheet of the surroundings ready: the next one is drawn, unseen, before the visitor leaves this one. */
   #follow(p) {
     if (this.work) { if (this.work.next().done) { this.work = null; [this.sharp, this.spare] = [this.spare, this.sharp]; } return; }
-    const { box } = this.sharp;
-    if (box && Math.max(Math.abs(p.x - box.x - AROUND / 2), Math.abs(p.z - box.z - AROUND / 2)) < AROUND * 0.12) return;
+    const { box } = this.sharp, { scale, around: AROUND } = this.afoot && !this.wide ? SHARP.afoot : SHARP.flying;
+    if (box?.w === AROUND && Math.max(Math.abs(p.x - box.x - AROUND / 2), Math.abs(p.z - box.z - AROUND / 2)) < AROUND * 0.12) return;
     this.spare.box = { x: p.x - AROUND / 2, z: p.z - AROUND / 2, w: AROUND, h: AROUND };
-    this.work = this.#draw(this.spare.sheet, this.spare.box, SHARP);
+    this.work = this.#draw(this.spare.sheet, this.spare.box, scale);
   }
 
   /** Waiting seeds: small pods that pulse, each in its colour. With none in sight, the nearest shows as a hint at the rim. */
@@ -99,9 +117,9 @@ export class MiniMap {
   /** @param {{x:number, z:number}} p  @param {number} heading  radians clockwise from north */
   update(p, heading) {
     const W = this.el.clientWidth, H = this.el.clientHeight; if (!W) return;
-    if (this.beat++ % 3 === 0 && !this.wide) this.#follow(p);
+    if (this.beat++ % 3 === 0 && (this.afoot || !this.wide)) this.#follow(p);
     // Drawn again only once something has moved by a good part of a pixel, and at most thirty times a second.
-    const now = performance.now(), was = this.drawn, aim = this.wide ? WIDE : this.near ?? NEAR, still = Math.abs(aim / this.span - 1) < 0.002;
+    const now = performance.now(), was = this.drawn, aim = this.afoot ? STROLL[+this.wide] : this.wide ? WIDE : NEAR, still = Math.abs(aim / this.span - 1) < 0.002;
     const c = this.canvas, dpr = Math.min(devicePixelRatio, 2), w = Math.round(W * dpr), h = Math.round(H * dpr), resized = c.width !== w || c.height !== h;
     const seeds = (this.seeds?.() ?? []).filter((s) => s.state !== 'collected');
     const others = this.others?.() ?? [];

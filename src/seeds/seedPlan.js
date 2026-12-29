@@ -29,18 +29,19 @@ export function scatterSeeds(seed, trees, field, ruins) {
 }
 
 /** Seeds that are to stand on certain streets, wherever the forest leaves room on them: real places one can walk to. */
-function standing({ at: [lon, lat], count, streets }, trees, f, ruins, found, rng) {
-  const [mx, mz] = lonLatToWorld(lon, lat), spots = [], out = [];
+function standing({ at, count, streets = [], spots: listed = [] }, trees, f, ruins, found, rng) {
+  const [mx, mz] = lonLatToWorld(...(at ?? listed[0])), out = [], spots = listed.map(([a, b]) => { const [x, z] = lonLatToWorld(a, b); return { x, z, far: 0 }; }); // these keep their order
   for (const street of streets) { const line = street.map(([a, b]) => lonLatToWorld(a, b)); for (let k = 1; k < line.length; k++) {
     const [ax, az] = line[k - 1], [bx, bz] = line[k], n = Math.ceil(Math.hypot(bx - ax, bz - az) / 2);
     for (let i = 0; i < n; i++) { const x = ax + ((bx - ax) * i) / n, z = az + ((bz - az) * i) / n; spots.push({ x, z, far: Math.hypot(x - mx, z - mz) }); }
   } }
   spots.sort((a, b) => a.far - b.far);
-  for (const [room, gap, steep] of [[0.6, 30, 8], [0.3, 25, 8], [0, 15, Infinity]]) for (const { x, z } of spots) { // less and less room round them, rather than none
+  const passes = listed.length ? [220, 190, 165, 145, 125, 110, 95, 80, 60].flatMap((gap) => [[0.6, gap, 8], [0.3, gap, 8]]).concat([[0, 60, 8], [0, 40, Infinity]]) : [[0.6, 30, 8], [0.3, 25, 8], [0, 15, Infinity]];
+  for (const [room, gap, steep] of passes) for (const { x, z } of spots) { // less and less room round them, rather than none
     if (out.length >= count) return out;
     const around = [0, 1, 2, 3, 4, 5, 6, 7].map((k) => f.heightAt(x + 14 * Math.cos(k * 0.785), z + 14 * Math.sin(k * 0.785))); // on a steep slope one would have to look for it overhead
     if (Math.max(...around) - Math.min(...around) > steep) continue;
-    if (ruins.blocked(x, z, 3 + 6 * room) || ruins.roofed(x, z, 12, 5) || [...found, ...out].some((s) => Math.hypot(s.at.x - x, s.at.z - z) < gap)) continue;
+    if (ruins.blocked(x, z, 3 + 6 * room) || ruins.roofed(x, z, 12, 5) || [...(listed.length ? [] : found), ...out].some((s) => Math.hypot(s.at.x - x, s.at.z - z) < gap)) continue;
     if (trees.some((t) => Math.hypot(t.position.x - x, t.position.z - z) < Math.max(t.foot + 5 + 9 * room, Math.min(24, t.sphere.radius * 0.6) * room))) continue;
     const near = (t) => Math.hypot(t.site.x - x, t.site.z - z) + (out.some((s) => s.tree.species === t.species) ? 60 : 0), tree = trees.reduce((a, b) => (b.height > 14 && b.height < 220 && near(b) < near(a) ? b : a)); // another kind each, if there is one near
     out.push({ tree, at: new Vector3(x, f.heightAt(x, z) + rng.range(7, 9.5), z), always: true });
