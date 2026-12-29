@@ -1,42 +1,47 @@
 import { CatmullRomCurve3, Vector3 } from 'three';
 import { Noise2D } from '../core/noise.js';
-import { RNG } from '../core/prng.js';
-import { beyond, clamp, smoothstep, lerp } from '../core/math.js';
-import { lonLatToWorld, worldToLonLat } from '../data/projection.js';
-import { VERTICAL, DATUM_M, FAR_LIFT, CORE, WORLD, FAR_HALF, CELL, FACET_LINE, START, SUMMIT } from '../config.js';
+import { RNG, hashSeed } from '../core/prng.js';
+import { clamp, smoothstep, lerp } from '../core/math.js';
+import { lonLatToWorld } from '../data/projection.js';
+import { VERTICAL, DATUM_M, CELL, FACET_LINE, SUMMIT } from '../config.js';
+import { regionAt, regions } from '../open/Region.js';
+import { HEM, blur, buildFacets, extreme, floorOf, metresAt } from './shape.js';
+import { Patch } from './Patch.js';
 
-const FACET_CELL = 20, FAR_CELL = 92;  // size of a hill facet, near and far
-const HEM = 14;                        // facets go on this far below FACET_LINE, so that they end under the floor
+const FACET_CELL = 20;                 // size of a hill facet
 const HILL_LIFT = 1.4;                 // near hills rise a little more above FACET_LINE than the land does
-const KNOLLS = { count: 112, home: 12, radius: [38, 105], steep: [0.24, 0.42] }; // invented outcrops on the valley floor; `home` of them within 700 m of Wonheung
-const AROUND = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]];
+const KNOLLS = { count: 112, home: 12, radius: [38, 105], steep: [0.24, 0.42] }; // invented outcrops on the valley floor; `home` of them within 700 m of the start
 const CUTTING = [16, 62];              // hills give way to a track: gone at the first distance, whole at the second
 const USUAL_WIDTH = { road: [30, 16, 8], rail: [9, 9, 9], water: [18, 12, 8] }; // metres by rank, where the data does not say
 const VERGE = 6;                       // half-width of a track that the clearances of plants and ruins already allow for
 const BARE_CELL = 25, BARE_REACH = 3;  // grid on which buildings are taken off the elevation data
+const APRON = 10;                      // cells of 10 m by which the floor is worked out beyond the region, so that it meets the floor next door
+const MARGIN = 20;                     // cells of the raster by which tracks and streams next door count too, so that hills and floor meet
+const SEAM = 16;                       // metres a track goes on across the border into the region planned before this one
 
 /**
- * Turns a GeoDataset into the two surfaces the world is made of:
+ * Works out the ground of one region from a GeoDataset, as two surfaces:
  *  - `ground`: smooth raster, the luminous valley floor. Saturates near FACET_LINE.
  *  - `facets`: coarse jittered triangles that rise out of it as mountains.
- *  - `far`: the same two, coarser, for the land between here and Bukhansan.
- * Also answers placement queries: height, slope, distance to tracks/water.
+ * `far` is the coarse land beyond (FarLand). What the rest of the world asks of it is in Patch.
  */
-export class HeightField {
-  constructor(dataset) {
-    this.dataset = dataset;
-    this.nx = Math.round((WORLD.x * 2) / CELL) + 1; this.nz = Math.round((WORLD.z * 2) / CELL) + 1;
+export class HeightField extends Patch {
+  constructor(dataset, region, far) {
+    super(region);
+    this.dataset = dataset; this.far = far; this.first = region === regions[0];
     this.paths = joined(this.#buildPaths(dataset.lines));
-    this.hubs = dataset.hubs.map((h) => { const [x, z] = lonLatToWorld(h.lon, h.lat); return { ...h, x, z }; });
-    this.trackDist = this.#distanceRaster(this.paths.filter((p) => p.kind !== 'water'));
-    this.waterDist = this.#distanceRaster(this.paths.filter((p) => p.kind === 'water'));
+    this.hubs = [...dataset.hubs.map((h) => { const [x, z] = lonLatToWorld(h.lon, h.lat); return { ...h, x, z, weight: !this.first && region.core(x, z) < 0 ? 1 : h.weight }; }),
+      ...(region.places ?? []).map((h) => { const [x, z] = lonLatToWorld(h.lon, h.lat); return { ...h, x, z, weight: 1, place: true }; })];
+    const wet = (paths, yes) => paths.filter((p) => (p.kind === 'water') === yes);
+    this.trackDist = this.#cropped(this.#distanceRaster(wet(this.paths, false))); this.waterDist = this.#cropped(this.#distanceRaster(wet(this.paths, true)));
+    const track = this.#distanceRaster(wet(this.strips, false)), water = this.#distanceRaster(wet(this.strips, true));
     this.bare = this.#bareEarth();
-    this.ground = this.#buildGround();
-    const crag = new Noise2D(412), knolls = this.#placeKnolls();
-    this.facets = this.#buildFacets(WORLD, FACET_CELL, (x, z) => {
+    this.ground = this.#buildGround(water);
+    const crag = new Noise2D(412), knolls = this.#placeKnolls(), calm = (x, z) => (region.radius ? smoothstep(-700, -100, region.land(x, z)) : smoothstep(0, region.w / 2 - region.half.x - 100, region.core(x, z)));
+    this.facets = buildFacets(region, FACET_CELL, regions[0], (x, z) => {
       const y = this.rawHeight(x, z), above = y - FACET_LINE;
       if (above < -HEM) return y;
-      const open = smoothstep(...CUTTING, Math.min(this.distToTrack(x, z), this.distToWater(x, z) + 8)), hill = above > 0 ? above * lerp(HILL_LIFT, 1, smoothstep(0, WORLD.x - CORE.x - 100, beyond(x, z, CORE))) : above; // level with the far land where they meet
+      const open = smoothstep(...CUTTING, Math.min(this.#around(track, x, z), this.#around(water, x, z) + 8)), hill = above > 0 ? above * lerp(HILL_LIFT, 1, calm(x, z)) : above; // level with the land next door where they meet
       const rough = clamp((above + 5) / 20, 0, 1);
       return FACET_LINE - HEM + (hill + HEM + (crag.at(x / 47, z / 47) * 7 + crag.at(x / 19 + 40, z / 19) * 2.5) * rough) * open;
     }, (x, z) => {
@@ -46,22 +51,11 @@ export class HeightField {
         if (d < 1.5) rise = Math.max(rise, k.h * (1 - d ** 1.3) + crag.at(x / 26, z / 26) * k.h * 0.22);
       }
       return this.groundAt(x, z) + rise;
-    });
-    this.far = this.#buildFar();
+    }, (x, z) => this.groundAt(x, z));
+    const { positions: P, peak } = this.facets; // towards its rim the hills take the colours of the land around, or the border would show
+    for (let k = 0; k < peak.length; k++) { const x = P[k * 3], z = P[k * 3 + 2], t = smoothstep(-700, -100, region.land(x, z)); if (t > 0) peak[k] = lerp(peak[k], far.peakAt(x, z), t); }
     this.surface = this.#rasterizeSurface();
-  }
-
-  /** Elevation in metres: file data where present, fading into the procedural model at its edge. */
-  metresAt(x, z) {
-    const { elevation, procedural } = this.dataset;
-    if (elevation) {
-      const [lon, lat] = worldToLonLat(x, z), m = elevation.sample(lon, lat);
-      if (m !== null) {
-        const inside = Math.min(...[[360, 0], [-360, 0], [0, 360], [0, -360]].map(([dx, dz]) => { for (let k = 1; k <= 3; k++) if (elevation.sample(...worldToLonLat(x + (dx * k) / 3, z + (dz * k) / 3)) === null) return (k - 1) / 3; return 1; }));
-        return inside < 1 ? lerp(procedural.elevationAt(x, z), m, smoothstep(0, 1, inside)) : m;
-      }
-    }
-    return procedural.elevationAt(x, z);
+    delete this.facets.brim;
   }
 
   /**
@@ -70,44 +64,46 @@ export class HeightField {
    * whatever is narrower than about 150 m and leaves the land.
    */
   #bareEarth() {
-    const x0 = -WORLD.x - BARE_CELL * 8, z0 = -WORLD.z - BARE_CELL * 8, nx = Math.round((-2 * x0) / BARE_CELL) + 1, nz = Math.round((-2 * z0) / BARE_CELL) + 1, m = new Float32Array(nx * nz);
-    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) m[j * nx + i] = this.metresAt(x0 + i * BARE_CELL, z0 + j * BARE_CELL);
+    const x0 = this.region.x0 - BARE_CELL * 8, z0 = this.region.z0 - BARE_CELL * 8, nx = Math.round(this.region.w / BARE_CELL) + 17, nz = Math.round(this.region.d / BARE_CELL) + 17, m = new Float32Array(nx * nz);
+    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) m[j * nx + i] = metresAt(this.dataset, x0 + i * BARE_CELL, z0 + j * BARE_CELL);
     return { nx, nz, x0, z0, data: blur(extreme(extreme(m, nx, nz, BARE_REACH, Math.min), nx, nz, BARE_REACH, Math.max), nx, nz, 1) };
   }
 
-  /** Land height in world units near the origin, buildings removed. */
+  /** Land height in world units here, buildings removed. */
   rawHeight(x, z) {
     const { nx: n, nz, x0, z0, data } = this.bare, fx = clamp((x - x0) / BARE_CELL, 0, n - 1.001), fz = clamp((z - z0) / BARE_CELL, 0, nz - 1.001);
     const i = fx | 0, j = fz | 0, u = fx - i, v = fz - j, k = j * n + i;
     return ((data[k] * (1 - u) + data[k + 1] * u) * (1 - v) + (data[k + n] * (1 - u) + data[k + n + 1] * u) * v - DATUM_M) * VERTICAL;
   }
 
-  /** Points every 5 m along each line; `half` on a point is half the width of the track there. */
+  /** Points every 5 m along each line; `half` on a point is half the width of the track there. A line that leaves the region and comes back makes two paths. */
   #buildPaths(lines) {
-    return lines.map((l) => {
+    this.strips = []; const { region } = this, mine = ({ x, z }) => { const out = region.land(x, z); return out < -10 || (!this.first && out < SEAM && regions.indexOf(regionAt(x, z)) < regions.indexOf(region) && !!regionAt(x, z)); };
+    return lines.flatMap((l) => {
       const pts = l.coords.map(([lon, lat, wide]) => { const [x, z] = lonLatToWorld(lon, lat); return Object.assign(new Vector3(x, 0, z), { half: (wide ?? USUAL_WIDTH[l.kind][l.rank - 1]) / 2 }); })
         .filter((p, i, a) => i === 0 || p.distanceToSquared(a[i - 1]) > 1);
-      if (pts.length < 2) return null;
+      if (pts.length < 2) return [];
       const curve = new CatmullRomCurve3(pts, false, 'centripetal');
       const length = curve.getLength();
       curve.arcLengthDivisions = Math.min(4000, Math.ceil(length / 2));
       curve.updateArcLengths();
-      // Resample evenly, then keep only what lies inside the terrain.
+      // Resample evenly, then keep only what lies inside the region.
       const all = curve.getSpacedPoints(Math.max(2, Math.ceil(length / 5)));
       let k = 0;
       for (const p of all) { while (k < pts.length - 1 && p.distanceToSquared(pts[k + 1]) <= p.distanceToSquared(pts[k])) k++; p.half = pts[k].half; }
-      const inside = all.filter((p) => beyond(p.x, p.z, WORLD) < -10);
-      return inside.length > 8 ? { ...l, points: inside } : null;
-    }).filter(Boolean);
+      const next = (p) => !!p && !!regionAt(p.x, p.z), runsOf = (test) => all.reduce((runs, p, i) => { if (!test(p)) return runs; const run = runs.at(-1); if (run?.to === i - 1) { run.points.push(p); run.to = i; } else runs.push({ from: i, to: i, points: [p] }); return runs; }, []);
+      this.strips.push(...runsOf(({ x, z }) => region.land(x, z) < MARGIN * CELL).map(({ points }) => ({ kind: l.kind, points })));
+      return runsOf(mine).filter((r) => r.points.length > 8).map(({ from, to, points }) => ({ ...l, points, goesOn: [next(all[from - 4]), next(all[to + 4])] })); // four points on it is well across the border
+    });
   }
 
   /** Exact Euclidean distance transform (Felzenszwalb), in world units: 0 on the middle of a track, and on all of a wide one but its VERGE. */
   #distanceRaster(paths) {
-    const { nx, nz } = this, most = Math.max(nx, nz), INF = 1e12, f = new Float64Array(nx * nz).fill(INF);
+    const nx = this.nx + MARGIN * 2, nz = this.nz + MARGIN * 2, x0 = this.region.x0 - MARGIN * CELL, z0 = this.region.z0 - MARGIN * CELL, most = Math.max(nx, nz), INF = 1e12, f = new Float64Array(nx * nz).fill(INF);
     for (const { kind, points: P } of paths) P.forEach((q, i) => {
       const a = P[Math.max(0, i - 1)], b = P[Math.min(P.length - 1, i + 1)], d = Math.hypot(b.x - a.x, b.z - a.z) || 1, reach = kind === 'road' ? Math.max(0, q.half - VERGE) : 0, n = Math.ceil(reach / CELL);
       for (let k = -n; k <= n; k++) {
-        const o = n ? (k / n) * reach : 0, x = Math.round((q.x - ((b.z - a.z) / d) * o + WORLD.x) / CELL), z = Math.round((q.z + ((b.x - a.x) / d) * o + WORLD.z) / CELL);
+        const o = n ? (k / n) * reach : 0, x = Math.round((q.x - ((b.z - a.z) / d) * o - x0) / CELL), z = Math.round((q.z + ((b.x - a.x) / d) * o - z0) / CELL);
         if (x >= 0 && z >= 0 && x < nx && z < nz) f[z * nx + x] = 0;
       }
     });
@@ -128,31 +124,36 @@ export class HeightField {
     return Float32Array.from(f, (d) => Math.sqrt(d) * CELL);
   }
 
-  #buildGround() {
-    const { nx, nz } = this, half = (nx - 1) / 2 + 1 | 0, rows = (nz - 1) / 2 + 1 | 0;
+  /** Such a raster without its margin, and a look into it, margin included. */
+  #cropped(wide) { const n = this.nx + MARGIN * 2, out = new Float32Array(this.nx * this.nz); for (let j = 0; j < this.nz; j++) out.set(wide.subarray((j + MARGIN) * n + MARGIN, (j + MARGIN) * n + MARGIN + this.nx), j * this.nx); return out; }
+  #around(wide, x, z) {
+    const n = this.nx + MARGIN * 2, fx = clamp((x - this.region.x0) / CELL + MARGIN, 0, n - 1.001), fz = clamp((z - this.region.z0) / CELL + MARGIN, 0, this.nz + MARGIN * 2 - 1.001), i = fx | 0, j = fz | 0, u = fx - i, v = fz - j, k = j * n + i;
+    return (wide[k] * (1 - u) + wide[k + 1] * u) * (1 - v) + (wide[k + n] * (1 - u) + wide[k + n + 1] * u) * v;
+  }
+
+  #buildGround(water) {
+    const { nx, nz, region: { x0, z0 } } = this, half = (nx - 1) / 2 + 1 + APRON * 2, rows = (nz - 1) / 2 + 1 + APRON * 2;
     // Evaluate at half resolution; the floor is smooth so bilinear upsampling is lossless enough.
     const coarse = new Float32Array(half * rows);
-    for (let j = 0; j < rows; j++) for (let i = 0; i < half; i++) {
-      const y = this.rawHeight(i * CELL * 2 - WORLD.x, j * CELL * 2 - WORLD.z);
-      coarse[j * half + i] = floorOf(y);
-    }
+    for (let j = 0; j < rows; j++) for (let i = 0; i < half; i++) coarse[j * half + i] = floorOf(this.rawHeight(x0 + (i - APRON) * CELL * 2, z0 + (j - APRON) * CELL * 2));
     const soft = blur(blur(coarse, half, rows, 4), half, rows, 4);
     const out = new Float32Array(nx * nz);
     for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
-      const x = i / 2, y = j / 2, x0 = Math.min(x | 0, half - 2), y0 = Math.min(y | 0, rows - 2), fx = x - x0, fy = y - y0, k = y0 * half + x0;
+      const x = i / 2 + APRON, y = j / 2 + APRON, a = Math.min(x | 0, half - 2), b = Math.min(y | 0, rows - 2), fx = x - a, fy = y - b, k = b * half + a;
       let h = (soft[k] * (1 - fx) + soft[k + 1] * fx) * (1 - fy) + (soft[k + half] * (1 - fx) + soft[k + half + 1] * fx) * fy;
-      const w = this.waterDist[j * nx + i];
+      const w = water[(j + MARGIN) * (nx + MARGIN * 2) + i + MARGIN];
       h -= 3.4 * Math.exp(-((w / 17) ** 2)); // stream channels
       out[j * nx + i] = h;
     }
     return blur(out, nx, nz, 1);
   }
 
-  /** Small outcrops in the open, clear of tracks and streams and of the view from Wonheung to Bukhansan. */
+  /** Small outcrops in the open, clear of tracks and streams and of the view from the start to Bukhansan. */
   #placeKnolls() {
-    const rng = new RNG(412), out = [], [ox, oz] = lonLatToWorld(START.lon, START.lat), summit = lonLatToWorld(SUMMIT.lon, SUMMIT.lat), sx = summit[0] - ox, sz = summit[1] - oz, far = Math.hypot(sx, sz);
-    for (let tries = 0; tries < 15000 && out.length < KNOLLS.count; tries++) {
-      const home = out.length < KNOLLS.home, x = home ? ox + rng.range(-700, 700) : rng.range(-CORE.x, CORE.x), z = home ? oz + rng.range(-700, 700) : rng.range(-CORE.z, CORE.z), r = rng.range(...KNOLLS.radius) * (tries > 5000 ? 0.6 : 1);
+    const { region } = this, rng = new RNG(this.first ? 412 : hashSeed(412, region.id)), out = [], { x: ox, z: oz } = region.start, many = region.portion(KNOLLS.count), most = region.portion(KNOLLS.home), summit = lonLatToWorld(SUMMIT.lon, SUMMIT.lat), sx = summit[0] - ox, sz = summit[1] - oz, far = Math.hypot(sx, sz);
+    for (let tries = 0; tries < 15000 && out.length < many; tries++) {
+      const [x, z] = out.length < most ? [ox + rng.range(-700, 700), oz + rng.range(-700, 700)] : region.anywhere(rng), r = rng.range(...KNOLLS.radius) * (tries > 5000 ? 0.6 : 1);
+      if (region.core(x, z) > (region.radius ? -r : 0) && !this.first) continue;
       if (this.distToTrack(x, z) < r + 18 || this.distToWater(x, z) < r) continue;
       const along = ((x - ox) * sx + (z - oz) * sz) / far, aside = Math.abs((x - ox) * sz - (z - oz) * sx) / far;
       if (along > -100 && aside < r + 60 + along * 0.06) continue;
@@ -162,56 +163,11 @@ export class HeightField {
     return out;
   }
 
-  /** Jittered coarse grid; triangles survive down to where all of them is under the floor, or their hem would hang in the air. */
-  #buildFacets(half, cell, heightAt, knollAt) {
-    const m = Math.ceil((half.x * 2) / cell) + 1, rows = Math.ceil((half.z * 2) / cell) + 1;
-    const jitter = new Noise2D(911);
-    const P = new Float32Array(m * rows * 3), raw = new Float32Array(m * rows), shown = new Uint8Array(m * rows);
-    for (let j = 0; j < rows; j++) for (let i = 0; i < m; i++) {
-      const k = j * m + i;
-      const x = -half.x + (i + jitter.at(i * 7.31, j * 5.17) * 0.42) * cell;
-      const z = -half.z + (j + jitter.at(i * 4.77 + 50, j * 8.23) * 0.42) * cell;
-      const y = heightAt(x, z);
-      raw[k] = y;
-      P[k * 3] = x; P[k * 3 + 1] = y - 1.8 - 1.2 * Math.max(0, FACET_LINE - y); P[k * 3 + 2] = z;
-      if (knollAt) { P[k * 3 + 1] = Math.max(P[k * 3 + 1], knollAt(x, z)); shown[k] = P[k * 3 + 1] > this.groundAt(x, z) - 1 ? 1 : 0; } else shown[k] = y > FACET_LINE - HEM ? 1 : 0;
-    }
-    // The summit of each massif, so low hills show the full plum-to-cream gradient too.
-    let peak = extreme(raw, m, rows, Math.max(1, Math.round(800 / cell)), Math.max);
-    peak = blur(peak, m, rows, Math.max(1, Math.round(180 / cell)));
-
-    const tris = [];
-    const add = (a, b, c) => { if (shown[a] || shown[b] || shown[c]) tris.push(a, b, c); };
-    for (let j = 0; j < rows - 1; j++) for (let i = 0; i < m - 1; i++) {
-      const a = j * m + i, b = a + 1, c = a + m, d = c + 1;
-      if ((i + j) & 1) { add(a, c, b); add(b, c, d); } else { add(a, c, d); add(a, d, b); }
-    }
-    return { positions: P, peak, tris, m };
-  }
-
-  /** Everything beyond WORLD, for looking at only: a coarse floor and the mountains on it. */
-  #buildFar() {
-    const around = [[0, 0], [55, 0], [-55, 0], [0, 55], [0, -55]];
-    const heightAt = (x, z) => {
-      const near = around.map(([dx, dz]) => this.metresAt(x + dx, z + dz)), low = Math.min(...near), high = Math.max(...near);
-      const lift = lerp(1, FAR_LIFT, smoothstep(0, 3000, beyond(x, z, WORLD)));
-      return (lerp(low, high, smoothstep(90, 190, low)) - DATUM_M) * VERTICAL * lift; // towns lose their towers, summits keep their height
-    };
-    const land = this.#buildFacets({ x: FAR_HALF, z: FAR_HALF }, FAR_CELL, heightAt), { m, positions: P } = land;
-    const outside = (k) => beyond(P[k * 3], P[k * 3 + 2], WORLD) > -FACET_CELL;
-    const tris = [];
-    for (let t = 0; t < land.tris.length; t += 3) { const v = land.tris.slice(t, t + 3); if (v.some(outside)) tris.push(...v); }
-    // The floor is sampled on a plain grid twice as coarse.
-    const n = Math.ceil(m / 2), step = (FAR_HALF * 2) / (n - 1), y = new Float32Array(n * n);
-    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) y[j * n + i] = floorOf((Math.min(...around.map(([dx, dz]) => this.metresAt(i * step - FAR_HALF + dx, j * step - FAR_HALF + dz))) - DATUM_M) * VERTICAL);
-    return { positions: P, m, peak: land.peak, tris, floor: { n, step, y: blur(y, n, n, 1) } };
-  }
-
   #rasterizeSurface() {
-    const { nx: n, nz } = this, out = this.ground.slice(), { positions: P, tris } = this.facets;
-    for (let t = 0; t < tris.length; t += 3) {
+    const { nx: n, nz, region: { x0, z0 } } = this, out = this.ground.slice(), { positions: P, tris: own, brim } = this.facets;
+    for (const tris of [own, brim]) for (let t = 0; t < tris.length; t += 3) {
       const [a, b, c] = [tris[t] * 3, tris[t + 1] * 3, tris[t + 2] * 3];
-      const gx = (k) => (P[k] + WORLD.x) / CELL, gz = (k) => (P[k + 2] + WORLD.z) / CELL;
+      const gx = (k) => (P[k] - x0) / CELL, gz = (k) => (P[k + 2] - z0) / CELL;
       const ax = gx(a), az = gz(a), bx = gx(b), bz = gz(b), cx = gx(c), cz = gz(c);
       const det = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz);
       if (Math.abs(det) < 1e-9) continue;
@@ -226,86 +182,13 @@ export class HeightField {
     return out;
   }
 
-  /** Height of the coarse land beyond WORLD, exactly as its triangles are drawn. */
-  #farAt(x, z) {
-    const { positions: P, m, floor: { n, step, y } } = this.far, u = clamp((x + FAR_HALF) / step, 0, n - 1.001), v = clamp((z + FAR_HALF) / step, 0, n - 1.001);
-    const i = u | 0, j = v | 0, a = u - i, b = v - j, k = j * n + i;
-    let top = a + b < 1 ? y[k] + (y[k + 1] - y[k]) * a + (y[k + n] - y[k]) * b : y[k + n + 1] + (y[k + n] - y[k + n + 1]) * (1 - a) + (y[k + 1] - y[k + n + 1]) * (1 - b);
-    const over = (p, q, r) => {
-      p *= 3; q *= 3; r *= 3;
-      const det = (P[q + 2] - P[r + 2]) * (P[p] - P[r]) + (P[r] - P[q]) * (P[p + 2] - P[r + 2]);
-      const s = ((P[q + 2] - P[r + 2]) * (x - P[r]) + (P[r] - P[q]) * (z - P[r + 2])) / det, t = ((P[r + 2] - P[p + 2]) * (x - P[r]) + (P[p] - P[r]) * (z - P[r + 2])) / det;
-      if (s < 0 || t < 0 || s + t > 1) return false;
-      top = Math.max(top, s * P[p + 1] + t * P[q + 1] + (1 - s - t) * P[r + 1]);
-      return true;
-    };
-    const ci = Math.floor((x + FAR_HALF) / FAR_CELL), cj = Math.floor((z + FAR_HALF) / FAR_CELL);
-    for (const [di, dj] of AROUND) { // the corners are jittered, so the triangle may belong to a cell next door
-      const I = ci + di, J = cj + dj;
-      if (I < 0 || J < 0 || I > m - 2 || J > m - 2) continue;
-      const c = J * m + I, d = c + 1, e = c + m, f = e + 1;
-      if ((I + J) & 1 ? over(c, e, d) || over(d, e, f) : over(c, e, f) || over(c, f, d)) break;
-    }
-    return top;
-  }
-
-  #sample(raster, x, z) {
-    const n = this.nx, fx = clamp((x + WORLD.x) / CELL, 0, n - 1.001), fz = clamp((z + WORLD.z) / CELL, 0, this.nz - 1.001);
-    const i = fx | 0, j = fz | 0, u = fx - i, v = fz - j, k = j * n + i;
-    return (raster[k] * (1 - u) + raster[k + 1] * u) * (1 - v) + (raster[k + n] * (1 - u) + raster[k + n + 1] * u) * v;
-  }
-
-  /** Visible surface height (ground or mountain, whichever is on top). */
-  heightAt(x, z) { return beyond(x, z, WORLD) > 0 ? this.#farAt(x, z) : this.#sample(this.surface, x, z); }
-  groundAt(x, z) { return this.#sample(this.ground, x, z); }
-  isMountain(x, z) { return this.heightAt(x, z) > this.groundAt(x, z) + 0.05; }
-  distToTrack(x, z) { return this.#sample(this.trackDist, x, z); }
-  distToWater(x, z) { return this.#sample(this.waterDist, x, z); }
-
-  /** Gradient of the surface, as [dh/dx, dh/dz]. */
-  slopeAt(x, z, e = 6) {
-    return [(this.heightAt(x + e, z) - this.heightAt(x - e, z)) / (2 * e), (this.heightAt(x, z + e) - this.heightAt(x, z - e)) / (2 * e)];
-  }
+  heightAt(x, z) { return this.region.land(x, z) > (this.first ? 0 : SEAM + 4) ? this.far.at(x, z) : super.heightAt(x, z); }
 }
 
-/** The valley floor follows the land up to the foot of the mountains and levels out under them. */
-function floorOf(y) {
-  const knee = FACET_LINE - 26;
-  return y < knee ? Math.max(y, -24) : knee + 30 * (1 - Math.exp(-(y - knee) / 30));
-}
-
-/** Lowest or highest value in the square around each point. */
-function extreme(src, n, rows, r, pick) {
-  const run = (a, along) => {
-    const out = new Float32Array(n * rows);
-    for (let j = 0; j < rows; j++) for (let i = 0; i < n; i++) {
-      let v = a[j * n + i];
-      for (let k = -r; k <= r; k++) { const p = along ? clamp(i + k, 0, n - 1) : i, q = along ? j : clamp(j + k, 0, rows - 1); v = pick(v, a[q * n + p]); }
-      out[j * n + i] = v;
-    }
-    return out;
-  };
-  return run(run(src, true), false);
-}
-
-/** Separable box blur. */
-function blur(src, nx, nz, r) {
-  const tmp = new Float32Array(nx * nz), out = new Float32Array(nx * nz), w = 2 * r + 1;
-  const run = (a, b, off, stride, n) => {
-    let s = 0;
-    const at = (i) => a[off + clamp(i, 0, n - 1) * stride];
-    for (let i = -r; i <= r; i++) s += at(i);
-    for (let i = 0; i < n; i++) { b[off + i * stride] = s / w; s += at(i + r + 1) - at(i - r); }
-  };
-  for (let j = 0; j < nz; j++) run(src, tmp, j * nx, 1, nx);
-  for (let i = 0; i < nx; i++) run(tmp, out, i, nx, nz);
-  return out;
-}
-
-/** Marks which ends of a path lead nowhere: `loose` = [first, last]. The others meet another path of their kind. */
+/** Marks which ends of a path lead nowhere: `loose` = [first, last]. The others meet another path of their kind, or go on in the next region. */
 function joined(paths) {
   for (const path of paths) {
-    path.loose = [path.points[0], path.points.at(-1)].map((e) => !paths.some((o) => o !== path && o.kind === path.kind && o.points.some((q) => Math.hypot(q.x - e.x, q.z - e.z) < e.half + q.half + 6)));
+    path.loose = [path.points[0], path.points.at(-1)].map((e, k) => !path.goesOn[k] && !paths.some((o) => o !== path && o.kind === path.kind && o.points.some((q) => Math.hypot(q.x - e.x, q.z - e.z) < e.half + q.half + 6)));
   }
   return paths;
 }

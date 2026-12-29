@@ -15,7 +15,8 @@
  */
 export const MOST = 24;                 // visitors in one valley, each with a colour of their own (COLOURS in src/company/colours.js)
 export const REGROW = 180;              // seconds until a new seed hangs where one was gathered: one day of this world
-const SEEDS = 64, LONGEST = 700, NUMBERS = 13 + 3 * 12; // numbers in one `at`: a craft, and up to three seeds on their way to it
+export const SEEDS = 64; // seeds a world may have, numbered from 0
+const LONGEST = 700, NUMBERS = 13 + 3 * 12; // numbers in one `at`: a craft, and up to three seeds on their way to it
 const PER_SECOND = 30, SILENT = 45000;  // messages a visitor may send, on average; and milliseconds without one after which they are gone
 
 export class Room {

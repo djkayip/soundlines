@@ -1,25 +1,25 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { beyond, clamp, smoothstep } from '../core/math.js';
-import { CORE, FLY, START, SUMMIT } from '../config.js';
-import { lonLatToWorld } from '../data/projection.js';
+import { clamp, smoothstep } from '../core/math.js';
+import { FLY } from '../config.js';
 import { FlightController, FLIGHT, damp } from './FlightController.js';
 import { FlightInput } from './FlightInput.js';
 import { OnSite } from '../onsite/OnSite.js';
 
 const EYE = 6, SPEED = 26, SPACING = 5;
 const FOV = 52, TALL_FOV = 66, TURBO_WIDER = 16; // degrees, bottom to top; upright phones need the taller lens to see as much
-const TAKE_OFF = { height: 5, view: 420, reach: 540 }; // height above the road, how far ahead the way should be clear, and how far from the station to look for a spot
+const TAKE_OFF = { height: 5, view: 420, reach: 540 }; // height above the road, how far ahead the way should be clear, and how far from the start of a visit to look for a spot
 
 /** Owns the camera: flight, cinematic track flythrough, walking in the real place, and a still view to turn about (orbit). */
 export class CameraRig {
-  constructor(camera, dom, field, surfaceAt, soffitAt, openAt = (x, z) => ({ x, z })) {
-    this.camera = camera; this.dom = dom; this.field = field; this.surfaceAt = surfaceAt;
+  /** @param {import('../World.js').World} world */
+  constructor(camera, dom, world) {
+    const { field } = world, surfaceAt = (x, z, y) => world.surfaceAt(x, z, y), soffitAt = (x, z, y) => world.soffitAt(x, z, y);
+    this.camera = camera; this.dom = dom; this.world = world; this.field = field; this.surfaceAt = surfaceAt;
     this.mode = 'cinematic';
     this.speed = 1;
     this.fade = 0;               // 0..1 haze dip used when cutting between routes
-    this.routes = buildRoutes(field);
-    this.route = 0; this.distance = 60;
+    this.routes = []; this.route = 0; this.distance = 60;
     this.blend = null;
     this.flight = new FlightController(surfaceAt, FLY, soffitAt, (x, z) => field.heightAt(x, z));
     this.input = new FlightInput(dom, () => this.mode === 'fly');
@@ -28,14 +28,20 @@ export class CameraRig {
     this.motion = { boost: 0, speed: 0, roll: 0, turn: 0 }; // drives the turbo visuals
     this.shakeTime = 0;
 
-    this.walk = new OnSite(dom, (x, z) => field.heightAt(x, z), openAt); [this.walk.home.x, this.walk.home.z] = lonLatToWorld(START.lon, START.lat);
+    this.walk = new OnSite(dom, (x, z) => field.heightAt(x, z), (x, z, near) => world.openAt(x, z, near));
     this.orbit = new OrbitControls(camera, dom);
     Object.assign(this.orbit, { enabled: false, enableDamping: true, dampingFactor: 0.06, minDistance: 12, maxDistance: 2600, maxPolarAngle: Math.PI * 0.497, zoomSpeed: 0.7 });
     dom.addEventListener('wheel', (e) => { // in flight the wheel is the throttle
       if (this.mode !== 'fly') return;
       e.preventDefault(); this.speed = clamp(this.speed - e.deltaY * 0.0012, 0, 3); this.onSpeed?.(this.speed);
     }, { passive: false });
-    if (this.routes.length) this.#cinematic(0);
+  }
+
+  /** The flythrough follows the tracks of the region one is in, so it is laid out anew in another. */
+  #chart() {
+    const place = this.world.placeNear(this.camera.position);
+    if (!place || place === this.charted) return;
+    this.charted = place; this.routes = buildRoutes(place); this.route = 0; this.distance = 60;
   }
 
   get routeName() { return this.routes[this.route]?.name ?? ''; }
@@ -61,21 +67,21 @@ export class CameraRig {
     } else if (mode === 'walk') {
       this.hop = null; this.walk.start(Math.atan2(fwd.x, -fwd.z));
     } else {
-      this.blend = { t: 0, pos: cam.position.clone(), quat: cam.quaternion.clone() };
+      this.#chart(); this.blend = { t: 0, pos: cam.position.clone(), quat: cam.quaternion.clone() };
     }
   }
 
   /** Jump the flythrough to a route and distance (used by ?route=&d= links). */
-  seek(route, distance) { this.route = route % this.routes.length; this.distance = distance; this.#cinematic(0); }
+  seek(route, distance) { this.#chart(); if (!this.routes.length) return; this.route = route % this.routes.length; this.distance = distance; this.#cinematic(0); }
 
   /**
-   * Opening pose in every world: low over a road or the metro line by Wonheung station, facing
+   * Opening pose in every world: low over a road or the metro line near the start of a region, by Wonheung station as a rule, facing
    * Bukhansan. Of the spots along them it takes one with an open view of the summit and, if it
    * can, a track that runs that way.
-   * @param {{x:number, z:number, r:number, top:number}[]} things  whatever may stand in the way
+   * @param {import('../open/Region.js').Region} region
    */
-  takeOff(things = []) {
-    const [ox, oz] = lonLatToWorld(START.lon, START.lat), [sx, sz] = lonLatToWorld(SUMMIT.lon, SUMMIT.lat), away = Math.hypot(sx - ox, sz - oz), dx = (sx - ox) / away, dz = (sz - oz) / away;
+  takeOff({ start: { x: ox, z: oz }, view: { x: dx, z: dz } }) {
+    const things = this.world.landmarks();
     let best = Infinity;
     const spots = this.field.paths.filter((p) => p.kind !== 'water').flatMap(({ points: P }) => P.flatMap((p, i) => {
       if (i % 4 || Math.hypot(p.x - ox, p.z - oz) > TAKE_OFF.reach) return [];
@@ -97,7 +103,7 @@ export class CameraRig {
       if (cost < best) { best = cost; eye.set(x, y, z); }
     }
     this.walk.home = { x: eye.x, z: eye.z };
-    this.camera.position.copy(eye); this.camera.quaternion.setFromRotationMatrix(matrix.lookAt(eye, look.set(sx, eye.y + away * 0.02, sz), UP));
+    this.camera.position.copy(eye); this.camera.quaternion.setFromRotationMatrix(matrix.lookAt(eye, look.set(eye.x + dx * 1000, eye.y + 20, eye.z + dz * 1000), UP));
   }
 
   update(dt) {
@@ -128,10 +134,11 @@ export class CameraRig {
   #walk(dt) {
     const { walk, camera: cam } = this;
     walk.span = cam.fov * (Math.PI / 180);
-    if (walk.update(dt)) this.hop = { t: 0 };
+    if (walk.update(dt)) this.hop = { t: this.hop && this.fade === 1 ? 0.49 : 0 };
+    walk.waiting = !!this.hop && this.hop.t < 0.5 && !this.world.readyAt(walk.position.x, walk.position.z); // the land there is still being worked out: it is waited for in the haze
     cam.quaternion.copy(walk.facing);
     if (this.hop) {
-      const t = (this.hop.t += dt);
+      const t = (this.hop.t = walk.waiting ? Math.min(0.49, this.hop.t + dt) : this.hop.t + dt);
       this.fade = t < 0.5 ? smoothstep(0, 0.45, t) : 1 - smoothstep(0.6, 1.7, t);
       if (t < 0.5) return;
       if (t > 1.7) { this.hop = null; this.fade = 0; }
@@ -179,10 +186,10 @@ export class CameraRig {
 const eye = new THREE.Vector3(), near = new THREE.Vector3(), look = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1);
 const matrix = new THREE.Matrix4(), quat = new THREE.Quaternion(), roll = new THREE.Quaternion(), euler = new THREE.Euler();
 
-/** Longest in-bounds stretch of each major line, smoothed into a gliding path. */
-function buildRoutes(field) {
-  const inside = (p) => beyond(p.x, p.z, CORE) < -50;
-  const routes = [], focus = lonLatToWorld(START.lon, START.lat);
+/** Longest stretch of each major line within the planted land of a region, smoothed into a gliding path. */
+function buildRoutes({ region, patch: field }) {
+  const inside = (p) => region.core(p.x, p.z) < -50;
+  const routes = [], focus = [region.start.x, region.start.z];
   for (const path of field.paths) {
     let best = [], run = [];
     for (const p of path.points) { if (inside(p)) { run.push(p); if (run.length > best.length) best = run; } else run = []; }

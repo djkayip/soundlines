@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { MOST, REGROW } from '../../server/Room.js';
-import { hashSeed } from '../core/prng.js';
 import { clamp, smoothstep } from '../core/math.js';
 import { shared } from '../core/uniforms.js';
 import { DAY_SECONDS } from '../atmosphere/DayCycle.js';
@@ -109,15 +108,17 @@ export class Company extends THREE.Group {
     this.seeds?.list.forEach((s, i) => { s.body.taken = this.held.has(i); if (this.gone.has(i)) this.seeds.vanish(i); else if (s.state === 'collected') this.seeds.grow(i); });
   }
 
-  /** A world has been grown anew, this one's seeds with it. */
-  adopt(seeds) {
+  /** A world has been grown anew, this one's seeds with it. `print` is the same for all in whose world the same things stand, whichever regions they have open. */
+  adopt(seeds, print) {
     this.seeds = seeds;
-    const print = hashSeed(...seeds.list.flatMap((s) => [s.id, Math.round(s.originPos.x), Math.round(s.originPos.z)])) >>> 1;
     seeds.onLoose = (i) => { this.link.send('loose', i); this.mine.told = 0; };
     seeds.onHome = (i) => this.link.send('home', i);
-    if (print === this.print) { const now = performance.now(); this.#learn([...this.gone].filter(([, t]) => t > now).map(([i, t]) => [i, (t - now) / 1000]), [...this.held]); return; }
+    if (print === this.print) return;
     this.print = print; this.gone.clear(); this.held.clear(); this.link.send('world', print);
   }
+
+  /** The seeds of a region have taken their places: which of them others have, and which are gone, is known already. */
+  settle() { const now = performance.now(); if (this.base) this.#learn([...this.gone].filter(([, t]) => t > now).map(([i, t]) => [i, (t - now) / 1000]), [...this.held]); }
 
   /** The visitor has taken in a seed. */
   gathered(i) {

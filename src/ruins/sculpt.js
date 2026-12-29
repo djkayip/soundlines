@@ -62,15 +62,21 @@ const sampler = ({ x0, z0, step, nx, nz, data }) => (x, z) => {
 };
 
 /**
- * @param {{genome, decay, ground, room, voxel:number, tolerance:number, steps?:number[], survey?:{voxel:number, tolerance:number}}} job
+ * @param {{genome, decay, ground, room, voxel:number, tolerance:number, steps?:number[], light?:boolean}} job
  *   `steps`: cells of the coarser drawings, in voxels; `ground` and `room` are height grids in the ruin's frame;
- *   `survey`: how finely the surface is measured for the rest of the world, if not as finely as it is drawn
+ *   `light`: only its coarser drawings are wanted, to be seen from afar, along with `points`, what the rest of the world bumps into
  */
 export function sculpt(job) {
-  const { f, cells, tris, lie } = cut(job), rough = job.survey && cut({ ...job, ...job.survey });
-  const mesh = withLevels(finish(f, cells, tris), job.voxel, job.steps);
-  mesh.points = rough ? touch(rough.cells, rough.tris, lie) : touch(cells, tris, lie);
-  return mesh;
+  const { f, cells, tris, lie } = cut(job), mesh = withLevels(finish(f, cells, tris), job.voxel, job.steps);
+  return job.light ? { ...lighter(mesh), points: touch(cells, tris, lie) } : mesh;
+}
+
+/** The mesh without its finest drawing, and without the vertices that only that one used. */
+function lighter({ position, normal, stone, index, levels }) {
+  const kept = levels.length > 1 ? levels.slice(1) : levels, from = kept[0].start, idx = index.slice(from), at = new Int32Array(position.length / 3).fill(-1), used = [];
+  for (let i = 0; i < idx.length; i++) { const v = idx[i]; if (at[v] < 0) at[v] = used.push(v) - 1; idx[i] = at[v]; }
+  const pick = (a, size) => { const out = new a.constructor(used.length * size); used.forEach((v, i) => { for (let k = 0; k < size; k++) out[i * size + k] = a[v * size + k]; }); return out; };
+  return { position: pick(position, 3), normal: pick(normal, 4), stone: pick(stone, 4), index: idx, levels: kept.map((l) => ({ ...l, start: l.start - from })) };
 }
 
 function cut(job) {

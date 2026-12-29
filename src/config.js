@@ -20,10 +20,24 @@ export const DATUM_M = 20;                     // elevation that maps to y = 0, 
 /** Half-sizes, east-west by north-south. Both are whole numbers of terrain tiles (1,300 m). */
 export const CORE = { x: 3250, z: 1950 };   // detailed, planted region, Wonheung to Gupabal; footprints and elevation in data/ end at its western edge
 export const WORLD = { x: 4550, z: 3250 };  // fine terrain and giant trees continue to here
-/** Where one may fly: half-sizes about (cx, cz). East it takes in Baegundae and the ridge behind it. */
-export const FLY = { x: 7150, z: 5200, cx: 1550, cz: 0 };
+/** Where one may fly: half-sizes about (cx, cz). East it takes in Baegundae and the ridge behind it, south the neighbourhood of Seobuk Hospital. */
+export const FLY = { x: 7150, z: 5950, cx: 1550, cz: 750 };
 export const FAR_HALF = 13000;   // coarse land and mountains beyond: Baegundae is 9.2 km from Wonheung
 export const CELL = 5;           // ground raster cell size
+
+/**
+ * The regions of the open world. Each is planned by itself, always the same way, and is opened when a visitor comes
+ * near and closed when they are gone (src/open/). `land`: its fine ground, [west, north, width, depth] in metres, whole
+ * tiles of 1,300 m that share edges with those next door but never overlap. Planted is either a rectangle `core` about
+ * the middle of the land (half-sizes) or all within `radius` of `middle`. `start`: where one is set down, with an open
+ * view to Bukhansan. `seeds` are numbered from `first`; the relay knows 64 of them in all (SEEDS in server/Room.js).
+ */
+export const REGIONS = [
+  { id: 'valley', ko: '원흥 · 구파발', land: [-WORLD.x, -WORLD.z, WORLD.x * 2, WORLD.z * 2], core: CORE, start: START, seeds: { first: 0, count: 36, home: 7 } },
+  { id: 'seobuk', ko: '서북병원', land: [-650, 3250, 3900, 3900], middle: { lon: 126.9063, lat: 37.6048 }, radius: 1500, start: { lon: 126.9063, lat: 37.6048 }, seeds: { first: 36, count: 14, home: 5 }, places: [{ name: 'Seobuk Hospital', nameKo: '서북병원', lon: 126.9045, lat: 37.6041 }] },
+];
+/** Goes up whenever the same seeds would grow another world: only visitors with the same one share seeds. */
+export const EDITION = 1;
 
 /** World height where smooth valley floor hands over to faceted hill: 49 m above the sea, so the low hills around Wonheung count too. */
 export const FACET_LINE = 44;
@@ -42,9 +56,6 @@ export const RELAY = 'wss://soundlines-relay.unfamiliar-senses-counter.workers.d
 
 /** Whoever is on the relay sees the same forest, ruins and seeds: none can grow others for themselves. With `?alone=1` one still can. */
 export const ONE_WORLD = true;
-
-/** Seeds waiting beside trees: how many, and how many of them near the start. */
-export const SEEDS = { count: 36, home: 7 };
 
 /** What moves the seeds (`seedPhysics.js`), for a mass of 1: metres and seconds. */
 export const SEED_FORCES = {

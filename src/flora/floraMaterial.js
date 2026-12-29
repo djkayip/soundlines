@@ -5,9 +5,6 @@ import { GLSL_ROCK } from './rock.js';
 import { mist } from '../atmosphere/mist.js';
 import { shared } from '../core/uniforms.js';
 
-/** Texels per tree in the forest's data texture, in the order Forest.js writes them. */
-export const TREE_TEXELS = 6;
-
 /*
  * The whole forest is one BatchedMesh, so what differs from tree to tree is read from
  * a small float texture by batch index. A tree keeps its row for life, which is what
@@ -86,7 +83,7 @@ export function createFloraMaterial(trees) {
   const mat = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide, shadowSide: THREE.DoubleSide });
   mat.onBeforeCompile = (sh) => {
     animate(sh, trees);
-    for (const k of ['uFill', 'uLit', 'uGlow', 'uGlowMap']) sh.uniforms[k] = shared[k];
+    for (const k of ['uFill', 'uLit', 'uGlow', 'uGlowMap', 'uGlowAt']) sh.uniforms[k] = shared[k];
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
         attribute vec3 aFront, aBack; attribute vec2 aSt;

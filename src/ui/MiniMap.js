@@ -1,5 +1,5 @@
 import { lonLatToWorld } from '../data/projection.js';
-import { FLY, SUMMIT } from '../config.js';
+import { FLY, REGIONS, SUMMIT } from '../config.js';
 
 const DRAWN = 0.06;               // pixels per metre of the sheet of everything, drawn once at the start
 const SHARP = 0.3, AROUND = 3400; // the same for the sheet of the surroundings, and its width in metres
@@ -20,7 +20,7 @@ export class MiniMap {
     this.canvas = document.createElement('canvas'); this.el.append(this.canvas);
     this.el.onclick = () => { this.wide = !this.wide; this.el.classList.toggle('wide', this.wide); };
     this.wide = false; this.span = NEAR; this.beat = 0; this.drawn = { x: Infinity, z: 0, heading: 0, span: 0, at: 0 };
-    this.hubs = hubs.map((h) => { const [x, z] = lonLatToWorld(h.lon, h.lat); return { x, z, name: h.nameKo ?? h.name, main: h.weight >= 1 }; });
+    this.hubs = [...hubs, ...REGIONS.flatMap((r) => r.places ?? [])].map((h) => { const [x, z] = lonLatToWorld(h.lon, h.lat); return { x, z, name: h.nameKo ?? h.name, main: !(h.weight < 1) }; });
     const [x, z] = lonLatToWorld(SUMMIT.lon, SUMMIT.lat); this.summit = { x, z, name: '백운대' };
     this.box = { x: FLY.cx - FLY.x - 900, z: FLY.cz - FLY.z - 900, w: (FLY.x + 900) * 2, h: (FLY.z + 900) * 2 };
     const { box } = this;

@@ -7,7 +7,7 @@ const STOPS = [
 const RAMP = STOPS.slice(1).map(([t, c], i) => `c = mix(c, ${c}, smoothstep(${STOPS[i][0].toFixed(3)}, ${t.toFixed(3)}, s));`).join('\n');
 
 /** Shared uniforms the function below reads. */
-export const GROUND_UNIFORMS = ['uLightDir', 'uKeyed', 'uGround', 'uShade', 'uFill', 'uGlow', 'uGlowMap'];
+export const GROUND_UNIFORMS = ['uLightDir', 'uKeyed', 'uGround', 'uShade', 'uFill', 'uGlow', 'uGlowMap', 'uGlowAt'];
 
 /**
  * The colour of the valley floor, for the terrain and for the earth drifted against ruins.

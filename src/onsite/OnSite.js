@@ -12,6 +12,7 @@ const SAY = {                      // what the visitor is told, in Korean as the
   seek: '실제 위치를 찾고 있어요.',
   here: '이제 걸으면 이 세계에서도 함께 걸어요. 방향이 어긋나면 화면을 옆으로 밀어 맞추세요. 주변을 살피며 걸어 주세요.',
   vague: (m) => `위치가 아직 흐릿해요 (±${Math.round(m)} m). 하늘이 트인 곳에서 더 잘 맞아요.`,
+  wait: '이곳의 숲을 불러오고 있어요. 잠시만 기다려 주세요.',
   away: '지금 계신 곳은 이 골짜기 밖이라 원흥역에서 시작해요. 걸은 만큼 이곳에서도 움직여요.',
   blind: '위치를 알 수 없어 원흥역에 서 있어요. 휴대폰 설정에서 위치를 허용한 뒤 다시 눌러 주세요.',
   still: '이 기기에는 방향 센서가 없거나 꺼져 있어요. 화면을 밀어 둘러보세요.',
@@ -101,6 +102,10 @@ export class OnSite {
 
   get facing() { return this.heading.facing; }
 
+  /** While the land one is to be set down on is still being worked out. */
+  get waiting() { return !!this.waits; }
+  set waiting(on) { if (on === this.waiting) return; this.waits = on; if (!on) { this.placed = false; this.asked.x = Infinity; } this.#say(on ? 'wait' : this.blind ? 'blind' : this.away ? 'away' : 'here', !on && this.blind); }
+
   /** @returns {boolean}  whether the view has to be set down elsewhere rather than glide there */
   update(dt) {
     const now = performance.now(), { footing, heading, position: p } = this;
@@ -111,7 +116,7 @@ export class OnSite {
       if (!heading.known && now - this.since > 2500 && !this.saidStill && this.what !== 'blind' && this.what !== 'tap') { this.saidStill = true; this.#say('still'); }
       else if (this.what === 'here' && vague && now - this.told > 4000) this.#say('vague', false, footing.accuracy);
       else if (this.what === 'vague' && !vague) this.#say('here');
-      else if (this.note && !this.note.press && this.what !== 'seek' && this.what !== 'vague' && now - this.told > 9000) this.note = null;
+      else if (this.note && !this.note.press && this.what !== 'seek' && this.what !== 'vague' && this.what !== 'wait' && now - this.told > 9000) this.note = null;
     }
     if (!footing.known) return false;
     // The true place may be inside a trunk or a wall of this world: then one is led round it.

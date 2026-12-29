@@ -23,7 +23,7 @@ const LAYERS = [['ruins', 'Ruins'], ['road', 'Roads'], ['rail', 'Metro'], ['wate
 export class HUD {
   constructor({ world, rig, dataset, fixed, onSeed, onWind, onRuins }) {
     this.world = world; this.rig = rig;
-    const species = world.forest.species.filter((s) => !s.layer);
+    const species = world.species.filter((s) => !s.layer);
     const src = dataset.provenance;
     this.el = document.createElement('aside');
     this.el.id = 'hud';
@@ -136,7 +136,7 @@ export class HUD {
     // After a click, hand the keyboard back to the aircraft. Tab focus is left alone.
     this.map.el.addEventListener('pointerup', () => setTimeout(() => this.map.el.blur()));
     this.el.addEventListener('pointerup', () => setTimeout(() => { const f = document.activeElement; if (this.el.contains(f) && !/numeric/.test(f.inputMode)) f.blur(); }));
-    const reseed = (s) => { onSeed(s); this.syncSeed(); };
+    const reseed = async (s) => { this.seedInput.value = s; if (await onSeed(s)) this.syncSeed(); };
     $('.seed:not(.ruin-seed)').onsubmit = (e) => { e.preventDefault(); reseed(parseInt(this.seedInput.value, 10) || 0); this.seedInput.blur(); };
     const random = () => !fixed && reseed(Math.floor(Math.random() * 1e6));
     $('[data-new]').onclick = random;
@@ -150,7 +150,7 @@ export class HUD {
       else if (e.code === 'KeyT') newRuins();
       else if (e.code === 'KeyP') this.play.click();
     });
-    this.#showDecay({ ...DECAY, ...world.ruins.decay }); this.#press('style', world.ruins.style);
+    this.#showDecay({ ...DECAY, ...world.plan.decay }); this.#press('style', world.plan.style); world.onOpen = () => this.syncSeed();
     this.setMode(rig.mode); this.syncSeed();
     if (fixed) { $('fieldset.ruins').disabled = true; for (const el of $('.seed:not(.ruin-seed)').elements) el.disabled = true; }
     this.frames = 0; this.since = performance.now();
@@ -171,13 +171,13 @@ export class HUD {
   #age() { const now = this.#decay(); this.#press('age', Object.keys(DECAY_PRESETS).find((k) => Object.entries(DECAY_PRESETS[k]).every(([n, v]) => Math.abs(now[n] - v) < 0.006))); }
 
   syncSeed() {
-    const { ruins } = this.world, { standing, major, footprints, minArea, minHeight } = ruins.stats;
-    this.seedInput.value = this.world.seed; this.ruinSeed.value = ruins.seed;
-    this.size.value = Math.round(ruins.threshold * 100); this.size.oninput();
+    const { plan } = this.world, { standing, major, footprints, minArea, minHeight } = this.world.placeNear(this.rig.camera.position).ruins.stats;
+    this.seedInput.value = this.world.seed; this.ruinSeed.value = plan.seed;
+    this.size.value = Math.round(plan.threshold * 100); this.size.oninput();
     this.el.querySelector('.ruin-note').textContent = footprints
       ? `${standing} ruins from ${major.toLocaleString('en')} major buildings: over ${Math.round(minArea).toLocaleString('en')} m²${Number.isFinite(minHeight) ? ` or ${Math.round(minHeight)} m tall` : ''}, out of ${footprints.toLocaleString('en')}`
       : `${standing} ruins at procedural sites. No footprints in data/`;
-    this.el.querySelectorAll('[data-count]').forEach((o) => { o.textContent = this.world.forest.countOf(o.dataset.count); });
+    this.el.querySelectorAll('[data-count]').forEach((o) => { o.textContent = this.world.countOf(o.dataset.count); });
   }
 
   update(camera) {
@@ -202,7 +202,7 @@ export class HUD {
     const { x, z } = camera.position, [lon, lat] = worldToLonLat(x, z), f = this.world.field;
     const hub = f.hubs.reduce((a, b) => (Math.hypot(b.x - x, b.z - z) < Math.hypot(a.x - x, a.z - z) ? b : a));
     const [title, sub] = this.place.children;
-    title.textContent = this.rig.mode === 'cinematic' && this.rig.routeName ? this.rig.routeName : `${hub.nameKo ?? hub.name}역 근처`;
+    title.textContent = this.rig.mode === 'cinematic' && this.rig.routeName ? this.rig.routeName : `${hub.nameKo ?? hub.name}${hub.place ? '' : '역'} 근처`;
     sub.textContent = `북위 ${lat.toFixed(4)}°  동경 ${lon.toFixed(4)}°  해발 ${Math.round(f.heightAt(x, z) / VERTICAL + DATUM_M)} m${this.rig.mode === 'fly' ? `  ${Math.round((this.rig.motion.speed * METERS_PER_UNIT * 3.6) / 10) * 10} km/h` : this.rig.mode === 'walk' && this.rig.walk.footing.fixed > 0 && !this.rig.walk.away ? `  오차 ±${Math.round(this.rig.walk.footing.accuracy)} m` : ''}`;
   }
 }

@@ -31,7 +31,7 @@ It starts in flight, 5 m above a road by Wonheung station, facing Bukhansan (in 
 
 URL options: `?seed=77`, `?ruins=3` (ruin seed), `?size=8` (building threshold in percent),
 `?style=inverted|cluster|shell`, `?collapse=60&erosion=65&burial=45&overgrowth=75` (state of the ruins, 0 to 100; these are the defaults),
-`?time=18.3` (hold the clock at that hour), `?mode=fly|cinematic|walk|orbit`, `?route=1&d=900` (start point of the flythrough), `?hud=0` (clean frame for captures),
+`?time=18.3` (hold the clock at that hour), `?mode=fly|cinematic|walk|orbit`, `?start=seobuk` (begin by Seobuk Hospital), `?route=1&d=900` (start point of the flythrough), `?hud=0` (clean frame for captures),
 `?room=friends` (a valley of your own to meet in), `?alone=1` (no other visitors),
 `?perf=1` (frame rate, script time and triangles on screen), `?perf=test` (about a minute of measurements: which part costs this device how much, with the margin of error), `?quality=phone|full` (a touch device gets `phone`: coarser forms far away, fewer pixels, held at an even 30 fps if it cannot reach 60).
 
@@ -52,14 +52,18 @@ building can be followed from new to remnant. Ruins are recut in the background,
 ## How it fits together
 
 - `src/data` loads files from `data/` (see `data/README.md`) or falls back to `ProceduralGeo`.
+- `src/open` makes it an open world. The map is made of regions (`REGIONS` in `config.js`), so far the valley and
+  the neighbourhood of Seobuk Hospital. A worker plans a region when a visitor comes within 4 km of it: ground,
+  tracks, ruins, trees, plants, seeds. All its trees and a light form of its ruins then stand there for the far
+  view; full ruins, small plants and stones exist only near the visitor.
 - `src/terrain/HeightField` splits elevation into a smooth floor and faceted ridges, and answers
   placement queries (height, slope, distance to tracks and water).
 - `src/flora` grows the trees. `TreeGenome` draws a tree's genes from its seed and site;
-  `Forest` turns the most distinct genomes into archetype geometry, draws every tree from its
-  nearest archetype, and deforms each one individually in the vertex shader. The forest is one batch.
+  `ForestPlan` turns the most distinct genomes into archetype geometry, `Forest` draws every tree from its
+  nearest archetype, and deforms each one individually in the vertex shader. The forest of a region is one batch.
   A tree has the same mesh at every distance; mesh density is chosen once, lower on touch devices.
 - `src/ruins/siteSelection` keeps the top 20% of footprints by area or height (`RUINS` in `config.js`,
-  or the panel), then `Ruins` stands the most prominent ones apart from each other and clear of the
+  or the panel), then `RuinPlan` stands the most prominent ones apart from each other and clear of the
   soundlines. A site may shift by up to 64 m to find open ground; sizes are close to the real buildings.
 - `src/ruins/sculpt` turns a building into a ruin. A seed made of the building id and the ruin seed gives
   a genome; one of three forms in `src/ruins/forms` (a pyramid standing on its point, Brutalist cluster towers and
@@ -117,7 +121,7 @@ footprints. Refresh them with `npm run fetch-data`. If you publish the project, 
 shown in the Controls panel: both licences require attribution.
 
 One world unit is one metre. The living world covers the valley from Wonheung through Samsong and
-Jichuk to Gupabal, 6.5 by 3.9 km, with real terrain beyond it as far as Bukhansan.
+Jichuk to Gupabal, 6.5 by 3.9 km, and all within 1.5 km of Seobuk Hospital in Eunpyeong, with real terrain beyond it as far as Bukhansan.
 
 Heights are exaggerated 1.5×, and distant mountains by a further 1.5× (`FAR_LIFT` in `config.js`). At 30 m resolution sharp granite summits are smoothed, so Baegundae
 reads about 802 m instead of 836 m. Remove the data files to use the procedural model, whose peaks,

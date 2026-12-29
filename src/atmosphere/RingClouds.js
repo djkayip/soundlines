@@ -12,16 +12,16 @@ const VARIANTS = 6;
  * through each other.
  */
 export class RingClouds extends THREE.Group {
-  constructor(seed, field) {
+  constructor(seed, field, region) {
     super();
     this.name = 'ringClouds';
-    const rng = new RNG(hashSeed(seed, 'rings'));
+    const rng = new RNG(hashSeed(seed, 'rings', ...region.salt));
     this.material = new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: 0.72, side: THREE.DoubleSide, emissive: C('#dfe8f6'), emissiveIntensity: 0.3 });
     this.material.onBeforeCompile = mist;
     this.items = []; this.stacks = [];
     const roads = field.paths.filter((p) => p.kind === 'road');
     const per = Array.from({ length: VARIANTS }, () => []);
-    for (let i = 0; i < 64; i++) {
+    for (let i = 0; i < region.portion(64) && roads.length; i++) {
       const pts = rng.pick(roads).points, a = pts[rng.int(0, pts.length - 1)];
       const x = a.x + rng.sign() * rng.range(200, 1100), z = a.z + rng.sign() * rng.range(200, 1100), y = rng.range(330, 780), R = rng.range(80, 230);
       const stack = { x, y, z, R, pos: new THREE.Vector3(), axis: new THREE.Quaternion(), gap: 0, seen: true }; this.stacks.push(stack);

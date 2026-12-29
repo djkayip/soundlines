@@ -1,7 +1,7 @@
 import { RNG, hashSeed } from '../core/prng.js';
-import { beyond, clamp } from '../core/math.js';
+import { clamp } from '../core/math.js';
 import { lonLatToWorld } from '../data/projection.js';
-import { CORE, FACET_LINE, METERS_PER_UNIT, RUINS } from '../config.js';
+import { FACET_LINE, METERS_PER_UNIT, RUINS } from '../config.js';
 
 /**
  * @typedef {Object} RuinSite
@@ -17,18 +17,19 @@ import { CORE, FACET_LINE, METERS_PER_UNIT, RUINS } from '../config.js';
  * @property {[number, number][]} outline   real footprint in the local frame, -0.5..0.5 on both axes
  */
 
-const REACH = { x: CORE.x - 130, z: CORE.z - 130 };
+const INSET = 130; // metres that sites keep from the rim of the planted land
 
 /**
  * Candidate sites, most monumental first. Ruins.js walks this list and keeps each
  * site that fits until `limit` ruins stand.
  */
 export function selectSites(buildings, field, { threshold, seed }) {
-  const limit = Math.min(RUINS.maxCount, Math.max(4, Math.round(threshold * 100 * RUINS.perPercent)));
+  const { region } = field, limit = region.portion(Math.min(RUINS.maxCount, Math.max(4, Math.round(threshold * 100 * RUINS.perPercent))));
+  const places = field.hubs.filter((h) => h.place);
   const local = buildings.filter((b) => !RUINS.ignore.includes(b.type)).map((b) => {
     const [x, z] = lonLatToWorld(b.lon, b.lat);
     return { b, x, z };
-  }).filter((c) => beyond(c.x, c.z, REACH) < 0);
+  }).filter((c) => region.core(c.x, c.z) < -INSET);
   if (!local.length) return fallbackSites(field, { limit, seed });
 
   const { major, minArea, minHeight } = filterMajor(local.map((c) => c.b), threshold);
@@ -45,7 +46,8 @@ export function selectSites(buildings, field, { threshold, seed }) {
     // Broad and tall both count; the valley around the stations gets first choice.
     const { b, x, z } = c, near = estate(c), merit = Math.hypot(Math.sqrt(b.area) / 42, b.height / 62) + Math.min(near, 14) * 0.05;
     const hub = Math.max(...field.hubs.map((h) => h.weight * Math.exp(-(((x - h.x) ** 2 + (z - h.z) ** 2) / 900 ** 2))));
-    return { merit: merit * (0.55 + 0.75 * hub), site: fromBuilding(b, x, z, near) };
+    const named = places.some((h) => Math.hypot(x - h.x, z - h.z) < 110) ? 1.6 : 1; // what a region is named after stands first
+    return { merit: merit * named * (0.55 + 0.75 * hub), site: fromBuilding(b, x, z, near) };
   }).sort((a, b) => b.merit - a.merit).map((s) => s.site);
   return { sites, limit, stats: { source: 'footprints', footprints: local.length, major: major.length, minArea, minHeight } };
 }
@@ -98,18 +100,18 @@ function orientedBox(outline) {
 
 /** No footprints: as many sites again, around the station hubs and along the ridge foothills. */
 function fallbackSites(field, { limit, seed }) {
-  const rng = new RNG(hashSeed(seed, 'fallback')), sites = [], hubs = [...field.hubs].sort((a, b) => b.weight - a.weight).slice(0, 5);
+  const { region } = field, rng = new RNG(hashSeed(seed, 'fallback', ...region.salt)), sites = [], hubs = field.hubs.filter((h) => region.core(h.x, h.z) < 1500).sort((a, b) => b.weight - a.weight).slice(0, 5);
   for (let i = 0, tries = 0; i < 800 && tries < 45000; tries++) {
     const foothill = i % 3 === 2; let x, z;
     if (foothill) {
-      x = rng.range(-REACH.x, REACH.x); z = rng.range(-REACH.z, REACH.z);
+      [x, z] = region.anywhere(rng, INSET);
       const y = field.groundAt(x, z);
       if (y < FACET_LINE - 24 || y > FACET_LINE + 1) continue;
     } else {
       const h = hubs[Math.floor(rng.next() ** 1.6 * hubs.length)], a = rng.next() * 6.283, r = rng.range(90, 1300);
       x = h.x + Math.cos(a) * r; z = h.z + Math.sin(a) * r;
     }
-    if (beyond(x, z, REACH) > 0 || !inValley(field, x, z)) continue;
+    if (region.core(x, z) > -INSET || !inValley(field, x, z)) continue;
     // Plain bar, L and stepped plans stand in for surveyed footprints.
     const a = rng.range(-0.2, 0.25), b = rng.range(-0.2, 0.25);
     const outline = rng.pick([
@@ -118,7 +120,7 @@ function fallbackSites(field, { limit, seed }) {
       [[-0.5, -0.5], [a, -0.5], [a, -0.25], [0.5, -0.25], [0.5, 0.5], [b, 0.5], [b, 0.3], [-0.5, 0.3]],
     ]);
     const length = rng.range(70, 165);
-    sites.push({ id: `site-${i}`, name: '', x, z, yaw: rng.range(0, 6.283), length, width: length * rng.range(0.4, 0.7), height: rng.range(36, 86), tower: rng.next(), outline });
+    sites.push({ id: ['site', ...region.salt, i].join('-'), name: '', x, z, yaw: rng.range(0, 6.283), length, width: length * rng.range(0.4, 0.7), height: rng.range(36, 86), tower: rng.next(), outline });
     i++;
   }
   return { sites, limit, stats: { source: 'procedural', footprints: 0, major: sites.length, minArea: null, minHeight: null } };

@@ -1,13 +1,10 @@
 import * as THREE from 'three';
-import { CORE, SEEDS, START, SUMMIT } from '../config.js';
-import { RNG, hashSeed } from '../core/prng.js';
-import { beyond, clamp, lerp, smoothstep } from '../core/math.js';
+import { SEEDS as SLOTS } from '../../server/Room.js';
+import { clamp, lerp, smoothstep } from '../core/math.js';
 import { C } from '../core/color.js';
 import { quality } from '../core/quality.js';
 import { shared } from '../core/uniforms.js';
 import { mist } from '../atmosphere/mist.js';
-import { lonLatToWorld } from '../data/projection.js';
-import { signature } from '../flora/Forest.js';
 import { Motes } from './Motes.js';
 import { seedGeometry } from './seedGeometry.js';
 import { NOSE, seedBody, stepSeeds } from './seedPhysics.js';
@@ -36,14 +33,15 @@ const GOLDEN = 2.39996;
 export class SeedSystem extends THREE.Group {
   /**
    * @param {(x:number, z:number, y:number)=>number} surface  top of whatever lies below y: ground or masonry
+   * @param {() => object[]} trees  all that stand just now
    * @param {Set<string>} gathered  ids already collected in this world; added to here
    */
-  constructor({ seed, trees, field, ruins, surface, gathered = new Set() }) {
+  constructor({ field, surface, trees, gathered = new Set() }) {
     super();
-    this.name = 'seeds'; this.field = field; this.trees = trees; this.surface = surface ?? ((x, z) => field.heightAt(x, z)); this.gathered = gathered;
-    /** @type {Seed[]} */
-    this.list = this.#scatter(seed, trees, ruins);
-    const g = seedGeometry(), n = Math.max(1, this.list.length), each = (size) => new THREE.InstancedBufferAttribute(new Float32Array(n * size), size).setUsage(THREE.DynamicDrawUsage);
+    this.name = 'seeds'; this.field = field; this.trees = trees; this.surface = surface; this.gathered = gathered;
+    /** @type {Seed[]}  by their numbers, the same for everyone; those of regions that are not open are missing, so go through it with forEach, filter and the like, which leave gaps out */
+    this.list = [];
+    const g = seedGeometry(), n = SLOTS, each = (size) => new THREE.InstancedBufferAttribute(new Float32Array(n * size), size).setUsage(THREE.DynamicDrawUsage);
     g.setAttribute('aTone', each(3)); g.setAttribute('aLife', each(3));
     this.pods = new THREE.InstancedMesh(g, podMaterial(), n);
     this.pods.instanceMatrix.setUsage(THREE.DynamicDrawUsage); this.pods.frustumCulled = false; this.pods.count = 0;
@@ -54,50 +52,22 @@ export class SeedSystem extends THREE.Group {
     this.add(this.pods, this.motes);
   }
 
-  /** Some within the first view from Wonheung, the others spread over the valley, each species with its share. */
-  #scatter(seed, trees, ruins) {
-    const rng = new RNG(hashSeed(seed, 'seeds')), [ox, oz] = lonLatToWorld(START.lon, START.lat), [sx, sz] = lonLatToWorld(SUMMIT.lon, SUMMIT.lat), aim = Math.atan2(sz - oz, sx - ox);
-    const hosts = trees.filter((t) => !t.inRuin && !t.species.arcade && t.height > 14 && t.height < 220 && t.site.track < 75 && beyond(t.site.x, t.site.z, CORE) < -60);
-    for (let i = hosts.length - 1; i > 0; i--) { const k = rng.int(0, i); [hosts[i], hosts[k]] = [hosts[k], hosts[i]]; }
-    const near = hosts.filter(({ site: s }) => { const d = Math.hypot(s.x - ox, s.z - oz), off = Math.atan2(s.z - oz, s.x - ox) - aim; return d > 110 && d < 900 && Math.abs(Math.atan2(Math.sin(off), Math.cos(off))) < 0.75; });
-    const found = [], kinds = new Map(), kindsMost = Math.ceil(SEEDS.count / new Set(hosts.map((t) => t.species.id)).size * 1.4);
-    const sow = (from, until, gap) => { for (const t of from) {
-      if (found.length >= until) return;
-      const kind = t.species.id;
-      if ((kinds.get(kind) ?? 0) >= kindsMost || found.some((s) => s.tree === t || Math.hypot(s.at.x - t.site.x, s.at.z - t.site.z) < gap)) continue;
-      const at = this.#beside(t, trees, ruins, rng);
-      if (at) { found.push({ tree: t, at }); kinds.set(kind, (kinds.get(kind) ?? 0) + 1); }
-    } };
-    sow(near, SEEDS.home, 120);
-    for (const gap of [520, 420, 320, 200]) sow(hosts, SEEDS.count, gap);
-    return found.map(({ tree: t, at }, i) => {
-      const id = `${seed}-${i}`, color = signature(t), tone = C(color, 0.8), peak = Math.max(tone.r, tone.g, tone.b);
+  /** The seeds of a region take their places; `places` from scatterSeeds(). */
+  sow(places) {
+    for (const { slot, at: [x, y, z], ground, phase, size, spin, ...p } of places) {
+      const at = new THREE.Vector3(x, y, z), tone = C(p.color, 0.8), peak = Math.max(tone.r, tone.g, tone.b);
       for (const k of ['r', 'g', 'b']) tone[k] = Math.max(tone[k], peak * 0.04);
       tone.multiplyScalar(Math.min(1, 0.34 / (tone.r * 0.25 + tone.g * 0.6 + tone.b * 0.15))); // pale ones must not dazzle
-      const phase = rng.next() * 6.283, size = rng.range(5, 6.4), spin = rng.range(0.25, 0.5) * rng.sign(), body = seedBody(at, phase > 3.1 ? 1 : -1, spin, size * 0.6, this.field.heightAt(at.x, at.z));
-      return {
-        id, speciesId: t.species.id, color, parent: { seed: t.genome.seed, genes: t.genome.genes, x: t.site.x, z: t.site.z }, originPos: at, position: body.at, body,
-        state: this.gathered.has(id) ? 'collected' : 'idle',
-        tone, size, phase, breath: t.period,
-      };
-    });
+      const body = seedBody(at, phase > 3.1 ? 1 : -1, spin, size * 0.6, ground);
+      this.list[slot] = { ...p, originPos: at, position: body.at, body, state: this.gathered.has(p.id) ? 'collected' : 'idle', tone, size, phase };
+    }
   }
 
-  /** An open spot near a tree and within sight of a track, clear of crowns and masonry. */
-  #beside(tree, trees, ruins, rng) {
-    const f = this.field, { x: tx, z: tz } = tree.site;
-    for (let tries = 0; tries < 40; tries++) {
-      const angle = rng.next() * 6.283, away = tree.foot + rng.range(8, 30), x = tx + Math.cos(angle) * away, z = tz + Math.sin(angle) * away, track = f.distToTrack(x, z);
-      if (track < 6 || track > 60 + tries || ruins.blocked(x, z, 9) || ruins.roofed(x, z, 18, 5)) continue;
-      if (trees.some((t) => { const dx = t.position.x - x, dz = t.position.z - z, r = Math.max(t.foot + 6, Math.min(24, t.sphere.radius * 0.6)); return dx * dx + dz * dz < r * r; })) continue;
-      const ground = Math.max(f.heightAt(x, z), f.heightAt(x + 4, z), f.heightAt(x - 4, z), f.heightAt(x, z + 4), f.heightAt(x, z - 4));
-      return new THREE.Vector3(x, ground + rng.range(7, 9.5), z);
-    }
-    return null;
-  }
+  /** The seeds of a region that is closed go with it. */
+  clear({ first, count }) { for (let i = first; i < first + count; i++) { if (this.list[i]?.body.loose) this.onHome?.(i); delete this.list[i]; } }
 
   /** Light each waiting seed sheds on the ground after dark, for GlowField. */
-  pools() { return this.list.map((s) => ({ x: s.originPos.x, z: s.originPos.z, reach: 24, color: s.tone, phase: s.phase / 6.283, period: s.breath, strength: s.state === 'idle' ? 0.5 : 0 })); }
+  pools() { return Array.from({ length: SLOTS }, (_, i) => { const s = this.list[i]; return s ? { x: s.originPos.x, z: s.originPos.z, reach: 24, color: s.tone, phase: s.phase / 6.283, period: s.breath, strength: s.state === 'idle' ? 0.5 : 0 } : { x: 0, z: 0, reach: 24, color: PEARL, phase: 0, period: 5, strength: 0 }; }); }
 
   update(dt, time, camera) {
     const { eye, motes, pods } = this, ripple = shared.uRipple.value;
@@ -110,7 +80,7 @@ export class SeedSystem extends THREE.Group {
     camera.matrixWorld.extractBasis(eye.right, eye.up, eye.ahead); eye.ahead.negate(); eye.span = 1 / camera.projectionMatrix.elements[0]; eye.sight = Math.max(eye.span, 1 / camera.projectionMatrix.elements[5]); // an upright phone sees farther up than aside
     frustum.setFromProjectionMatrix(view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     if (dt > 0) {
-      for (const { state, body } of this.list) if (state === 'attracting' && !body.led && (body.look = (body.look ?? 0) - dt) <= 0) { body.look = 0.5; body.trees = this.around(body.at, 90); }
+      this.list.forEach(({ state, body }) => { if (state === 'attracting' && !body.led && (body.look = (body.look ?? 0) - dt) <= 0) { body.look = 0.5; body.trees = this.around(body.at, 90); } });
       stepSeeds(this.list.filter((s) => s.state !== 'collected' && !s.body.led).map((s) => s.body), dt, { from: eye.from, eye: eye.position, ahead: eye.ahead, up: eye.up, going, span: eye.span, sight: eye.sight }, { time, around: this.around, wind: shared.uWind.value, floor: this.surface });
     }
     pole.copy(eye.position).addScaledVector(eye.ahead, NOSE);
@@ -155,7 +125,7 @@ export class SeedSystem extends THREE.Group {
   }
 
   /** Trees a loose seed has to go round, within so many metres of a place. */
-  around = ({ x, z }, reach) => { return this.trees.filter((t) => Math.hypot(t.position.x - x, t.position.z - z) < t.foot + reach).map((t) => ({ x: t.position.x, z: t.position.z, r: t.foot, top: t.position.y + t.height })); }
+  around = ({ x, z }, reach) => { return this.trees().filter((t) => Math.hypot(t.position.x - x, t.position.z - z) < t.foot + reach).map((t) => ({ x: t.position.x, z: t.position.z, r: t.foot, top: t.position.y + t.height })); }
 
   #gather(s, i) {
     s.state = 'collected'; this.gathered.add(s.id); this.#burst(s, this.eye, going);
@@ -166,7 +136,7 @@ export class SeedSystem extends THREE.Group {
   /** Another visitor has taken it in: the same bloom of sparks, before their craft. */
   taken(i, { at, facing, velocity }) {
     const s = this.list[i], right = new THREE.Vector3(1, 0, 0).applyQuaternion(facing), up = new THREE.Vector3(0, 1, 0).applyQuaternion(facing), ahead = new THREE.Vector3(0, 0, -1).applyQuaternion(facing);
-    if (s.state === 'collected') return;
+    if (!s || s.state === 'collected') return;
     s.position.copy(at).addScaledVector(ahead, NOSE); this.#burst(s, { right, up, ahead }, velocity, 1.9); this.vanish(i); // larger, as it is seen from outside and from farther off
   }
 

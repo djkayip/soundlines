@@ -94,9 +94,12 @@ export function addLevels(mesh, geometry) {
   return { geometryId, levels: geometry.userData.levels.map((l) => ({ start: (start + l.start) * bytes, count: l.count, stray: l.stray })) };
 }
 
+/** For an attribute's onUpload: nothing changes any more, so the copy the graphics card holds is enough. */
+export function drop() { this.array = null; }
+
 /** Prepare a filled batch for drawList(): no culling of its own, and no copy kept of what the graphics card holds. */
 export function sealed(mesh) {
-  const drop = function () { this.array = null; }, size = Math.ceil(Math.sqrt(mesh.instanceCount * 2)); // room for as many commands as items
+  const size = Math.ceil(Math.sqrt(mesh.instanceCount * 2)); // room for as many commands as items
   mesh.frustumCulled = mesh.perObjectFrustumCulled = mesh.sortObjects = false;
   mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e4); // or three would work it out from the copies dropped here
   mesh._indirectTexture.dispose();

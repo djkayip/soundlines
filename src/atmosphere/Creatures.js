@@ -3,31 +3,29 @@ import { RNG, hashSeed } from '../core/prng.js';
 import { C } from '../core/color.js';
 import { mist } from './mist.js';
 import { shared } from '../core/uniforms.js';
-import { CORE, START } from '../config.js';
-import { lonLatToWorld } from '../data/projection.js';
 
-const PODS = 124, POD = 4, HOME = 16, COUNT = PODS * POD;
+const PODS = 124, POD = 4, HOME = 16; // in the valley; a smaller region has its share
 const LENGTH = 5.4;             // of the modelled body, without its tail ribbons
 const SIZE = [5.6, 8];          // body length in metres, the size of the visitor's own craft
 const SPEED = [12, 26];         // well below the visitor's cruise
 const HEIGHT = [12, 110];       // most keep low
 const FAR = 2600;                // beyond this a glider is a pixel or two in the haze
-const LOW = [9, 42];            // HOME pods keep to the first view of a visit, from Wonheung towards Bukhansan
+const LOW = [9, 42];            // HOME pods keep to the first view of a visit, towards Bukhansan
 
 /** Whale-bodied gliders with ribbon wings, in small pods on closed splines over the valley. At 7 to 8 m they give the trees and ruins their scale. */
 export class Creatures extends THREE.InstancedMesh {
   /** @param {(x:number, z:number) => number} surface  top of whatever stands here, ruins included */
-  constructor(seed, field, surface = (x, z) => field.heightAt(x, z)) {
-    const rng = new RNG(hashSeed(seed, 'creatures')), geometry = gliderGeometry(), phase = new Float32Array(COUNT);
+  constructor(seed, field, region, surface) {
+    const PODS_HERE = region.portion(PODS), HOME_HERE = region.portion(HOME), COUNT = PODS_HERE * POD, rng = new RNG(hashSeed(seed, 'creatures', ...region.salt)), geometry = gliderGeometry(), phase = new Float32Array(COUNT);
     for (let i = 0; i < COUNT; i++) phase[i] = rng.next() * 6.28;
     geometry.setAttribute('aPhase', new THREE.InstancedBufferAttribute(phase.slice(), 1));
     super(geometry, gliderMaterial(), COUNT);
     this.name = 'creatures';
     this.frustumCulled = false;
-    const [ox, oz] = lonLatToWorld(START.lon, START.lat), roads = field.paths.filter((p) => p.kind === 'road'), close = roads.map((p) => ({ points: p.points.filter((q) => Math.hypot(q.x - ox - 560, q.z - oz + 20) < 330) })).filter((p) => p.points.length), near = close.length ? close : roads;
+    const ox = region.start.x + region.view.x * 560, oz = region.start.z + region.view.z * 560, roads = field.paths.filter((p) => p.kind === 'road'), close = roads.map((p) => ({ points: p.points.filter((q) => Math.hypot(q.x - ox, q.z - oz) < 330) })).filter((p) => p.points.length), near = close.length ? close : roads;
     this.phases = phase; this.aPhase = geometry.attributes.aPhase;
-    this.flights = Array.from({ length: PODS }, (_, n) => {
-      const { curve, length } = route(rng, n < HOME ? near : roads, surface, n < HOME ? LOW : HEIGHT), speed = rng.range(...SPEED), offset = rng.next(), way = new Float32Array(curve.getSpacedPoints(Math.ceil(length / 6)).flatMap((q) => [q.x, q.y, q.z])); // a point every 6 m: far quicker to look up than the curve
+    this.flights = Array.from({ length: PODS_HERE }, (_, n) => {
+      const { curve, length } = route(rng, n < HOME_HERE ? near : roads, surface, n < HOME_HERE ? LOW : HEIGHT, region), speed = rng.range(...SPEED), offset = rng.next(), way = new Float32Array(curve.getSpacedPoints(Math.ceil(length / 6)).flatMap((q) => [q.x, q.y, q.z])); // a point every 6 m: far quicker to look up than the curve
       // The others follow the leader, a little behind and to alternate sides.
       return Array.from({ length: POD }, (_, k) => ({ way, length, speed, offset: offset - (k * rng.range(12, 19)) / length, side: k ? (k % 2 ? 1 : -1) * rng.range(9, 16) : 0, scale: (k ? rng.range(SIZE[0], SIZE[1] * 0.9) : SIZE[1]) / LENGTH }));
     }).flat();
@@ -66,11 +64,11 @@ const frustum = new THREE.Frustum(), view = new THREE.Matrix4(), ball = new THRE
 const dummy = new THREE.Object3D(), p = new THREE.Vector3(), ahead = new THREE.Vector3(), far = new THREE.Vector3(), beside = new THREE.Vector3();
 
 /** A closed path near a road that stays clear of ridges and ruins. */
-function route(rng, roads, surface, height) {
+function route(rng, roads, surface, height, region) {
   let best = null;
   for (let tries = 0; tries < 16; tries++) {
     const pts = rng.pick(roads).points, c = pts[rng.int(0, pts.length - 1)];
-    const cx = THREE.MathUtils.clamp(c.x, -CORE.x + 160, CORE.x - 160) + rng.bell() * 90, cz = THREE.MathUtils.clamp(c.z, -CORE.z + 160, CORE.z - 160) + rng.bell() * 90;
+    const near = region.into(c.x, c.z, 160), cx = near[0] + rng.bell() * 90, cz = near[1] + rng.bell() * 90;
     const n = rng.int(5, 8), R = rng.range(110, 340), way = rng.sign(), a0 = rng.next() * 6.28;
     const knots = Array.from({ length: n }, (_, i) => {
       const a = a0 + (way * i / n) * Math.PI * 2, r = R * rng.range(0.6, 1.3), x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r;

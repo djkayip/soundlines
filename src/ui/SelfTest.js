@@ -13,13 +13,13 @@ const ROUNDS = 4, TOGETHER = 4, FRAMES = 2; // rounds over all cases; frames dra
  * spread between rounds (±) tells how far to trust the figure.
  */
 export async function selfTest({ renderer, world, post, camera, quality, setRatio }) {
-  const el = Object.assign(document.createElement('div'), { id: 'perf', className: 'test' }), gl = renderer.getContext(), pixel = new Uint8Array(4), { scene, forest } = world, { target, bloom } = post;
+  const el = Object.assign(document.createElement('div'), { id: 'perf', className: 'test' }), gl = renderer.getContext(), pixel = new Uint8Array(4), { scene } = world, { target, bloom } = post;
   document.body.append(el); document.body.classList.add('bare');
-  const parts = scene.children.filter((o) => o.name && o.visible), { stray } = quality, { samples } = target, { type } = target.texture, blur = bloom.from;
+  const parts = [...new Set(scene.children.filter((o) => o.name && o.visible).map((o) => o.name))].map((name) => [name, scene.children.filter((o) => o.name === name && o.visible)]), { stray } = quality, { samples } = target, { type } = target.texture, blur = bloom.from;
   const remake = (o, type) => { target.samples = o; target.texture.type = type; target.dispose(); };
   const without = (...gone) => [() => gone.forEach((o) => { o.visible = false; }), () => gone.forEach((o) => { o.visible = true; })];
   let effects = true, speck = false, shadows = true;
-  for (const hook of ['onBeforeRender', 'onBeforeShadow']) {
+  for (const { forest } of world.places.values()) for (const hook of ['onBeforeRender', 'onBeforeShadow']) {
     const list = forest.mesh[hook];
     forest.mesh[hook] = function (...a) { list.apply(this, a); if (speck) this._multiDrawCounts.fill(3, 0, this._multiDrawCount); };
   }
@@ -33,8 +33,8 @@ export async function selfTest({ renderer, world, post, camera, quality, setRati
     'no new shadows': [() => { shadows = false; }, () => { shadows = true; }],
     'no bloom': [() => { bloom.from = () => {}; }, () => { bloom.from = blur; }],
     'no bloom or grade': [() => { effects = false; }, () => { effects = true; }],
-    ...Object.fromEntries(parts.map((o) => [`no ${o.name}`, without(o)])),
-    'nothing but effects': without(...parts),
+    ...Object.fromEntries(parts.map(([name, same]) => [`no ${name}`, without(...same)])),
+    'nothing but effects': without(...parts.flatMap(([, same]) => same)),
   };
   const draw = () => {
     world.update(1e-4, camera, 1e-4); world.castLight(renderer); renderer.shadowMap.needsUpdate = shadows;

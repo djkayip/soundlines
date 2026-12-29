@@ -1,40 +1,49 @@
 import * as THREE from 'three';
-import { FOG_DENSITY, WORLD } from './config.js';
-import { beyond, clamp, smoothstep } from './core/math.js';
+import { EDITION, FOG_DENSITY, RUINS } from './config.js';
+import { clamp, smoothstep } from './core/math.js';
+import { hashSeed } from './core/prng.js';
 import { quality } from './core/quality.js';
 import { shared } from './core/uniforms.js';
-import { HeightField } from './terrain/HeightField.js';
-import { Terrain } from './terrain/Terrain.js';
-import { Soundlines } from './terrain/Soundlines.js';
-import { Rocks } from './terrain/Rocks.js';
-import { Ruins } from './ruins/Ruins.js';
-import { Forest, within } from './flora/Forest.js';
-import { Undergrowth } from './flora/Undergrowth.js';
+import { FarLand } from './terrain/FarLand.js';
+import { Land } from './terrain/Land.js';
+import { Horizon } from './terrain/Terrain.js';
+import { DECAY } from './ruins/decay.js';
+import { Quarry } from './ruins/Quarry.js';
+import { within } from './flora/Forest.js';
+import { createSpecies } from './flora/species/index.js';
 import { DayCycle } from './atmosphere/DayCycle.js';
 import { GlowField } from './atmosphere/GlowField.js';
 import { SkyDome } from './atmosphere/SkyDome.js';
-import { RingClouds } from './atmosphere/RingClouds.js';
-import { WindStreams } from './atmosphere/WindStreams.js';
-import { Creatures } from './atmosphere/Creatures.js';
+import { Pollen } from './atmosphere/WindStreams.js';
 import { SeedSystem } from './seeds/SeedSystem.js';
 import { Company } from './company/Company.js';
+import { Place } from './open/Place.js';
+import { regionAt, regions } from './open/Region.js';
+import { Surveyor } from './open/Surveyor.js';
 
 const SHADOW_HALF = 200;
+const OPEN = 4000, CLOSE = 5200; // metres from its planted land at which a region is opened: the haze still hides it then; and closed again
 
-/** Scene assembly. Geography is built once, ruins per threshold and ruin seed, everything alive per seed. */
+/**
+ * An open world: regions (config.js) lie side by side, and those round the visitor are open. Each is worked out by itself in a
+ * worker (src/open/), always the same way, and then stands there whole, for it is the trees and ruins far off that one flies
+ * towards. What is seen only near by, the small plants, the stones and the full form of ruins, is there only round the visitor.
+ */
 export class World {
-  constructor(dataset) {
-    this.buildings = dataset.buildings;
+  constructor() {
     this.scene = new THREE.Scene();
     this.scene.fog = new THREE.FogExp2(0xffffff, FOG_DENSITY);
-    this.field = new HeightField(dataset);
-    this.terrain = new Terrain(this.field);
-    this.lines = new Soundlines(this.field);
-    this.scene.add(still(this.terrain), still(this.lines));
+    /** @type {Map<string, Place>} */
+    this.places = new Map();
+    this.quarry = new Quarry(); this.surveyor = new Surveyor(this.quarry);
+    this.species = createSpecies();
+    this.plan = { threshold: RUINS.threshold, seed: 1, style: 'mixed', decay: { ...DECAY } }; // of the ruins
+    this.todo = [];            // what is still to be put up, a step a frame
+    this.trees = [];           // all that stand just now
     this.visibility = new Map();
     this.gathered = new Set(); // ids of the seeds collected in this visit, in whichever world
     this.harvest = 0;          // and how many: new ones grow back while others are here
-    this.time = 0;
+    this.time = 0; this.beat = 0; this.turn = 0; this.eye = new THREE.Vector3();
 
     this.sun = new THREE.DirectionalLight(0xffffff, 1); // the moon too, after dark
     this.sun.castShadow = true;
@@ -46,37 +55,128 @@ export class World {
     this.glow = new GlowField();
     this.cycle = new DayCycle({ light: this.sun, hemisphere, fog: this.scene.fog });
     this.company = new Company(this); // other visitors
-    this.company.onMove = (slot, at, strength) => { if (!this.poolsStale) this.glow.move(this.treePools + this.seeds.list.length + slot, at.x, at.z, strength); };
+    this.company.onMove = (slot, at, strength) => { if (!this.poolsStale) this.glow.move(this.treePools + this.seedPools + slot, at.x, at.z, strength); };
     this.cycle.common = () => this.company.hour;
-    this.scene.add(still(this.company));
+    this.pollen = new Pollen();
+    this.scene.add(still(this.company), still(this.pollen));
   }
 
+  /** What each layer shows, by name, in all open regions. */
+  #show(place) { for (const [layer, on] of this.visibility) this.#set(place, layer, on); }
+
   /**
-   * Raise the ruins, off the main thread. The old ones stay up until the new ones are
-   * ready. The living layers grow around them, so follow with regenerate(). Resolves to
-   * false if a later call has overtaken this one.
+   * Opens a region: has it worked out, and puts it up. Before the first picture that is done in one go, later a step a
+   * frame. @param {(text:string) => void} [say]  what is being done
    */
-  async raiseRuins(options = {}, onProgress) {
-    const turn = (this.turn = (this.turn ?? 0) + 1), { threshold, seed, style, decay } = this.plan ?? {};
-    this.plan = { threshold, seed, style, ...options, decay: { ...decay, ...options.decay } };
-    const ruins = new Ruins(this.buildings, this.field, { ...this.plan, detail: quality.detail });
-    const stands = await ruins.raise((n, of) => { if (turn === this.turn) onProgress?.(n, of); return turn === this.turn; });
-    if (!stands || turn !== this.turn) { ruins.dispose(); return false; }
-    if (this.ruins) { this.scene.remove(this.ruins); this.ruins.dispose(); }
-    this.ruins = ruins;
-    this.scene.add(still(ruins));
+  async open(region, say = () => {}) {
+    const place = new Place(region), { turn } = this; let life;
+    const cuts = await this.surveyor.run(this.#job(region, true), {
+      onPart: (name, part) => {
+        if (turn !== this.turn) return false;
+        if (name === 'far') { const { tiles, ...data } = part; this.far = data; this.field = new Land(new FarLand(data)); this.horizon = still(new Horizon(this.field.far, tiles)); this.scene.add(this.horizon); } else if (name === 'land') { say('Uncovering ruins'); this.#later(() => { place.settle(part); this.places.set(region.id, place); this.#lay(); this.#show(place); }); } else life = part;
+      },
+      onProgress: (n, of) => { say(n < of ? `Uncovering ruins, ${n} of ${of}` : 'Growing trees'); return turn === this.turn; },
+    });
+    if (!cuts || turn !== this.turn) { this.#later(() => this.#close(place)); return false; } // the world was grown anew meanwhile
+    await this.#furnish(place, life, cuts);
     return true;
   }
 
+  #job(region, land) { return { id: region.id, seed: this.seed, ruins: this.plan, detail: quality.detail, land, far: this.far ?? null }; }
+
+  /** Puts up what lives in a region, in the place of what stood there before. */
+  #furnish(place, life, cuts) {
+    const { region } = place, surface = (x, z) => this.surfaceAt(x, z, 1e4);
+    for (const { name, make } of place.furnish({ seed: this.seed, life, ...cuts, decay: this.plan.decay, quarry: this.quarry, surface, onChange: () => { this.poolsStale = true; } })) {
+      this.#later(() => {
+        if (place.closed) return;
+        if (place[name]) { place[name].removeFromParent(); place[name].dispose(); }
+        this.scene.add(still(place[name] = make()));
+        if (name === 'forest') this.#count();
+        this.#show(place);
+      });
+    }
+    return this.#later(() => { if (place.closed) return; this.seeds.clear(region.seeds); this.seeds.sow(life.seeds); this.company.settle(); place.whole = true; this.poolsStale = true; this.onOpen?.(place); });
+  }
+
+  /** The ground has changed: the far land makes room for the regions that are open, and no more. */
+  #lay() { this.field.patches = new Map([...this.places].map(([id, p]) => [id, p.patch])); for (const { region, terrain, lines } of this.places.values()) if (!terrain.parent) this.scene.add(still(terrain), still(lines)); this.horizon.around([...this.places.values()].map((p) => p.region)); }
+
+  #count() { this.trees = [...this.places.values()].flatMap((p) => p.forest?.trees ?? []); this.poolsStale = true; }
+
+  #close(place) {
+    place.closed = true; if (this.places.get(place.region.id) !== place) { if (place.terrain) place.dispose(); return; }
+    this.places.delete(place.region.id); this.#lay(); this.seeds.clear(place.region.seeds); place.dispose(); this.#count();
+  }
+
+  /** A step of work. While pictures are being drawn there is one in each. Resolves when it is done. */
+  #later(run) { if (!this.running) { run(); return Promise.resolve(); } return new Promise((done) => { this.todo.push(() => { run(); done(); }); }); }
+
+  /**
+   * Another world: other seeds, or ruins kept differently. What stands stays until the new is worked out. Resolves to false
+   * if a later call has overtaken this one.
+   */
+  async remake({ seed = this.seed, ruins = {} } = {}, onProgress) {
+    const turn = (this.turn = (this.turn ?? 0) + 1), first = !this.seeds, before = JSON.stringify(this.plan);
+    this.seed = seed; this.plan = { ...this.plan, ...ruins, decay: { ...this.plan.decay, ...ruins.decay } };
+    const same = !first && before === JSON.stringify(this.plan) && !this.recut; this.recut = !same && !first; // while other ruins are still being cut, what stands is no guide
+    if (!first) this.busy = true; // nothing is opened meanwhile
+    try {
+      for (const place of [...this.places.values()].filter((p) => p.whole).sort((a, b) => a.away(this.eye) - b.away(this.eye))) {
+        let life;
+        const cuts = await this.surveyor.run(this.#job(place.region, false), { known: same ? place.points : undefined, onPart: (name, part) => { if (turn !== this.turn) return false; if (name === 'life') life = part; }, onProgress: (n, of) => { onProgress?.(n, of); return turn === this.turn; } });
+        if (!cuts || turn !== this.turn) return false;
+        await this.#furnish(place, life, cuts);
+      }
+      if (turn === this.turn) this.recut = false;
+    } finally { if (turn === this.turn) this.busy = false; }
+    if (first || seed !== this.sky.seed) { if (this.sky) { this.scene.remove(this.sky); this.sky.geometry.dispose(); this.sky.material.dispose(); } this.sky = still(Object.assign(new SkyDome(seed), { seed })); this.scene.add(this.sky); }
+    if (first) {
+      this.seeds = new SeedSystem({ gathered: this.gathered, trees: () => this.trees, field: { heightAt: (x, z) => this.field.heightAt(x, z) }, surface: (x, z, y) => this.surfaceAt(x, z, y) });
+      this.seeds.onMove = (i, at, strength) => { if (!this.poolsStale) this.glow.move(this.treePools + i, at.x, at.z, strength); }; // its light goes with it
+      this.seeds.onCollect = (s, i) => { this.harvest++; this.company.gathered(i); this.onCollect?.(s); };
+      this.scene.add(still(this.seeds));
+    }
+    this.company.adopt(this.seeds, hashSeed(EDITION, this.seed, JSON.stringify(this.plan)) >>> 1); // which of the visitors share this world
+    return true;
+  }
+
+  /** Opens and closes regions as the visitor moves, one at a time, and has near ruins cut in full. */
+  #roam(at) {
+    for (const p of this.places.values()) p.ruins?.approach(at);
+    if (this.busy || this.opening) return;
+    for (const p of this.places.values()) if (p.whole && p.away(at) > CLOSE && regionAt(at.x, at.z) !== p.region) { this.#close(p); return; }
+    const shut = regions.filter((r) => !this.places.has(r.id)), next = shut.includes(this.called) ? this.called : shut.map((r) => [r.core(at.x, at.z), r]).filter(([away]) => away < OPEN).sort((a, b) => a[0] - b[0])[0]?.[1];
+    if (!next) return;
+    this.opening = this.open(next).catch((err) => { console.error(err); this.failed = next; }).finally(() => { this.opening = null; if (this.called === next) this.called = null; });
+  }
+
+  /** Whether one can be set down here. If the region is not open yet, it will be next. */
+  readyAt(x, z) {
+    const region = regionAt(x, z);
+    if (!region || this.places.get(region.id)?.whole || this.failed === region) return true;
+    this.called = region; return false;
+  }
+
+  /** Everything seen near by is put in place at once, for the first picture. */
+  async arrive({ position }, say) {
+    await Promise.all([...this.places.values()].map((p) => p.ruins?.approach(position, (n, of) => { say?.(`Uncovering ruins near by, ${n} of ${of}`); })));
+    for (const p of this.places.values()) { p.undergrowth?.update({ position }, Infinity); p.rocks?.update({ position }, Infinity); }
+  }
+
+  placeAt(x, z) { const r = regionAt(x, z); return r && this.places.get(r.id); }
+  /** The open region that one is in or nearest to. */
+  placeNear(at) { let best = null; for (const p of this.places.values()) if (!best || p.away(at) < best.away(at)) best = p; return best; }
+
   /** What a camera must stay above: terrain, or solid masonry standing on it. */
-  surfaceAt(x, z, y) { return Math.max(this.field.heightAt(x, z), this.ruins.solidAt(x, z, y, solid).over); }
+  surfaceAt(x, z, y) { const p = this.placeAt(x, z), ground = this.field.heightAt(x, z); return p ? Math.max(ground, p.solidAt(x, z, y, solid).over) : ground; }
 
   /** What a camera at height `y` must stay below: the underside of a wing, or nothing. */
-  soffitAt(x, z, y) { return this.ruins.solidAt(x, z, y, solid).under; }
+  soffitAt(x, z, y) { return this.placeAt(x, z)?.solidAt(x, z, y, solid).under ?? Infinity; }
 
   /** Everything tall enough to block a view: centre, radius and top. */
   landmarks() {
-    return [...this.forest.trees.filter((t) => t.sphere.radius > 14).map(({ sphere: { center: c, radius: r } }) => ({ x: c.x, z: c.z, r: r * 0.7, top: c.y + r * 0.8 })), ...this.ruins.list.map((r) => ({ x: r.x, z: r.z, r: r.reach, top: r.ground + r.genome.H }))];
+    return [...this.trees.filter((t) => t.sphere.radius > 14).map(({ sphere: { center: c, radius: r } }) => ({ x: c.x, z: c.z, r: r * 0.7, top: c.y + r * 0.8 })), ...[...this.places.values()].flatMap((p) => p.ruins?.list ?? []).map((r) => ({ x: r.x, z: r.z, r: r.reach, top: r.ground + r.tall }))];
   }
 
   /**
@@ -84,8 +184,8 @@ export class World {
    * nearer to `near`, so that one is not led to and fro.
    */
   openAt(x, z, near = { x, z }) {
-    const trees = this.forest.trees.filter((t) => Math.hypot(t.position.x - x, t.position.z - z) < t.foot + 90 && t.stem?.length);
-    const shut = (px, pz) => trees.some((t) => Math.hypot(t.position.x - px, t.position.z - pz) < t.foot + 3 && within(t.stem, px, pz, 2, t.species.arcade)) || (beyond(px, pz, WORLD) < -20 && this.ruins.blocked(px, pz, 2));
+    const trees = this.trees.filter((t) => Math.hypot(t.position.x - x, t.position.z - z) < t.foot + 90 && t.stem?.length);
+    const shut = (px, pz) => trees.some((t) => Math.hypot(t.position.x - px, t.position.z - pz) < t.foot + 3 && within(t.stem, px, pz, 2, t.species.arcade)) || (this.placeAt(px, pz)?.ruins?.occupied.blocked(px, pz, 2) ?? false);
     if (!shut(x, z)) return { x, z };
     let best = { x, z }, least = Infinity;
     for (let r = 2; r < 260 && r < least; r *= r < 20 ? 1.25 : 1.12) for (let i = 0, n = r < 20 ? 24 : 48; i < n; i++) { // out of the widest trunk too
@@ -95,57 +195,47 @@ export class World {
     return best;
   }
 
-  regenerate(seed = this.seed) {
-    for (const o of [this.forest, this.undergrowth, this.rocks, this.rings, this.wind, this.creatures, this.seeds, this.sky]) {
-      if (!o) continue;
-      this.scene.remove(o);
-      o.dispose ? o.dispose() : (o.geometry.dispose(), o.material.dispose());
-    }
-    this.seed = seed;
-    this.forest = new Forest(this.field, seed, this.ruins, quality.detail);
-    this.forest.onChange = () => { this.poolsStale = true; };
-    this.poolsStale = true;
-    this.undergrowth = new Undergrowth(this.field, this.forest.trees, seed, this.ruins);
-    this.rocks = new Rocks(this.field, seed, this.ruins);
-    this.sky = new SkyDome(seed);
-    this.rings = new RingClouds(seed, this.field);
-    this.wind = new WindStreams(seed, this.forest.trees, this.field, (x, z) => this.surfaceAt(x, z, 1e4));
-    this.creatures = new Creatures(seed, this.field, (x, z) => this.surfaceAt(x, z, 1e4));
-    this.seeds = new SeedSystem({ seed, trees: this.forest.trees, field: this.field, ruins: this.ruins, gathered: this.gathered, surface: (x, z, y) => this.surfaceAt(x, z, y) });
-    this.seeds.onMove = (i, at, strength) => { if (!this.poolsStale) this.glow.move(this.treePools + i, at.x, at.z, strength); }; // its light goes with it
-    this.seeds.onCollect = (s, i) => { this.harvest++; this.company.gathered(i); this.onCollect?.(s); };
-    this.company.adopt(this.seeds);
-    this.scene.add(this.sky, this.forest, this.undergrowth, this.rocks, this.rings, this.wind, this.creatures, this.seeds);
-    for (const layer of [this.sky, this.forest, this.undergrowth, this.rocks, this.rings, this.wind, this.creatures, this.seeds]) still(layer);
-    for (const [layer, on] of this.visibility) this.setLayer(layer, on);
-  }
-
   /** Call each frame before the scene: asks for new shadows, and draws the light the trees cast. */
   castLight(renderer) {
-    const beat = this.beat = (this.beat ?? -1) + 1;
+    const beat = this.lit = (this.lit ?? -1) + 1;
     renderer.shadowMap.needsUpdate = true;
-    if (this.poolsStale) { const trees = this.forest.pools(); this.treePools = trees.length; const loose = [...this.seeds.pools(), ...this.company.pools()]; this.glow.setPools([...trees, ...loose]); this.glow.loosen(trees.length, loose.length); this.poolsStale = false; } else if (beat % quality.glowEvery) return;
-    this.glow.render(renderer);
+    if (this.poolsStale) { const trees = [...this.places.values()].flatMap((p) => p.forest?.pools() ?? []), seeds = this.seeds.pools(), loose = [...seeds, ...this.company.pools()]; this.treePools = trees.length; this.seedPools = seeds.length; this.glow.setPools([...trees, ...loose]); this.glow.loosen(trees.length, loose.length); this.poolsStale = false; } else if (beat % quality.glowEvery) return;
+    this.glow.render(renderer, this.eye);
   }
 
   setLayer(layer, on) {
     this.visibility.set(layer, on);
-    const target = { ...this.lines.kinds, mountains: this.terrain.mountains, undergrowth: this.undergrowth, rings: this.rings, wind: this.wind, creatures: this.creatures, seeds: this.seeds, company: this.company }[layer];
-    if (layer === 'ruins') { this.ruins.visible = this.undergrowth.terraces.visible = on; this.forest.setVisible('ruins', on); } else if (target) target.visible = on; else this.forest.setVisible(layer, on);
+    for (const place of this.places.values()) this.#set(place, layer, on);
+    if (layer === 'seeds' || layer === 'company') this[layer].visible = on;
+    if (layer === 'wind') this.pollen.visible = on;
+    if (layer === 'mountains') this.horizon.mountains.visible = on;
   }
+
+  #set(p, layer, on) {
+    if (layer === 'ruins') { if (p.ruins) p.ruins.visible = on; if (p.undergrowth) p.undergrowth.terraces.visible = on; p.forest?.setVisible('ruins', on); return; }
+    const target = { ...p.lines?.kinds, mountains: p.terrain?.mountains, undergrowth: p.undergrowth, rings: p.rings, wind: p.wind, creatures: p.creatures };
+    if (layer in target) { if (target[layer]) target[layer].visible = on; } else p.forest?.setVisible(layer, on);
+  }
+
+  countOf(layer) { return this.trees.filter((t) => t.layer === layer).length; }
+  /** Trees drawn in the last picture, and the commands that took. */
+  get drawn() { let trees = 0, commands = 0; for (const { forest } of this.places.values()) if (forest) { trees += forest.drawn; commands += forest.commands; } return { trees, commands }; }
 
   /** @param {number} elapsed  real seconds since the last frame; `dt` is capped for animation  @param {number} boost  how far in turbo the visitor is, 0..1 */
   update(dt, camera, elapsed = dt, boost = 0) {
     camera.updateMatrixWorld(); // the layers below choose what to draw from it
+    this.eye.copy(camera.position);
+    if (this.running) { this.todo.shift()?.(); if (++this.beat % 20 === 0) this.#roam(this.eye); }
     const all = this.company.time, gap = all === null ? dt : all - this.time; // gliders and trees move alike for everyone
     this.time += Math.abs(gap) > 1.5 && dt > 0 ? gap : clamp(gap, dt * 0.7, dt * 1.3);
     this.cycle.update(elapsed);
-    this.rings.material.emissive.copy(this.cycle.ring);
     shared.uTime.value = this.time;
-    this.undergrowth.update(camera); this.rocks.update(camera);
-    this.rings.update(this.time, camera);
-    this.wind.update(dt, camera);
-    this.creatures.update(this.time, camera);
+    for (const { undergrowth, rocks, rings, wind, creatures } of this.places.values()) {
+      undergrowth?.update(camera); rocks?.update(camera);
+      if (rings) { rings.material.emissive.copy(this.cycle.ring); rings.update(this.time, camera); }
+      wind?.update(dt, camera); creatures?.update(this.time, camera);
+    }
+    this.pollen.update(dt);
     this.company.lead(dt);
     this.seeds.update(dt, this.time, camera);
     this.company.update(dt, camera, boost);
@@ -157,8 +247,7 @@ export class World {
     // The shadow box grows as the view opens up from the air.
     const half = SHADOW_HALF * (1 + 2.2 * smoothstep(30, 220, height)), box = this.sun.shadow.camera;
     if (Math.abs(half - box.right) > 4) { box.left = box.bottom = -half; box.right = box.top = half; box.updateProjectionMatrix(); }
-    this.forest.fog = this.lines.fog = shared.uFogDensity.value;
-    this.terrain.update(camera);
+    for (const p of this.places.values()) { if (p.forest) p.forest.fog = shared.uFogDensity.value; p.lines.fog = shared.uFogDensity.value; p.terrain.update(camera); }
 
     // It rides ahead of the camera, snapped to texels to stop shimmer.
     camera.getWorldDirection(fwd).setY(0).normalize();

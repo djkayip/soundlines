@@ -1,11 +1,9 @@
 import * as THREE from 'three';
 import { RNG, hashSeed } from '../core/prng.js';
-import { beyond, clamp } from '../core/math.js';
 import { Turns } from '../core/drawList.js';
 import { quality } from '../core/quality.js';
 import { shared } from '../core/uniforms.js';
-import { CORE, START, WIND_DIR } from '../config.js';
-import { lonLatToWorld } from '../data/projection.js';
+import { WIND_DIR } from '../config.js';
 
 const STREAMS = 104, FLOCKS = 116, PER = 460, POLLEN = 1400;
 const RUNNERS = 330, RUN = 300, HOME = 18;     // low flocks, streaks in each, and how many start near the first view
@@ -23,35 +21,35 @@ const SIGHT = 1600;  // where flocks have faded away
  */
 export class WindStreams extends THREE.Group {
   /** @param {(x:number, z:number) => number} surface  top of whatever stands here */
-  constructor(seed, trees, field, surface) {
+  constructor(seed, trees, field, region, surface) {
     super();
     this.name = 'windStreams';
-    const rng = new RNG(hashSeed(seed, 'wind'));
+    const rng = new RNG(hashSeed(seed, 'wind', ...region.salt)), streams = region.portion(STREAMS), flocks = region.portion(FLOCKS), runners = region.portion(RUNNERS), onTracks = region.portion(ON_TRACKS), home = region.portion(HOME);
     const drift = { heads: [], rand: [], per: PER }, run = { heads: [], rand: [], per: RUN }; // `heads`: one line per flock; `rand`: four numbers per streak
     const streaks = ({ rand, per }) => { for (let i = 0; i < per; i++) rand.push(rng.next(), rng.next(), Math.sqrt(rng.next()), rng.next()); };
-    const hosts = trees.filter((t) => t.site.track < 130 && t.height > 25 && t.height < 130);
-    for (let s = 0; s < STREAMS; s++) {
+    const hosts = trees.filter((t) => t.track < 130 && t.height > 25 && t.height < 130);
+    for (let s = 0; s < streams; s++) {
       const t = hosts.length ? rng.pick(hosts) : null, phase = rng.next() * 6.28;
       const y = t ? t.position.y + t.sphere.radius * rng.range(0.6, 1.5) : 40;
       drift.heads.push([t ? t.position.x : 0, y, t ? t.position.z : 0, phase + 1]); streaks(drift);
     }
     const tracks = field.paths.filter((p) => p.kind !== 'water');
-    for (let s = 0; s < FLOCKS && tracks.length; s++) {
-      const q = rng.pick(rng.pick(tracks).points), x = clamp(q.x, -CORE.x, CORE.x), z = clamp(q.z, -CORE.z, CORE.z), phase = rng.next() * 6.28;
+    for (let s = 0; s < flocks && tracks.length; s++) {
+      const q = rng.pick(rng.pick(tracks).points), [x, z] = region.into(q.x, q.z), phase = rng.next() * 6.28;
       // Clear of most of what stands along the way, yet low enough to pass at eye level.
       const tops = Array.from({ length: 23 }, (_, i) => surface(x + WIND_DIR[0] * (i / 22 - 0.5) * TRAVEL, z + WIND_DIR[1] * (i / 22 - 0.5) * TRAVEL)).sort((a, b) => a - b);
       const y = tops[17] + rng.range(14, 46);
       drift.heads.push([x, y, z, phase + 11]); streaks(drift);
     }
-    const ways = new Float32Array(RUNNERS * KNOTS * 4), inside = (q) => beyond(q.x, q.z, CORE) < 160, [ox, oz] = lonLatToWorld(START.lon, START.lat);
+    const ways = new Float32Array(runners * KNOTS * 4), inside = (q) => region.core(q.x, q.z) < 160, ox = region.start.x + region.view.x * 560, oz = region.start.z + region.view.z * 560;
     const launch = (s, way) => {
       way.forEach((q, i) => ways.set([q.x, field.heightAt(q.x, q.z), q.z, 0], (s * KNOTS + i) * 4));
       const phase = rng.next(), height = 3 + 11 * rng.next() ** 1.6, aside = rng.sign() * rng.range(2, 13);
       run.heads.push([aside, height, phase, 100 + s]); streaks(run);
     };
-    for (let s = 0, tries = 0; s < RUNNERS && tries < 26000; tries++) {
-      if (s >= ON_TRACKS || !tracks.length || tries > 13000) {
-        let x = rng.range(-CORE.x, CORE.x), z = rng.range(-CORE.z, CORE.z), a = rng.next() * 6.28, bend = rng.bell() * 0.05;
+    for (let s = 0, tries = 0; s < runners && tries < 26000; tries++) {
+      if (s >= onTracks || !tracks.length || tries > 13000) {
+        let [x, z] = region.anywhere(rng), a = rng.next() * 6.28, bend = rng.bell() * 0.05;
         const line = [];
         for (let i = 0; i < KNOTS; i++) { line.push({ x, z }); x += Math.cos(a) * 15; z += Math.sin(a) * 15; a += bend; }
         if (!line.every((q) => inside(q) && surface(q.x, q.z) < field.heightAt(q.x, q.z) + 2)) continue; // not through a ruin
@@ -61,28 +59,19 @@ export class WindStreams extends THREE.Group {
       const points = rng.pick(tracks).points, span = (KNOTS - 1) * STRIDE, from = rng.int(0, points.length - 1), way = [], back = rng.chance(0.5);
       if (from + span >= points.length) continue;
       const mid = points[from + (span >> 1)];
-      if (!inside(mid) || (s < HOME && tries < 3000 && Math.hypot(mid.x - ox - 560, mid.z - oz + 20) > 520)) continue;
+      if (!inside(mid) || (s < home && tries < 3000 && Math.hypot(mid.x - ox, mid.z - oz) > 520)) continue;
       for (let i = 0; i < KNOTS; i++) way.push(points[from + (back ? KNOTS - 1 - i : i) * STRIDE]);
       if (way.some((q, i) => i && q.distanceTo(way[i - 1]) > STRIDE * 5 * 1.6)) continue; // the track left the map and came back
       launch(s++, way);
     }
-    const origin = new Float32Array(POLLEN * 4), rand = new Float32Array(POLLEN * 4);
-    for (let i = 0; i < POLLEN; i++) {
-      origin.set([rng.range(0, 240), rng.range(0, 70), rng.range(0, 240), 0], i * 4);
-      rand.set([rng.next(), rng.next(), rng.next(), rng.next()], i * 4);
-    }
     this.ways = ways; this.phase = { value: 0 };
-    const wayMap = floats(ways, KNOTS, RUNNERS);
+    const wayMap = floats(ways, KNOTS, runners);
     this.flocks = [drift, run].filter((f) => f.heads.length).map(({ heads, rand, per }) => {
       const list = new Float32Array(heads.length * 8), roster = new Turns(list, 2, heads.length, THREE.RGBAFormat, THREE.FloatType); // the flocks in view: where, and which row of `rand`
       const mesh = new THREE.Mesh(card(), streakMaterial('FLOCK', { uPhase: this.phase, uWays: { value: wayMap }, uRoster: { value: roster.next() }, uRand: { value: floats(Float32Array.from(rand), per, heads.length) }, uPer: { value: Math.round(per * quality.streaks) } }));
       return { mesh, heads, list, roster };
     });
-    const g = card();
-    g.setAttribute('aOrigin', new THREE.InstancedBufferAttribute(origin, 4)); g.setAttribute('aRand', new THREE.InstancedBufferAttribute(rand, 4));
-    g.instanceCount = Math.round(POLLEN * quality.streaks);
-    this.motes = new THREE.Mesh(g, streakMaterial('POLLEN_MOTES', { uPhase: this.phase }));
-    for (const mesh of [...this.flocks.map((f) => f.mesh), this.motes]) { mesh.frustumCulled = false; mesh.renderOrder = 4; this.add(mesh); }
+    for (const { mesh } of this.flocks) { mesh.frustumCulled = false; mesh.renderOrder = 4; this.add(mesh); }
   }
 
   /** Where a flock is just now, as its shader has it. */
@@ -114,8 +103,24 @@ export class WindStreams extends THREE.Group {
 
   dispose() {
     for (const { roster } of this.flocks) roster.dispose();
-    for (const { geometry, material } of [...this.flocks.map((f) => f.mesh), this.motes]) { for (const k of ['uWays', 'uRand']) material.uniforms[k]?.value.dispose(); geometry.dispose(); material.dispose(); }
+    for (const { mesh: { geometry, material } } of this.flocks) { for (const k of ['uWays', 'uRand']) material.uniforms[k]?.value.dispose(); geometry.dispose(); material.dispose(); }
   }
+}
+
+/** A box of motes that wraps around the camera, wherever that is. */
+export class Pollen extends THREE.Mesh {
+  constructor() {
+    const rng = new RNG(1400), origin = new Float32Array(POLLEN * 4), rand = new Float32Array(POLLEN * 4), g = card(), phase = { value: 0 };
+    for (let i = 0; i < POLLEN; i++) {
+      origin.set([rng.range(0, 240), rng.range(0, 70), rng.range(0, 240), 0], i * 4);
+      rand.set([rng.next(), rng.next(), rng.next(), rng.next()], i * 4);
+    }
+    g.setAttribute('aOrigin', new THREE.InstancedBufferAttribute(origin, 4)); g.setAttribute('aRand', new THREE.InstancedBufferAttribute(rand, 4));
+    g.instanceCount = Math.round(POLLEN * quality.streaks);
+    super(g, streakMaterial('POLLEN_MOTES', { uPhase: phase }));
+    this.name = 'pollen'; this.phase = phase; this.frustumCulled = false; this.renderOrder = 4;
+  }
+  update(dt) { this.phase.value += dt * (0.25 + shared.uWind.value * 1.1); }
 }
 const frustum = new THREE.Frustum(), view = new THREE.Matrix4(), ball = new THREE.Sphere(new THREE.Vector3(), 125);
 
