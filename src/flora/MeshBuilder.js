@@ -15,8 +15,9 @@ const SOLID = 0.88; // no sheet may lose more of its area than this leaves, or d
  * Accumulates coloured sheets, lathes and strings into one BufferGeometry with the
  * attributes the flora shader needs: aFront/aBack colours for the two sides of a
  * surface, aSt brush coordinates, aFlex = (height 0..1, tip flexibility 0..1) and
- * aHinge = (pivot xyz, tier + tilt in radians) for parts that rock on a joint, or
- * (swelling, sinking, winding, PRESSED) for a body that sinks into itself.
+ * aHinge = (pivot xyz, tier + tilt in radians) for parts that rock on a joint,
+ * (swelling, sinking, winding, PRESSED) for a body that sinks into itself, or
+ * (way to where a band draws shut, -(1 + number of the band + 0.8 if it folds in)) for a lattice.
  */
 export class MeshBuilder {
   constructor() {
@@ -272,7 +273,7 @@ export class MeshBuilder {
     let height = 1e-3, radius = 0;
     for (let i = 0; i < this.count; i++) {
       height = Math.max(height, this.pos[i * 3 + 1]);
-      radius = Math.max(radius, Math.hypot(this.pos[i * 3], this.pos[i * 3 + 2]) * (this.hinges[i * 4 + 3] === PRESSED ? 1 + this.hinges[i * 4] : 1)); // at its widest
+      radius = Math.max(radius, Math.hypot(this.pos[i * 3], this.pos[i * 3 + 2]) * (this.hinges[i * 4 + 3] === PRESSED ? 1 + this.hinges[i * 4] : this.hinges[i * 4 + 3] < 0 ? 1.25 : 1)); // at its widest
     }
     return { points: this.pos, hinges: this.hinges, height, radius };
   }

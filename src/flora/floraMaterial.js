@@ -35,10 +35,25 @@ float floraTorsion(){ return aGene.x * high + aMotion.x * windy() * sin(now() * 
 // parts that rock clear of each other stay clear, however the tree bends, twists and breathes.
 /** Sinking climbs the body a little behind the root. x: how far it has got at height h; y: the sum of that from the root up, so no part ever parts from the next. */
 vec2 floraPress(float h){ float a = now() * .95 + aGene.z; return vec2(.5 + .5 * sin(a - h * 1.5), .5 * h + (cos(a - h * 1.5) - cos(a)) / 3.); }
+bool isLattice(){ return aHinge.w < -.5; }
+/** Lattice: every band draws shut to two wires, or opens wide, out of step with its neighbours. */
+vec3 latticeSlide(vec3 p){
+  float s = sin(now() * .55 - floor(-aHinge.w - .99) * 1.9 + aGene.z);
+  return p + aHinge.xyz * (.97 * smoothstep(.1, .85, s) - .55 * smoothstep(.1, .85, -s));
+}
+/** Then a swelling and a waist climb it, its breadth and depth trade places, and the long sides fold in: box, star, box. */
+vec3 latticeForm(vec3 p, float h){
+  float t = now(), ph = aGene.z, free = smoothstep(0., .2, h), q = .15 * sin(t * .33 + h * 2. + ph * .7) * free;
+  float fold = smoothstep(-.3, .85, sin(t * .42 - h * 3.6 + ph * 1.3)) * free;
+  p.xz *= (1. + .25 * sin(t * .5 - h * 4.6 + ph) * free) * (fract(-aHinge.w) > .4 ? 1. - .72 * fold : 1. + .05 * fold);
+  p.x *= 1. + q; p.z *= 1. - q;
+  return p;
+}
 bool isPressed(){ return aHinge.w > .1 && aHinge.w < .5; }
 vec3 floraDeform(vec3 p){
   float h = high, h2 = h * h, ph = aGene.z, air = windy();
   if (isPressed()) { p.xz *= 1. + aHinge.x * squeeze; p.y *= sunk; }
+  if (isLattice()) p = latticeForm(latticeSlide(p), h);
   if (aHinge.w > .5) { // discs, stems and caps
     p = aHinge.xyz + rocked * (p - aHinge.xyz);
     p.y += h * 1.5 * sin(now() * .55 - h * 3.2 + ph * 1.7); // the stack breathes
@@ -70,6 +85,7 @@ const LOAD = /* glsl */`#include <batching_vertex>
   aGene = treeData(treeId, 0); aMotion = treeData(treeId, 4); aTempo = treeData(treeId, 5).z;
   high = aFlex.x;
   if (aHinge.w > .5) { rocked = floraRock(); high *= max(0., (aHinge.y + (rocked * (position - aHinge.xyz)).y) / max(position.y, .01)); }
+  if (isLattice()) high *= latticeSlide(position).y / max(position.y, .01);
   torsion = floraTorsion(); squeeze = 0.; sunk = 1.;
   if (isPressed()) { vec2 pressed = floraPress(high); squeeze = pressed.x; torsion += aHinge.z * pressed.y; sunk = 1. - aHinge.y * (high > .001 ? pressed.y / high : squeeze); }`;
 
@@ -88,21 +104,21 @@ export function createFloraMaterial(trees) {
       .replace('#include <common>', `#include <common>
         attribute vec3 aFront, aBack; attribute vec2 aSt;
         centroid varying vec3 vFrontC, vBackC; varying vec2 vSt; varying vec2 vLife; varying vec3 vPlace, vPlaceN;
-        varying vec4 vStyle, vSignature; varying vec2 vRhythm; varying vec3 vBody; ${PARS}`)
+        varying vec4 vStyle, vSignature; varying vec3 vRhythm; varying vec3 vBody; ${PARS}`)
       .replace('#include <batching_vertex>', LOAD)
       .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = floraTwist(aHinge.w > .5 ? rocked * normal : normal, torsion);')
       .replace('#include <begin_vertex>', `vec3 transformed = floraDeform(position);
         vec4 tint = treeData(treeId, 1);
         vFrontC = mix(aFront * tint.rgb, vec3(1.02, .95, .98), tint.w);
         vBackC = mix(aBack * tint.rgb, vec3(1.02, .95, .98), tint.w); vSt = aSt * treeData(treeId, 5).w; vLife = aFlex;
-        vSignature = treeData(treeId, 2); vStyle = treeData(treeId, 3); vRhythm = treeData(treeId, 5).xy;
+        vSignature = treeData(treeId, 2); vStyle = treeData(treeId, 3); vRhythm = vec3(treeData(treeId, 5).xy, isLattice() ? 1. : 0.); // z: flat sides, which turn as they fold
         vec3 grown = vec3(length(treeMatrix[0].xyz), length(treeMatrix[1].xyz), 0.); // its size, to turn the mesh's units into metres
         vBody = vStyle.w < 2.5 ? vec3(aSt * (grown.x + grown.y) * .5, 0.) : (position - aHinge.xyz) * grown.xyx;
         vPlace = (treeMatrix * vec4(transformed, 1.)).xyz; vPlaceN = mat3(treeMatrix) * objectNormal;`);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
         centroid varying vec3 vFrontC, vBackC; varying vec2 vSt; varying vec2 vLife; varying vec3 vPlace, vPlaceN;
-        varying vec4 vStyle, vSignature; varying vec2 vRhythm; varying vec3 vBody; // style: streak, backlight, pigment, kind of marks
+        varying vec4 vStyle, vSignature; varying vec3 vRhythm; varying vec3 vBody; // style: streak, backlight, pigment, kind of marks
         uniform float uLit, uTime, uFill, uGlow; ${GLSL_GLOW}
         float fHash(vec2 p){ vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
         float fNoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f);
@@ -122,6 +138,8 @@ export function createFloraMaterial(trees) {
           diffuseColor.rgb *= max(.4, 1. + mark.x);
           diffuseColor.rgb = mix(diffuseColor.rgb, max(diffuseColor.rgb, 0.) * 1.25 + vec3(.2, .17, .18), min(1., inlay) * .55);
         }`)
+      .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
+        if (vRhythm.z > .5) normal = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition)));`)
       .replace('#include <opaque_fragment>', `
         #if NUM_DIR_LIGHTS > 0
           float through = max(-dot(normal, directionalLights[0].direction), 0.);
@@ -134,9 +152,9 @@ export function createFloraMaterial(trees) {
           vec3 pig = max(diffuseColor.rgb, 0.); float lum = dot(pig, vec3(.3, .5, .2));
           vec3 own = max(mix(vec3(lum), pig, 1.65), 0.) * mix(vec3(1.), vSignature.rgb, .5);
           float beat = glowBeat(uTime, vRhythm.x - vLife.x * .14, vRhythm.y), rim = pow(1. - abs(dot(normal, normalize(vViewPosition))), 2.);
-          outgoingLight += own * uGlow * vSignature.w * beat * (1. + .8 * inlay) * (.26 + .62 * vLife.x * vLife.x + .5 * vLife.y + .95 * rim);
+          outgoingLight += own * uGlow * vSignature.w * beat * (1. + .8 * inlay) * (.26 + .62 * vLife.x * vLife.x + .5 * vLife.y + .95 * rim + (vRhythm.z > .5 && !gl_FrontFacing ? .85 : 0.)); // a lattice is lit from within
           // Light arriving from neighbours, on the side that faces them.
-          vec3 out3 = normalize(vPlaceN) * (gl_FrontFacing ? 1. : -1.);
+          vec3 out3 = vRhythm.z > .5 ? normalize(cross(dFdx(vPlace), dFdy(vPlace))) : normalize(vPlaceN) * (gl_FrontFacing ? 1. : -1.);
           outgoingLight += (pig + .12) * glowLight(vPlace + vec3(out3.x, 0., out3.z) * 15., out3) * uGlow * .5 * (1. - .55 * vLife.x);
         }
         #include <opaque_fragment>`);

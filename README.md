@@ -111,7 +111,7 @@ The relay passes on positions, colours and which seeds are gone. It asks for no 
 
 Extend `TreeSpecies` in `src/flora/species/`, define `genes`, `suitability(site)` and
 `build(genes, rng, detail, mb)`, set `motion` (twist, pulse, coil, sweep) so it moves in its own way, then
-add it to `species/index.js`. Planting, batching, wind, shadows, night glow (in the species' `swatch` colour) and the HUD toggle follow from that. Call
+add it to `species/index.js`. With `late = true` it is planted after everything else on free ground (numbers in `LATE`, `ForestPlan.js`), and nothing that stood before moves. Planting, batching, wind, shadows, night glow (in the species' `swatch` colour) and the HUD toggle follow from that. Call
 `mb.rock(pivot, tier, tilt)` before a part to make it rock on its own joint, as the disc trees do.
 
 ## Terrain data

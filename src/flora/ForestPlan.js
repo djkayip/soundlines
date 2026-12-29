@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { RNG, hashSeed } from '../core/prng.js';
 import { Noise2D } from '../core/noise.js';
 import { C } from '../core/color.js';
-import { clamp, smoothstep } from '../core/math.js';
+import { clamp, lerp, smoothstep } from '../core/math.js';
 import { WIND_DIR } from '../config.js';
 import { TreeGenome } from './TreeGenome.js';
 import { MeshBuilder, PRESSED } from './MeshBuilder.js';
@@ -36,6 +36,8 @@ const GIANT_FORMS = { colossus: 2, giant: 3 }; // different meshes per species; 
 const GIANT_SPECIES = { disc: 1.4, brush: 1.2, frond: 1, spindle: 0.7, cap: 0.4 };
 const DISC_COURTS = 74;       // stacked-disc trees placed around the stations before the rest
 const WAIST = 1.2;            // metres above the ground at which someone on foot meets a tree
+/** Species that joined later (`late`) stand only where the others left room, so that nothing that stood before has to move. Numbers as above. */
+const LATE = [['giant', 5, 150], ['great', 24, 26], ['grown', 150, 15], ['sapling', 180, 4]], LATE_TALL = [215, 330];
 const HEADROOM = 24;          // a crown may reach over a track only above this height
 const INSET = 110;            // metres that trees keep from the rim of the planted land
 const WIND_YAW = Math.atan2(-WIND_DIR[1], WIND_DIR[0]);
@@ -54,8 +56,40 @@ export class ForestPlan {
     this.species = createSpecies();
     this.trees = []; this.forms = [];
     this.#plant(seed);
-    for (const sp of this.species) this.#realise(sp, this.trees.filter((t) => t.species === sp), this.forms);
+    for (const sp of this.species) if (!sp.late) this.#realise(sp, this.trees.filter((t) => t.species === sp), this.forms);
     this.trees = this.trees.filter((t) => t.form !== undefined);
+    this.trees.forEach(rhythm);
+  }
+
+  /**
+   * Species that came to this world later, planted once everything else stands, the seeds too: from random
+   * numbers of their own, on free ground, a few of them where a visit begins.
+   * @param {{at:number[]}[]} seeds  what they must keep clear of
+   */
+  join(seed, seeds) {
+    const f = this.field, { region } = f, { taken, claim, nearRuin, tooTall, planted, tree } = this.ground, { x: ox, z: oz } = region.start, aim = region.view.yaw;
+    for (const sp of this.species.filter((s) => s.late)) {
+      const rng = new RNG(hashSeed(seed, 'late', sp.id, ...region.salt)), mine = [], towers = [];
+      for (const [stage, share, room] of LATE) for (let n = 0, tries = 0, most = region.portion(share); n < most && tries < most * 260; tries++) {
+        const first = n < 3 && (stage === 'great' || stage === 'grown'), a = aim + rng.sign() * rng.range(0.2, 0.62), d = rng.range(170, 620); // the first of these stand in the first view
+        const [x, z] = first ? [ox + Math.cos(a) * d, oz + Math.sin(a) * d] : region.anywhere(rng, INSET), big = stage === 'giant', tall = big ? lerp(...LATE_TALL, rng.next()) : 0;
+        const track = f.distToTrack(x, z);
+        if (!planted(x, z) || f.isMountain(x, z) || f.distToWater(x, z) < 10 || track < (stage === 'sapling' ? 9 : 22) || (track > 260 && rng.chance(0.8)) || taken(x, z, big ? 40 : room) || this.ruins.blocked(x, z, 12)) continue;
+        const site = this.site(x, z);
+        if (site.slope > 0.45 || tooTall(x, z, site.y + (tall || (stage === 'great' ? 170 : 70)))) continue;
+        if (big && (Math.hypot(x - ox, z - oz) < tall * 1.4 || towers.some((o) => Math.hypot(o.x - x, o.z - z) < 700))) continue;
+        const keep = big ? 60 : stage === 'great' ? 34 : stage === 'grown' ? 24 : 12;
+        if (seeds.some((s) => Math.hypot(s.at[0] - x, s.at[2] - z) < keep) || this.trees.some((t) => Math.hypot(t.position.x - x, t.position.z - z) < t.foot + room * 0.5) || (big && nearRuin(x, z, 30))) continue;
+        const t = tree(sp, site, stage, rng.next() * Math.PI * 2, this.trees.length + mine.length), { tall: range, scale } = STATURE[stage];
+        if (range) t.tall = tall || lerp(...range, rng.next() ** 1.5); else t.size = lerp(...scale, 0.25 + 0.75 * rng.next());
+        if (big) towers.push(site);
+        if (stage !== 'sapling') claim(x, z, big ? 40 : room);
+        mine.push(t); n++;
+      }
+      this.#realise(sp, mine, this.forms);
+      for (const t of mine) if (t.form !== undefined) { rhythm(t); this.trees.push(t); }
+    }
+    return this;
   }
 
   site(x, z, groveNoise = 0) {
@@ -70,7 +104,7 @@ export class ForestPlan {
     // Trees stand in the planted land; a few, and giants, in the ring of open land around it, clear of what a region planned earlier may have at the border.
     const planted = (x, z) => region.core(x, z) < -INSET, ring = () => [rng.range(region.x0 + 150, region.x0 + region.w - 150), rng.range(region.z0 + 150, region.z0 + region.d - 150)];
     const groves = this.species.map((sp) => new Noise2D(hashSeed(seed, 'grove', sp.id))), named = (id) => this.species.find((s) => s.id === id);
-    const tree = (sp, site, stage, yaw) => ({ species: sp, stage, site, yaw, inRuin: false, size: 1, genome: new TreeGenome(sp, hashSeed(seed, sp.id, stage, this.trees.length, ...salt), site).ripen(STATURE[stage].age) });
+    const tree = (sp, site, stage, yaw, number = this.trees.length) => ({ species: sp, stage, site, yaw, inRuin: false, size: 1, genome: new TreeGenome(sp, hashSeed(seed, sp.id, stage, number, ...salt), site).ripen(STATURE[stage].age) });
     const facing = (sp) => (sp.windAligned ? WIND_YAW + rng.bell() * 0.35 : rng.next() * Math.PI * 2);
     const add = (sp, site, stage, yaw = facing(sp)) => { const t = tree(sp, site, stage, yaw), { tall, scale } = STATURE[stage]; if (tall) t.tall = tall[0] + (tall[1] - tall[0]) * rng.next() ** 1.5; else t.size = scale[0] + (scale[1] - scale[0]) * rng.next() ** 1.15; this.trees.push(t); return t; };
 
@@ -87,6 +121,8 @@ export class ForestPlan {
       const limit = off < 0.2 ? 0.07 : off < 0.62 ? 0.07 + 0.36 * smoothstep(0.2, 0.62, off) : Infinity;
       return top - 46 > d * limit;
     };
+
+    this.ground = { taken, claim, nearRuin, tooTall, planted, tree };
 
     // The giants choose first. Each has a mesh of its own and tries spot after spot until its foot fits between the tracks.
     const tall = Object.entries(GIANT_SPECIES).map(([id, w]) => [named(id), w]), weight = tall.reduce((s, t) => s + t[1], 0), elders = [], cuts = new Map();
@@ -177,7 +213,7 @@ export class ForestPlan {
     grow(region.portion(COUNT.grown), false); grow(region.portion(COUNT.outer), true);
 
     // Saplings: families around older trees, and company for whoever walks the tracks.
-    const parents = this.trees.filter((t) => !t.inRuin && !t.species.arcade && t.stage !== 'colossus' && planted(t.site.x, t.site.z)), kinds = this.species.filter((s) => !s.arcade);
+    const parents = this.trees.filter((t) => !t.inRuin && !t.species.arcade && t.stage !== 'colossus' && planted(t.site.x, t.site.z)), kinds = this.species.filter((s) => !s.arcade && !s.late);
     const tracks = f.paths.filter((p) => p.points.some((q) => planted(q.x, q.z))), saplings = region.portion(COUNT.sapling), most = this.trees.length + saplings;
     for (let tries = 0; tries < saplings * 6 && this.trees.length < most; tries++) {
       const family = parents.length > 0 && (!tracks.length || rng.chance(0.55)), a = rng.next() * Math.PI * 2;
@@ -275,8 +311,7 @@ export class ForestPlan {
     const { trees } = this, data = new Float32Array(trees.length * TREE_TEXELS * 4);
     const forms = this.forms.map((g) => ({ levels: g.userData.levels, index: Uint32Array.from(g.index.array), attributes: Object.entries(g.attributes).map(([name, a]) => ({ name, size: a.itemSize, array: a.array })) }));
     const list = trees.map((t, id) => {
-      const { shading: s, motion: m } = t.species, tone = C(t.species.swatch), peak = Math.max(tone.r, tone.g, tone.b), rng = t.genome.rng(3);
-      t.phase = rng.next(); t.period = rng.range(4, 10); // its own slow breath of light
+      const { shading: s, motion: m } = t.species, tone = C(t.species.swatch), peak = Math.max(tone.r, tone.g, tone.b);
       data.set([
         ...t.gene, ...t.tint,
         ...[tone.r, tone.g, tone.b].map((v) => Math.max(0, v) / peak), s.night ?? 1,
@@ -293,6 +328,9 @@ export class ForestPlan {
     return { forms, data, list };
   }
 }
+
+/** Every tree has its own slow breath of light. */
+const rhythm = (t) => { const rng = t.genome.rng(3); t.phase = rng.next(); t.period = rng.range(4, 10); };
 
 /** Discs come in three glazes; everything else spills its species colour. */
 const DISC_TINTS = ['#ff9bb4', '#e9dcff', '#7fe6f2'];
