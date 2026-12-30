@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { quality } from './quality.js';
+import { shared } from './uniforms.js';
+import { GLSL_SNOWED } from '../weather/lying.js';
 
 /**
  * Everything solid is matt: fired clay, plaster, soft plastic. No gloss anywhere, or it looks like an old game.
@@ -44,8 +46,12 @@ const nap = (wrap, sheen) => /* glsl */`{
 const FACET = /* glsl */`
 vec3 facet(vec3 p){ vec3 f = cross(dFdx(p), dFdy(p)); float l = dot(f, f); return l > 1e-22 ? f / sqrt(l) : vec3(0., 0., 1.); }`;
 
-/** Call from onBeforeCompile, before other changes. With `grit` the shader must set `grit` from grain(). */
-export function matt(sh, { wrap = 0.14, sheen = 0.5, grit = false } = {}) {
+/**
+ * Call from onBeforeCompile, before other changes. With `grit` the shader must set `grit` from grain(). With `out`, for whatever
+ * stands still under the sky, snow comes to lie on it and rain darkens it.
+ */
+export function matt(sh, { wrap = 0.14, sheen = 0.5, grit = false, out = false } = {}) {
+  if (out) { sh.uniforms.uLain = shared.uWhite; sh.uniforms.uDamp = shared.uWet; sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nlyingOn(normal, vViewPosition, diffuseColor.rgb);').replace('#include <common>', `#include <common>\n${GLSL_SNOWED}`); }
   sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', `${nap(wrap, sheen)}\n#include <opaque_fragment>`);
   sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\n${FACET}`).replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
     #ifdef FLAT_SHADED

@@ -113,7 +113,7 @@ const animate = (sh, trees) => {
 export function createFloraMaterial(trees) {
   const mat = clay({ roughness: 0.83, side: THREE.DoubleSide, shadowSide: THREE.DoubleSide });
   mat.onBeforeCompile = (sh) => {
-    animate(sh, trees); matt(sh, { wrap: 0.18, sheen: 0.55, grit: true });
+    animate(sh, trees); matt(sh, { wrap: 0.18, sheen: 0.55, grit: true, out: true });
     for (const k of ['uFill', 'uLit', 'uGlow', 'uGlowMap', 'uGlowAt']) sh.uniforms[k] = shared[k];
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
@@ -166,7 +166,7 @@ export function createFloraMaterial(trees) {
         outgoingLight *= mix(.62, 1., smoothstep(0., .06, vLife.x)); // the foot stands in its own shade
         // After dusk each tree shines in its own colour, to its own slow rhythm, root before crown.
         if (uGlow > .003) {
-          vec3 pig = max(diffuseColor.rgb, 0.); float lum = dot(pig, vec3(.3, .5, .2));
+          vec3 pig = max(mix(diffuseColor.rgb, beneath, .8), 0.); float lum = dot(pig, vec3(.3, .5, .2));
           vec3 own = max(mix(vec3(lum), pig, 1.65), 0.) * mix(vec3(1.), vSignature.rgb, .5);
           float beat = glowBeat(uTime, vRhythm.x - vLife.x * .14, vRhythm.y), rim = pow(1. - abs(dot(normal, normalize(vViewPosition))), 2.);
           outgoingLight += own * uGlow * vSignature.w * beat * (1. + .8 * inlay) * (vRhythm.z > 1.5 ? .1 + 1.05 * vLife.y * vLife.y + (gl_FrontFacing ? 0. : .5) // a cell that is shut stays dark among its shining neighbours

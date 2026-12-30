@@ -37,18 +37,18 @@ export class Ambience {
     this.dome = new THREE.Scene(); this.dome.add(new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2), material));
   }
 
-  /** Call once a frame, when everything in it is drawn. */
-  update(renderer, hour) {
+  /** Call once a frame, when everything in it is drawn. @param {number} mood  changes with the weather */
+  update(renderer, hour, mood = 0) {
     if (!this.map) {
       this.maker = new THREE.PMREMGenerator(renderer); this.map = this.maker.fromScene(this.dome, 0, 0.1, 10);
       this.small = new THREE.WebGLCubeRenderTarget(SMALL, { type: THREE.HalfFloatType, depthBuffer: false });
       this.camera = new THREE.CubeCamera(0.1, 10, this.small);
-      this.scene.environment = this.map.texture; this.hour = hour; this.turn = -1; return;
+      this.scene.environment = this.map.texture; this.hour = hour; this.mood = mood; this.turn = -1; return;
     }
     if (this.turn < 0) {
       const gap = Math.abs(hour - this.hour);
-      if (Math.min(gap, 24 - gap) < STEP) return;
-      this.hour = hour; this.turn = SOFT; this.camera.update(renderer, this.dome); return;
+      if (Math.min(gap, 24 - gap) < STEP && Math.abs(mood - this.mood) < 0.03) return;
+      this.hour = hour; this.mood = mood; this.turn = SOFT; this.camera.update(renderer, this.dome); return;
     }
     const last = this.map.texture.mipmaps.length - 1, lod = last - --this.turn, { _integrationMaterial: material, _cubeMapGenerator: cube } = this.maker;
     material.uniforms.envMap.value = this.small.texture; material.uniforms.sourceLod.value = 0; material.uniforms.roughness.value = THREE.PMREMGenerator.lodToRoughness(lod, last); cube.render(this.map, lod, material);

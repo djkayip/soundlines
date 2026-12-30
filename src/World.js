@@ -13,9 +13,11 @@ import { within } from './flora/Forest.js';
 import { createSpecies } from './flora/species/index.js';
 import { Ambience } from './atmosphere/Ambience.js';
 import { DayCycle } from './atmosphere/DayCycle.js';
+import { Falling } from './atmosphere/Falling.js';
 import { GlowField } from './atmosphere/GlowField.js';
 import { SkyDome } from './atmosphere/SkyDome.js';
 import { Pollen } from './atmosphere/WindStreams.js';
+import { Weather } from './weather/Weather.js';
 import { SeedSystem } from './seeds/SeedSystem.js';
 import { Company } from './company/Company.js';
 import { Place } from './open/Place.js';
@@ -55,12 +57,13 @@ export class World {
     this.scene.add(this.sun, this.sun.target);
     this.ambience = new Ambience(this.scene);
     this.glow = new GlowField();
-    this.cycle = new DayCycle({ light: this.sun, scene: this.scene });
+    this.weather = new Weather();
+    this.cycle = new DayCycle({ light: this.sun, scene: this.scene, weather: this.weather });
     this.company = new Company(this); // other visitors
     this.company.onMove = (slot, at, strength) => { if (!this.poolsStale) this.glow.move(this.treePools + this.seedPools + slot, at.x, at.z, strength); };
     this.cycle.common = () => this.company.hour;
-    this.pollen = new Pollen();
-    this.scene.add(still(this.company), still(this.pollen));
+    this.pollen = new Pollen(); this.falling = new Falling(); // motes of pollen; rain and snow
+    this.scene.add(still(this.company), still(this.pollen), still(this.falling));
   }
 
   /** What each layer shows, by name, in all open regions. */
@@ -212,6 +215,7 @@ export class World {
     if (layer === 'seeds' || layer === 'company') this[layer].visible = on;
     if (layer === 'contact') this.contact = on;
     if (layer === 'wind') this.pollen.visible = on;
+    if (layer === 'falling') this.falling.shown = on;
     if (layer === 'mountains') this.horizon.mountains.visible = on;
   }
 
@@ -232,21 +236,21 @@ export class World {
     if (this.running) { this.todo.shift()?.(); if (++this.beat % 20 === 0) this.#roam(this.eye); }
     const all = this.company.time, gap = all === null ? dt : all - this.time; // gliders and trees move alike for everyone
     this.time += Math.abs(gap) > 1.5 && dt > 0 ? gap : clamp(gap, dt * 0.7, dt * 1.3);
-    this.cycle.update(elapsed);
+    this.weather.update(elapsed); this.cycle.update(elapsed);
     shared.uTime.value = this.time;
     for (const { undergrowth, rocks, rings, wind, creatures } of this.places.values()) {
       undergrowth?.update(camera); rocks?.update(camera);
       if (rings) { rings.material.emissive.copy(this.cycle.ring); rings.update(this.time, camera); }
       wind?.update(dt, camera); creatures?.update(this.time, camera);
     }
-    this.pollen.update(dt);
+    this.pollen.update(dt); this.falling.update(dt, camera);
     this.company.lead(dt);
     this.seeds.afoot = this.company.afoot; this.seeds.update(dt, this.time, camera);
     this.company.update(dt, camera, boost);
 
     // Thin the haze with altitude so the valley stays saturated from the air.
     const height = camera.position.y - this.field.heightAt(camera.position.x, camera.position.z);
-    shared.uFogDensity.value = this.scene.fog.density = FOG_DENSITY * (1 - 0.4 * smoothstep(60, 700, height)) * (1 + 0.9 * shared.uMist.value);
+    shared.uFogDensity.value = this.scene.fog.density = FOG_DENSITY * (1 - 0.4 * smoothstep(60, 700, height)) * (1 + 0.9 * Math.min(shared.uMist.value, 1.2)) * this.weather.thick;
 
     // The shadow box grows as the view opens up from the air.
     const half = SHADOW_HALF * (1 + 2.2 * smoothstep(30, 220, height)), box = this.sun.shadow.camera;

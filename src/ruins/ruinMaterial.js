@@ -16,7 +16,7 @@ import { GLSL_GROUND, GLSL_LIT, GROUND_UNIFORMS } from '../terrain/groundShade.j
 export function createRuinMaterial({ erosion, overgrowth }) {
   const mat = clay({ roughness: 0.94 });
   mat.onBeforeCompile = (sh) => {
-    matt(sh, { wrap: 0.16, sheen: 0.42, grit: true });
+    matt(sh, { wrap: 0.16, sheen: 0.42, grit: true, out: true });
     for (const k of GROUND_UNIFORMS) sh.uniforms[k] = shared[k];
     sh.uniforms.uWorn = { value: erosion }; sh.uniforms.uMoss = { value: overgrowth };
     sh.vertexShader = sh.vertexShader

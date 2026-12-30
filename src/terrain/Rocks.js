@@ -20,7 +20,7 @@ export class Rocks extends Strewn {
     this.forms = made?.seed === seed ? made.forms : (made = { seed, forms: Array.from({ length: FORMS }, (_, i) => stone(new RNG(hashSeed(seed, 'stone', i)))) }).forms;
     this.material = clay({ roughness: 0.92, flatShading: true });
     this.material.onBeforeCompile = (sh) => {
-      pickForm(sh); mist(sh); matt(sh, { wrap: 0.12, sheen: 0.4 });
+      pickForm(sh); mist(sh); matt(sh, { wrap: 0.12, sheen: 0.4, out: true });
       for (const k of ['uFill', 'uGlow', 'uGlowMap', 'uGlowAt']) sh.uniforms[k] = shared[k];
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vPlace;').replace('#include <project_vertex>', 'vPlace = (instanceMatrix * vec4(transformed, 1.)).xyz;\n#include <project_vertex>');
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nuniform float uFill, uGlow; varying vec3 vPlace; ${GLSL_GLOW}`).replace('#include <opaque_fragment>', `

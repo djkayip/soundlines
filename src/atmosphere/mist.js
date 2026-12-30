@@ -1,18 +1,34 @@
 import { shared } from '../core/uniforms.js';
+import { ACROSS } from './GlowField.js';
 
 /**
- * Morning mist lying in the valley: denser near the floor, thinning with height, so far
- * ridges float above it. It is integrated along the view ray, cyan-grey in the shade and
+ * Morning mist, and real fog, lying in the valley: denser near the floor, thinning with height, so far
+ * ridges float above it. Seen from above, fog is a sea with long swells, out of which giants and Bukhansan rise;
+ * at night it takes the colours of the trees that glow in it. It is integrated along the view ray, cyan-grey in the shade and
  * rose-gold toward the rising sun. Sky, land and lines share it, so the horizon has no seam.
  */
+export const MIST_UNIFORMS = { uMist: shared.uMist, uMistCool: shared.uMistCool, uMistWarm: shared.uMistWarm, uMistTall: shared.uMistTall, uMistSun: shared.uSunDir, uMistDrift: shared.uDrift, uMistGlow: shared.uGlow, uMistMap: shared.uGlowMap, uMistAt: shared.uGlowAt };
 export const GLSL_MIST = /* glsl */`
-uniform float uMist; uniform vec3 uMistCool, uMistWarm, uMistSun;
+uniform sampler2D uMistMap; uniform vec2 uMistAt; uniform float uMistGlow; uniform float uMist, uMistTall, uMistDrift; uniform vec3 uMistCool, uMistWarm, uMistSun;
+float miHash(vec2 p){ vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+float miNoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(miHash(i), miHash(i + vec2(1., 0.)), f.x), mix(miHash(i + vec2(0., 1.)), miHash(i + vec2(1., 1.)), f.x), f.y); }
+vec3 mistGlow(vec3 p){ vec2 uv = (p.xz - uMistAt) / ${ACROSS.toFixed(1)} + .5, rim = 1. - smoothstep(.42, .5, abs(uv - .5)); return texture2D(uMistMap, uv).rgb * rim.x * rim.y * exp(-max(p.y, 0.) / 62.); }
 vec4 mistAlong(vec3 ray, float eye){
-  float dist = length(ray), H = 52., rise = ray.y / H, start = exp(-max(eye, 0.) / H);
+  float dist = length(ray), H = uMistTall, rise = ray.y / H, start = exp(-max(eye, 0.) / H);
   float mean = abs(rise) < .001 ? start : start * (1. - exp(-clamp(rise, -8., 60.))) / rise; // average density on the way
-  float a = 1. - exp(-uMist * .0036 * mean * max(dist - 45., 0.));
-  float sun = max(dot(ray / max(dist, .001), uMistSun), 0.);
-  return vec4(mix(uMistCool, uMistWarm, .18 + .82 * sun * sun), a);
+  float thick = uMist * .0036 * mean * max(dist - 45., 0.), sun = max(dot(ray / max(dist, .001), uMistSun), 0.), swell = .5;
+  float crest = H * 1.25, down = (eye - crest) / max(-ray.y, .001); // where the view goes in through the top of it
+  if (uMist > 1.02 && eye > crest && ray.y < 0. && down < 1.) {
+    vec2 q = (cameraPosition.xz + ray.xz * down) * .0023 + uMistDrift * vec2(.0052, -.002), e = q + (vec2(miNoise(q * .8), miNoise(q * .8 + 7.)) - .5) * 1.6;
+    float far = (1. - smoothstep(1500., 6000., dist * down)) * smoothstep(1., 1.5, uMist); swell = mix(.5, miNoise(e) * .62 + (.5 + .5 * sin(e.x * 5. + e.y * 2.2)) * .22 + miNoise(e * 3.1) * .16, far * smoothstep(0., 90., eye - crest));
+    thick *= .6 + 1.1 * swell;
+  }
+  vec3 c = mix(uMistCool, uMistWarm, clamp(.18 + .82 * sun * sun + (swell - .5) * 2.4 + smoothstep(1., 1.6, uMist) * .55 * smoothstep(-.04, .4, ray.y / max(dist, .001)), 0., 1.)) * (.78 + .44 * swell);
+  if (uMistGlow > .003 && uMist > .3) { // trees shine into it
+    vec3 way = ray / max(dist, .001); float reach = min(dist, 520.); vec3 a = cameraPosition + way * reach * .3, b = cameraPosition + way * reach * .85;
+    c += (mistGlow(a) * .55 + mistGlow(b) * .8) * uMistGlow * smoothstep(.3, 1.6, uMist);
+  }
+  return vec4(c, 1. - exp(-thick));
 }`;
 
 /**
@@ -27,8 +43,7 @@ float hazeAt(float density, float dist, float y){
 
 /** Add haze and mist to a built-in lit material, in place of its fog. Call from onBeforeCompile. */
 export function mist(sh) {
-  for (const k of ['uMist', 'uMistCool', 'uMistWarm']) sh.uniforms[k] = shared[k];
-  sh.uniforms.uMistSun = shared.uSunDir;
+  Object.assign(sh.uniforms, MIST_UNIFORMS);
   sh.fragmentShader = sh.fragmentShader
     .replace('#include <common>', `#include <common>\n${GLSL_MIST}${GLSL_HAZE}`)
     .replace('#include <fog_fragment>', `vec3 sight = (vec4(-vViewPosition, 0.) * viewMatrix).xyz;

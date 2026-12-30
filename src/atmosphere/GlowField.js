@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { quality } from '../core/quality.js';
 import { shared } from '../core/uniforms.js';
 
-const ACROSS = 7800;        // metres that the map covers around the visitor: beyond its rim the haze has taken everything
+export const ACROSS = 7800;        // metres that the map covers around the visitor: beyond its rim the haze has taken everything
 const SIZE = 1248;          // texels of 6.25 m, or coarser on small devices
 
 /** One breath of light: `phase` in cycles, `period` in seconds. Trees and the light they cast share it. */

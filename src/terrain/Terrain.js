@@ -124,7 +124,7 @@ const groundMaterial = once(() => {
 const mountainMaterial = once(() => {
   const mat = clay({ roughness: 0.9, vertexColors: true });
   mat.onBeforeCompile = (sh) => {
-    matt(sh, { wrap: 0.12, sheen: 0.4 });
+    matt(sh, { wrap: 0.12, sheen: 0.4, out: true });
     sh.uniforms.uGlow = shared.uGlow; sh.uniforms.uGlowMap = shared.uGlowMap; sh.uniforms.uGlowAt = shared.uGlowAt;
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWorld; varying vec3 vWN;')

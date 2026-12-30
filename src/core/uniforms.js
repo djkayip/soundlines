@@ -25,5 +25,13 @@ export const shared = {
   uGlowMap: { value: null },                                       // light cast by the trees, see atmosphere/GlowField.js
   uGlowAt: { value: new Vector2() },                               // the middle of that map
   uRipple: { value: new Vector4(0, 0, 0, 1) },                     // light running out over the view when a seed is taken in: colour on screen, progress (1 = none)
-  uMist: { value: 0 }, uMistCool: { value: new Color() }, uMistWarm: { value: new Color() }, // morning mist
+  uMist: { value: 0 }, uMistCool: { value: new Color() }, uMistWarm: { value: new Color() }, // morning mist, and fog
+  uMistTall: { value: 52 },                                        // metres in which it thins to a third
+  // The real weather, written by weather/Weather.js: shares 0..1.
+  uDeck: { value: 0 }, uCirrus: { value: 0.6 }, uFog: { value: 0 }, uRain: { value: 0 }, uSnow: { value: 0 }, uWhite: { value: 0 }, uWet: { value: 0 },
+  uBow: { value: 0 },                                              // how well a rainbow shows
+  uDrift: { value: 0 },                                            // seconds the clouds have gone with the wind
+  uFlash: { value: new Vector4(0, 1, 0, 0) },                      // lightning inside the clouds: where, how bright
+  uMoon: { value: new Vector4(0, 1, 0, 1) },                       // how the real moon is lit: towards the sun from there, and how full it is
+  uDeckTone: { value: [new Color(), new Color(), new Color()] },   // clouds that hide the sky: deep, body, lit rim
 };

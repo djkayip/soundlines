@@ -1,4 +1,5 @@
 import { C, glslVec3 } from '../core/color.js';
+import { GLSL_DROPS } from '../weather/lying.js';
 
 const STOPS = [
   [0.0, '#9fe3cd'], [0.045, '#c4dfba'], [0.085, '#7fdcc0'], [0.13, '#1fd2c4'],
@@ -7,7 +8,7 @@ const STOPS = [
 const RAMP = STOPS.slice(1).map(([t, c], i) => `c = mix(c, ${c}, smoothstep(${STOPS[i][0].toFixed(3)}, ${t.toFixed(3)}, s));`).join('\n');
 
 /** Shared uniforms the function below reads. */
-export const GROUND_UNIFORMS = ['uLightDir', 'uKeyed', 'uGround', 'uShade', 'uFill', 'uGlow', 'uGlowMap', 'uGlowAt'];
+export const GROUND_UNIFORMS = ['uLightDir', 'uKeyed', 'uGround', 'uShade', 'uFill', 'uGlow', 'uGlowMap', 'uGlowAt', 'uTime', 'uRain', 'uWet', 'uWhite', 'uDeck', 'uDrift', 'uSky', 'uWindDir'];
 
 /**
  * The colour of the valley floor, for the terrain and for the earth drifted against ruins.
@@ -19,9 +20,12 @@ export const GROUND_UNIFORMS = ['uLightDir', 'uKeyed', 'uGround', 'uShade', 'uFi
  * Marks of known size tell the eye how large the land is: folds tens of metres wide, dunes
  * of 14 m, cracked plates of 13 and 2.4 m, wind ripples of 2 m and 45 cm, pebbles of 1 to 9 cm. Each fades before it
  * is smaller than `px`, the metres one pixel covers, so a new one appears as you come closer.
+ *
+ * With the real weather: shadows of clouds drift over it, rain darkens it and leaves shallow pools that hold the sky, with a ring
+ * for every drop, and snow lies in drifts across the wind, the turquoise showing between them until it is deep.
  */
 export const GLSL_GROUND = /* glsl */`
-uniform float uKeyed; uniform vec3 uLightDir, uGround, uShade;
+uniform float uKeyed, uTime, uRain, uWet, uWhite, uDeck, uDrift; uniform vec3 uLightDir, uGround, uShade, uSky[6]; uniform vec2 uWindDir; ${GLSL_DROPS}
 vec3 groundRamp(float s){ vec3 c = ${STOPS[0][1]}; ${RAMP} return c; }
 float slSeen(float size, float px) { return 1. - smoothstep(.16, .5, px / size); }
 /** x = distance to the crack between two plates, y = which plate. */
@@ -76,9 +80,31 @@ vec3 groundShade(vec3 at, vec3 n, float lit, float px) {
   float air = clamp(.40 - at.y * .0036 + (broad - .5) * .62, .07, .7);
   s = mix(s, air, smoothstep(35., 190., cameraPosition.y - at.y) * smoothstep(.05, .3, V.y));
   vec3 grad = groundRamp(s) * (.93 + .14 * silk);
-  float k = mix(1., smoothstep(.05, .85, lit), uKeyed);
+  float white = 0., pool = 0., shadow = 1.;
+  if (uDeck > .04 && uDeck < .97) { // shadows of clouds, some hundred metres wide
+    vec2 q = (at.xz - uLightDir.xz * 900. + uWindDir * -uDrift * 9.) / 620.; float cloud = slNoise(q) * .66 + slNoise(q * 2.3 + 5.) * .34;
+    shadow = 1. - .8 * smoothstep(.0, .16, cloud - mix(.78, .3, uDeck)) * (1. - uDeck * uDeck);
+  }
+  if (uWhite > .004) {
+    float lie = slNoise(vec2(dot(at.xz, uWindDir) * .05, dot(at.xz, vec2(-uWindDir.y, uWindDir.x)) * .021) + broad * 3.) * .6 + silk * .4;
+    if (px < 1.) lie += (slNoise(at.xz * 1.7) - .5) * .16 * slSeen(1.2, px);
+    white = smoothstep(-.035, .035, lie - mix(.86, .06, pow(uWhite, .7))) * smoothstep(.35, .7, n.y);
+    vec3 snow = mix(mix(${glslVec3(C('#f1e9f1', 0.74))}, ${glslVec3(C('#cfe0f3'))}, smoothstep(.03, .22, s)), ${glslVec3(C('#8fb9e6'))}, smoothstep(.2, .75, s)); // like the ground, palest where one looks along it
+    grad = mix(grad, snow * (.9 + .2 * silk) * (1. + (lie - .5) * .3), white * .97); marks.z *= 1. - .6 * white;
+  }
+  if (uWet > .004) {
+    float hollow = smoothstep(.6, .68, slNoise(at.xz * vec2(.17, .11) + 21.) * .62 + slNoise(at.xz * .47) * .3 + slNoise(at.xz * 1.9) * .08) * smoothstep(.975, .995, n.y);
+    pool = hollow * uWet * (1. - white) * smoothstep(.2, 1., uWet); grad *= mix(vec3(1.), vec3(.66, .74, .82), uWet * (1. - white));
+    marks *= 1. - .85 * pool;
+  }
+  float struck = uRain > .01 && px < .08 ? drops(at.xz, px, uTime, uRain) : 0.; marks.z += struck * mix(.3, .5, pool) * (1. - white);
+  float k = mix(1., smoothstep(.05, .85, lit) * shadow, max(uKeyed, .55 * (1. - shadow)));
   float facing = dot(vec3(marks.x, 0., marks.y), uLightDir); // relief shows where the sun rakes across it
   vec3 c = grad * uGround * mix(uShade, vec3(1.), k) * max(.4, 1. + marks.z + facing * .55 * k * uKeyed);
+  if (pool > .01) { // shallow water: the sky, softly
+    vec3 R = reflect(-V, normalize(vec3(struck * .05, 1., struck * .04))); float up = clamp(R.y, 0., 1.) * 4.99; int i = int(up);
+    c = mix(c, mix(uSky[i], uSky[i + 1], fract(up)) * .92, pool * (.2 + .75 * pow(1. - max(V.y, 0.), 3.)));
+  }
   // Nap of clay: folds turned from the eye are paler, broadly, with no point of light anywhere.
   float away = 1. - max(dot(V, n), 0.);
   c += (grad * .5 + .06) * uGround * away * away * away * .16 * mix(uShade, vec3(1.), k);

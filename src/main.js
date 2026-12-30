@@ -35,7 +35,7 @@ async function start() {
 
   const start = regionOf(params.get('start')) ?? regions[0]; // ?start=seobuk
   await step('Raising ridges');
-  const world = new World();
+  const world = new World(), news = params.get('perf') === 'test' ? null : world.weather.begin(); // the weather over the real valley
   const fixed = ONE_WORLD && !!world.company.link.url && params.get('perf') !== 'test'; // everyone in the same world: what would shape another is left aside
   const num = (key, fallback) => (Number.isFinite(parseFloat(params.get(key))) ? parseFloat(params.get(key)) : fallback);
   const decay = Object.fromEntries(Object.entries(DECAY).map(([k, v]) => [k, fixed ? v : Math.min(1, Math.max(0, num(k, v * 100) / 100))])); // ?collapse=0..100 and so on
@@ -48,13 +48,14 @@ async function start() {
   await world.open(start, (text) => { map ??= new GeoDataLoader().load(); stage.textContent = text; });
   const dataset = await (map ?? new GeoDataLoader().load());
   await step('Tuning the lines');
+  await news;
 
   const rig = new CameraRig(camera, renderer.domElement, world);
   const streaks = new TurboStreaks();
   world.scene.add(streaks);
   const post = new PostFX(renderer, world.scene, camera);
-  world.ambience.update(renderer, world.cycle.hour); // the first by itself, the others when all else of a frame is drawn: between shadows and scene they had the chip keep 440 MB twice
-  post.after = () => world.ambience.update(renderer, world.cycle.hour);
+  world.ambience.update(renderer, world.cycle.hour, world.weather.pulse); // the first by itself, the others when all else of a frame is drawn: between shadows and scene they had the chip keep 440 MB twice
+  post.after = () => world.ambience.update(renderer, world.cycle.hour, world.weather.pulse);
   camera.position.set(start.start.x, 0, start.start.z); // the flythrough follows the tracks of the region the camera is in
   if (params.has('route') || params.has('d')) rig.seek(Math.max(0, num('route', 0)), num('d', 60));
 

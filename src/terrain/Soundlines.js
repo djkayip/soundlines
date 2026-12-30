@@ -1,8 +1,9 @@
 import * as THREE from 'three';
-import { GLSL_MIST } from '../atmosphere/mist.js';
+import { GLSL_MIST, MIST_UNIFORMS } from '../atmosphere/mist.js';
 import { addLevels, drawList, sealed } from '../core/drawList.js';
 import { shared } from '../core/uniforms.js';
 import { GLSL_NOISE } from '../core/noise.js';
+import { GLSL_DROPS } from '../weather/lying.js';
 import { GLSL_GLOW } from '../atmosphere/GlowField.js';
 import { C, glslVec3 } from '../core/color.js';
 
@@ -44,7 +45,7 @@ function createLineMaterial(tint) {
   return new THREE.ShaderMaterial({
     transparent: true, premultipliedAlpha: true, depthWrite: false, side: THREE.DoubleSide,
     polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
-    uniforms: { uTint: { value: new THREE.Color(tint) }, uTime: shared.uTime, uHaze: shared.uHaze, uFogDensity: shared.uFogDensity, uLine: shared.uLine, uMist: shared.uMist, uMistCool: shared.uMistCool, uMistWarm: shared.uMistWarm, uMistSun: shared.uSunDir },
+    uniforms: { uTint: { value: new THREE.Color(tint) }, uTime: shared.uTime, uHaze: shared.uHaze, uFogDensity: shared.uFogDensity, uLine: shared.uLine, uWhite: shared.uWhite, ...MIST_UNIFORMS },
     vertexShader: /* glsl */`
       attribute vec4 aSide; attribute float aRun; attribute vec2 aData; // direction, half width and place across; metres along; seed, fade
       varying vec4 vData; varying float vFade, vFog, vCore; varying vec3 vRay; uniform float uFogDensity;
@@ -64,13 +65,13 @@ function createLineMaterial(tint) {
         gl_Position = projectionMatrix * mv;
       }`,
     fragmentShader: /* glsl */`
-      varying vec4 vData; varying float vFade, vFog, vCore; varying vec3 vRay; uniform float uTime; uniform vec3 uTint, uHaze, uLine; ${GLSL_MIST}
+      varying vec4 vData; varying float vFade, vFog, vCore; varying vec3 vRay; uniform float uTime, uWhite; uniform vec3 uTint, uHaze, uLine; ${GLSL_MIST}
       void main(){
         float s = vData.x, seed = vData.z, e = abs(vData.y);
         if (seed < 0.) { // the light around the bundle, breathing slowly along it
           float lit = 1. - smoothstep(-seed * .35, 1., e), breath = .8 + .3 * sin(s * .009 - uTime * .7);
           vec3 glow = mix(uTint * uLine * vec3(.2, .95, 1.05), uHaze, vFog);
-          if (uMist > .002) { vec4 veil = mistAlong(vRay, cameraPosition.y); glow = mix(glow, veil.rgb, veil.a * .85); }
+          if (uMist > .002) { vec4 veil = mistAlong(vRay, cameraPosition.y); glow = mix(glow, veil.rgb, veil.a * mix(.85, 1., smoothstep(1.1, 2., uMist))); }
           float a = lit * lit * .17 * breath * vData.w * (1. - .4 * vFog);
           gl_FragColor = vec4(glow * a, a * .35); // mostly added to the ground, as light is, and hardly covering it return;
         }
@@ -78,8 +79,9 @@ function createLineMaterial(tint) {
         // Pulses travel along each strand at its own tempo: the "sound" in soundline.
         float pulse = pow(.5 + .5 * sin(s * .021 - uTime * (1.3 + seed) + seed * 40.), 10.);
         float hum = .82 + .18 * sin(s * .11 + seed * 90. + vData.y * 2. - uTime * 2.);
-        vec3 col = mix(uTint * uLine * (.98 + pulse * .95), uHaze * 1.25, vFog);
-        if (uMist > .002) { vec4 veil = mistAlong(vRay, cameraPosition.y); col = mix(col, veil.rgb * 1.12, veil.a * .85); } // the lines stay readable
+        vec3 col = uTint * uLine * mix(vec3(1.), ${glslVec3(C('#1fc4d2'))}, smoothstep(.12, .6, uWhite)) * (.98 + pulse * .95); // white on white would be lost: on snow they are the turquoise of the ground, thawed free
+        col = mix(col, uHaze * 1.25, vFog);
+        if (uMist > .002) { vec4 veil = mistAlong(vRay, cameraPosition.y); col = mix(col, veil.rgb * 1.12, veil.a * mix(.85, 1., smoothstep(1.1, 2., uMist))); } // the lines stay readable
         float a = vFade * hum * vData.w * (.8 + .2 * pulse), halo = spill * (1. - edge) * a * (.25 + .3 * pulse);
         gl_FragColor = vec4(col * a * edge + col * vec3(.55, 1., 1.05) * halo, a * edge + halo * .3);
       }`,
@@ -91,7 +93,7 @@ function createLineMaterial(tint) {
  * and 60 cm run down it, each left out before it is smaller than a pixel, and its banks wander.
  */
 function createWaterMaterial() {
-  const uniforms = { uTime: shared.uTime, uHaze: shared.uHaze, uFogDensity: shared.uFogDensity, uLine: shared.uLine, uFill: shared.uFill, uSky: shared.uSky, uGlow: shared.uGlow, uGlowMap: shared.uGlowMap, uGlowAt: shared.uGlowAt, uMist: shared.uMist, uMistCool: shared.uMistCool, uMistWarm: shared.uMistWarm, uMistSun: shared.uSunDir };
+  const uniforms = { uRain: shared.uRain, uTime: shared.uTime, uHaze: shared.uHaze, uFogDensity: shared.uFogDensity, uLine: shared.uLine, uFill: shared.uFill, uSky: shared.uSky, uGlow: shared.uGlow, uGlowMap: shared.uGlowMap, uGlowAt: shared.uGlowAt, ...MIST_UNIFORMS };
   return new THREE.ShaderMaterial({
     transparent: true, premultipliedAlpha: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1, uniforms,
     vertexShader: /* glsl */`
@@ -104,7 +106,7 @@ function createWaterMaterial() {
       }`,
     fragmentShader: /* glsl */`
       varying vec4 vData; varying vec2 vDown; varying vec3 vAt;
-      uniform float uTime, uFogDensity, uFill, uGlow; uniform vec3 uHaze, uLine, uSky[6]; ${GLSL_NOISE} ${GLSL_GLOW} ${GLSL_MIST}
+      uniform float uTime, uFogDensity, uFill, uGlow, uRain; uniform vec3 uHaze, uLine, uSky[6]; ${GLSL_NOISE} ${GLSL_DROPS} ${GLSL_GLOW} ${GLSL_MIST}
       /** x = crest, y = slope of a train of bow-shaped ripples "size" metres apart; broken into short arcs. */
       vec2 train(vec2 q, float size, float speed, float px) {
         float seen = 1. - smoothstep(.18, .5, px / size); if (seen < .01) return vec2(0.);
@@ -119,14 +121,14 @@ function createWaterMaterial() {
         if (inside < .004) discard;
         vec3 ray = vAt - cameraPosition; float dist = length(ray), px = max(fwidth(s), fwidth(u) * half_); vec3 V = -ray / dist;
         vec2 q = vec2(s, u * half_), a = train(q, 7., 1.7, px), b = train(q + 40., 2.2, 1.1, px), c = train(q + 90., .6, .6, px);
-        float tilt = a.y * .1 + b.y * .09 + c.y * .06;
+        float tilt = a.y * .1 + b.y * .09 + c.y * .06, struck = uRain > .01 ? drops(vAt.xz, px, uTime, uRain) : 0.; tilt += struck * .3;
         vec3 n = normalize(vec3(vDown.x * tilt, 1., vDown.y * tilt)), R = reflect(-V, n);
         float up = clamp(R.y, 0., 1.) * 4.99, facing = max(dot(V, n), 0.); int k = int(up);
         vec3 sky = mix(uSky[k], uSky[k + 1], fract(up)), deep = ${glslVec3(C('#22b9d2'))} * (.04 + .96 * uFill);
         vec3 col = mix(deep, sky, .16 + .74 * pow(1. - facing, 2.6));
         col += glowLight(vAt, vec3(0., 1., 0.)) * .5;
         float calm = 1. - smoothstep(.45, .95, e / bank), crest = (a.x * .7 + b.x * .55 + c.x * .4) * calm, brim = (.25 + .75 * slNoise(vec2(s * .05, side + 50.))) * smoothstep(bank - soft - max(.35, px * 1.2) / half_, bank - soft, e);
-        col += uLine * ${glslVec3(C('#aef3ff'))} * (crest * .9 + brim * .38 + .16 * uGlow * (1. - e * e));
+        col += uLine * ${glslVec3(C('#aef3ff'))} * (crest * .9 + max(struck, 0.) * .8 + brim * .38 + .16 * uGlow * (1. - e * e));
         float f = uFogDensity * .75 * dist; col = mix(col, uHaze, 1. - exp(-f * f));
         if (uMist > .002) { vec4 veil = mistAlong(ray, cameraPosition.y); col = mix(col, veil.rgb, veil.a); }
         float cover = inside * (.8 + .2 * min(1., crest + brim));

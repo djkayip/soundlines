@@ -31,7 +31,7 @@ It starts in flight, 5 m above a road by Wonheung station, facing Bukhansan (in 
 
 URL options: `?seed=77`, `?ruins=3` (ruin seed), `?size=8` (building threshold in percent),
 `?style=inverted|cluster|shell`, `?collapse=60&erosion=65&burial=45&overgrowth=75` (state of the ruins, 0 to 100; these are the defaults),
-`?time=18.3` (hold the clock at that hour), `?mode=fly|cinematic|walk|orbit`, `?start=seobuk` (begin by Seobuk Hospital), `?route=1&d=900` (start point of the flythrough), `?hud=0` (clean frame for captures),
+`?time=18.3` (hold the clock at that hour), `?weather=clear|cloudy|fog|rain|snow` (instead of the real weather), `?date=2027-01-22` (the moon of that evening), `?mode=fly|cinematic|walk|orbit`, `?start=seobuk` (begin by Seobuk Hospital), `?route=1&d=900` (start point of the flythrough), `?hud=0` (clean frame for captures),
 `?room=friends` (a valley of your own to meet in), `?alone=1` (no other visitors),
 `?perf=1` (frame rate, script time and triangles on screen), `?perf=test` (about a minute of measurements: which part costs this device how much, with the margin of error), `?quality=phone|full` (a touch device gets `phone`: coarser forms far away, fewer pixels, held at an even 30 fps if it cannot reach 60), `?contact=0|1` (shade where things meet; off on phones unless asked for).
 
@@ -113,6 +113,14 @@ Extend `TreeSpecies` in `src/flora/species/`, define `genes`, `suitability(site)
 `build(genes, rng, detail, mb)`, set `motion` (twist, pulse, coil, sweep) so it moves in its own way, then
 add it to `species/index.js`. With `late = true` it is planted after everything else on free ground (numbers in `LATE`, `ForestPlan.js`), and nothing that stood before moves. Planting, batching, wind, shadows, night glow (in the species' `swatch` colour) and the HUD toggle follow from that. Call
 `mb.rock(pivot, tier, tilt)` before a part to make it rock on its own joint, as the disc trees do.
+
+## Weather and moon
+
+The world has the weather of the real valley: cloud, fog, rain, snow, fine dust, wind. The page asks
+[Open-Meteo](https://open-meteo.com/) for it every 15 minutes (CC BY 4.0, free for non-commercial use), always for the same point
+in the middle of the valley, never for the visitor's place. The figures come from weather models, not from a station on the spot.
+Without an answer the sky is clear. Phase, height and hour of the moon are worked out here for today's date (`src/weather/moon.js`).
+Buttons under Weather in the panel choose another weather, for you alone.
 
 ## Terrain data
 

@@ -17,8 +17,9 @@ const HINTS = {
   orbit: 'Drag to orbit, scroll to zoom, right-drag to pan',
   fly: 'Drag to steer, scroll for throttle, Q and E to sink and rise, Shift to slow down',
 };
+const SKIES = { live: ['Live', 'As it is over the real valley now'], clear: ['Clear'], cloudy: ['Cloudy'], fog: ['Fog'], rain: ['Rain'], snow: ['Snow'] };
 const FORCE_NAMES = { pull: ['Attraction', 'How strongly your craft draws the seeds'], swirl: ['Swirl', 'How far its field bends their way'], drag: ['Air drag', 'How firmly the air holds and turns them'] };
-const LAYERS = [['ruins', 'Ruins'], ['road', 'Roads'], ['rail', 'Metro'], ['water', 'Streams'], ['mountains', 'Ridges'], ['undergrowth', 'Undergrowth'], ['wind', 'Wind streams'], ['creatures', 'Gliders'], ['seeds', 'Seeds'], ['company', 'Visitors'], ['rings', 'Ring clouds'], ['contact', 'Contact shade']];
+const LAYERS = [['ruins', 'Ruins'], ['road', 'Roads'], ['rail', 'Metro'], ['water', 'Streams'], ['mountains', 'Ridges'], ['undergrowth', 'Undergrowth'], ['wind', 'Wind streams'], ['falling', 'Rain and snow'], ['creatures', 'Gliders'], ['seeds', 'Seeds'], ['company', 'Visitors'], ['rings', 'Ring clouds'], ['contact', 'Contact shade']];
 
 export class HUD {
   constructor({ world, rig, dataset, fixed, onSeed, onWind, onRuins }) {
@@ -38,6 +39,10 @@ export class HUD {
           <div class="row"><button type="button" class="play" title="Key P"></button><input type="range" name="hour" min="0" max="24" step="any" aria-label="Hour of the day"></div>
           <div class="presets" role="group" aria-label="Jump to">${['dawn', 'day', 'sunset', 'night'].map((k) => `<button type="button" data-hour="${k}">${k[0].toUpperCase()}${k.slice(1)}</button>`).join('')}</div>
         </fieldset>
+        <fieldset class="weather"><legend>Weather</legend>
+          <p class="note sky" lang="ko"></p>
+          <div class="presets skies" role="group" aria-label="Weather">${Object.entries(SKIES).map(([k, [l, t = 'For you alone']]) => `<button type="button" data-sky="${k}" title="${t}">${l}</button>`).join('')}</div>
+        </fieldset>
         <label class="row">Wind<input type="range" name="wind" min="0" max="2.5" step="0.05" value="1"></label>
         <label class="row">Speed<input type="range" name="speed" min="0" max="3" step="0.05" value="1"></label>
         <label class="check"><input type="checkbox" name="invert">Inverted pitch (${touch ? 'drag up' : 'W'} noses down)</label>
@@ -55,11 +60,13 @@ export class HUD {
         <fieldset><legend>Species</legend>${species.map((s) => `<label class="check"><input type="checkbox" data-layer="${s.id}" checked><i style="background:${s.swatch}"></i>${s.label}<output data-count="${s.id}"></output></label>`).join('')}</fieldset>
         <fieldset class="two"><legend>Layers</legend>${LAYERS.map(([id, l]) => `<label class="check"><input type="checkbox" data-layer="${id}" ${id === 'contact' && !world.contact ? '' : 'checked'}>${l}</label>`).join('')}</fieldset>
         <dl><dt>Elevation</dt><dd data-src="elevation"></dd><dt>Lines</dt><dd data-src="lines"></dd><dt>Buildings</dt><dd data-src="buildings"></dd><dt>Frame rate</dt><dd class="fps"></dd></dl>
-        <p class="credits" hidden></p><p class="warn" hidden></p>
+        <p class="credits data" hidden></p>
+        <p class="credits">Weather data by <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a> (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>), turned into light, cloud, rain and snow here</p>
+        <p class="warn" hidden></p>
       </div>`;
     this.place = document.createElement('div');
     this.place.id = 'place'; this.place.lang = 'ko';
-    this.place.innerHTML = '<strong></strong><span></span>';
+    this.place.innerHTML = '<strong></strong><span></span><span class="sky"></span>';
     this.keys = document.createElement('div');
     this.keys.id = 'keys';
     this.keys.innerHTML = touch ? '<span>Drag to steer, second finger for <kbd class="space">Turbo<i></i></kbd></span>' : '<span><kbd>WASD</kbd> or <kbd>Arrows</kbd> to fly</span><span><kbd class="space">Space<i></i></kbd> Turbo</span>';
@@ -80,7 +87,7 @@ export class HUD {
     this.fps = $('.fps'); this.seedInput = $('#seed'); this.hint = $('.hint');
     // File names come from disk: set as text, never as markup.
     for (const k of ['elevation', 'lines', 'buildings']) $(`[data-src=${k}]`).textContent = src[k];
-    if (src.credits.length) { const c = $('.credits'); c.hidden = false; c.textContent = src.credits.join('. '); }
+    if (src.credits.length) { const c = $('.credits.data'); c.hidden = false; c.textContent = src.credits.join('. '); }
     if (src.warnings.length) { const w = $('.warn'); w.hidden = false; w.textContent = `Skipped ${src.warnings.join('; ')}`; }
 
     const toggle = (open = this.el.classList.contains('closed')) => { this.el.classList.toggle('closed', !open); $('.toggle').setAttribute('aria-expanded', open); };
@@ -88,7 +95,16 @@ export class HUD {
     if (innerWidth < 700) toggle(false);
     this.el.querySelectorAll('[data-mode]').forEach((b) => { b.onclick = () => { this.setMode(b.dataset.mode); if (b.dataset.mode === 'walk' && innerWidth < 700) toggle(false); }; });
     this.el.querySelectorAll('[data-layer]').forEach((c) => { c.onchange = () => world.setLayer(c.dataset.layer, c.checked); });
-    $('[name=wind]').oninput = (e) => onWind(+e.target.value);
+    // The weather of the real valley, or another for oneself. A hand on the wind slider keeps the wind; Live gives it back.
+    const { weather } = world; this.wind = $('[name=wind]');
+    this.wind.oninput = () => { weather.ownWind = true; onWind(+this.wind.value); };
+    this.el.querySelectorAll('[data-sky]').forEach((b) => { b.onclick = () => { weather.ownWind = false; weather.choose(b.dataset.sky); }; });
+    const told = $('.weather .sky'), sky = this.place.querySelector('.sky');
+    weather.onChange = () => {
+      const words = weather.words || (weather.kind === 'live' ? '날씨를 받지 못했어요' : ''); this.#press('sky', weather.kind);
+      told.textContent = words; sky.textContent = [weather.words, weather.moon.name].filter(Boolean).join('  ·  ');
+    };
+    weather.onChange();
     $('[name=speed]').oninput = (e) => { rig.speed = +e.target.value; };
     for (const f of this.el.querySelectorAll('[data-force]')) {
       f.oninput = () => { FORCES[f.dataset.force] = f.value / 100; f.nextElementSibling.textContent = `${f.value}%`; };
@@ -205,6 +221,7 @@ export class HUD {
     const { cycle } = this;
     if (cycle.clock !== this.shownClock) this.clock.textContent = this.shownClock = cycle.clock;
     if (!this.scrubbing) this.hour.value = cycle.hour;
+    if (!this.world.weather.ownWind) this.wind.value = this.world.weather.now.breeze;
     if (cycle.playing !== this.shownPlay) {
       this.shownPlay = cycle.playing;
       this.play.textContent = cycle.playing ? 'Pause' : 'Play';
