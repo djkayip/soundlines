@@ -185,14 +185,26 @@ export class MeshBuilder {
    * each point where `put(r, y, angle)` has it. Its normals are taken from the shape itself; two angles close together make an edge.
    */
   shell(rings, angles, put) {
-    const start = this.count, row = angles.length, at = rings.map(([r, y]) => angles.map((q) => put(r, y, q))), a = new THREE.Vector3(), b = new THREE.Vector3(), n = new THREE.Vector3();
-    rings.forEach(([r, , tone], i) => angles.forEach((q, s) => {
-      a.subVectors(at[Math.min(rings.length - 1, i + 1)][s], at[Math.max(0, i - 1)][s]); b.subVectors(at[i][s === row - 1 ? 1 : s + 1], at[i][s === 0 ? row - 2 : s - 1]);
-      n.crossVectors(a, b); if (n.lengthSq() < 1e-14) n.set(0, i * 2 > rings.length ? 1 : -1, 0);
-      this.vertex(at[i][s], n.normalize(), tone, tone, q * 6, r * 14);
-    }));
-    this.grids.push({ start, rows: rings.length, row, round: true });
-    for (let i = 0; i < rings.length - 1; i++) for (let s = 0; s < row - 1; s++) { const v = start + i * row + s; this.#quad(this.idx, v, v + 1, v + row, v + row + 1); }
+    return this.sheet(rings.map(([r, y, tone]) => ({ at: angles.map((q) => put(r, y, q)), tone, r, angles })));
+  }
+
+  /**
+   * One closed skin over any number of rows, each a ring of as many points: { at: points, tone, r, angles } and, if the row rocks
+   * on a joint of its own, `joint` = [pivot, tier, tilt]. What is one sheet stays whole in every lighter drawing.
+   */
+  sheet(rows) {
+    const start = this.count, row = rows[0].at.length, a = new THREE.Vector3(), b = new THREE.Vector3(), n = new THREE.Vector3();
+    rows.forEach(({ at, tone, r, angles, joint }, i) => {
+      const under = rows[Math.max(0, i - 1)].at, over = rows[Math.min(rows.length - 1, i + 1)].at;
+      if (joint) this.rock(...joint);
+      for (let s = 0; s < row; s++) {
+        a.subVectors(over[s], under[s]); b.subVectors(at[s === row - 1 ? 1 : s + 1], at[s === 0 ? row - 2 : s - 1]);
+        n.crossVectors(a, b); if (n.lengthSq() < 1e-14) n.set(0, i * 2 > rows.length ? 1 : -1, 0);
+        this.vertex(at[s], n.normalize(), tone, tone, angles[s] * 6, r * 14);
+      }
+    });
+    this.grids.push({ start, rows: rows.length, row, round: true });
+    for (let i = 0; i < rows.length - 1; i++) for (let s = 0; s < row - 1; s++) { const v = start + i * row + s; this.#quad(this.idx, v, v + 1, v + row, v + row + 1); }
     return this;
   }
 
