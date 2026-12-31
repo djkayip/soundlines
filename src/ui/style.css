@@ -103,7 +103,7 @@ dt { color: var(--dim); } dd { margin: 0; text-align: right; overflow-wrap: anyw
 #company .drop { fill: rgb(8 44 104 / .85); stroke: none; }
 body:has(#perf) #company { top: calc(102px + env(safe-area-inset-top)); }
 body:has(#perf) #seeds { top: calc(58px + env(safe-area-inset-top)); }
-body.bare #seeds, body.bare #company, body.bare #keys, body.bare #note, body.bare #hud, body.bare #place, body.bare #map { display: none; }
+body.bare #hover, body.bare #seeds, body.bare #company, body.bare #keys, body.bare #note, body.bare #hud, body.bare #place, body.bare #map { display: none; }
 @media (max-width: 1180px) { #keys { left: 22px; bottom: 276px; translate: 0 0; } body:has(#map.wide) #keys { bottom: 392px; } }
 @media (max-width: 700px) { #hud { top: 10px; right: 10px; } #seeds { top: calc(10px + env(safe-area-inset-top)); } #keys { left: 14px; bottom: 228px; } #note { bottom: 230px; } body:has(#map.wide) #note { bottom: 346px; } #place { left: 14px; bottom: 14px; right: 14px; } #map { left: 14px; bottom: 92px; width: 164px; height: 122px; } #map.wide { width: 240px; height: 240px; } body:has(#map.wide) #keys { bottom: 344px; } }
 @media (max-width: 700px) { #note.help, body:has(#map.wide) #note.help { bottom: calc(14px + env(safe-area-inset-bottom)); z-index: 5; } }
@@ -113,3 +113,7 @@ body.bare #seeds, body.bare #company, body.bare #keys, body.bare #note, body.bar
 #perf.test { top: 50%; translate: -50% -50%; padding: 10px 14px; background: rgb(0 20 50 / .9); font: min(11px, 2.7vw, 2.7vh)/1.35 ui-monospace, Menlo, monospace; text-align: left; }
 #note.high { bottom: auto !important; top: calc(62px + env(safe-area-inset-top)); } /* words about a seed: never over the plant that is growing */
 body:has(#perf) #note.high { top: calc(104px + env(safe-area-inset-top)); }
+#keys .pace { min-width: 72px; font-weight: 600; font-variant-numeric: tabular-nums; }
+#hover { position: fixed; right: calc(18px + env(safe-area-inset-right)); bottom: calc(96px + env(safe-area-inset-bottom)); z-index: 3; width: 68px; height: 68px; padding: 0; border: 2px solid var(--line); border-radius: 50%; background: var(--deep); color: var(--ink); font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; touch-action: manipulation; }
+#hover.still { background: var(--coral); border-color: transparent; color: #1b0b2e; }
+#hover[hidden] { display: none; }

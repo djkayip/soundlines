@@ -76,11 +76,11 @@ export class Garden extends THREE.Group {
     let spot = spotNear(goal, (x, z) => (Math.abs(aside(x, z)) < 0.27 ? free(x, z) : -1), NEED[kind], LOOK[kind] / 2); // before one's eyes if there is room, else wherever there is
     if (spot.room < NEED[kind]) spot = spotNear(goal, free, NEED[kind], LOOK[kind]);
     const site = this.#site(spot.x, spot.z), land = landAt(site), [lon, lat] = worldToLonLat(spot.x, spot.z);
-    const flight = afoot ? 1.05 : 1.5, plant = this.#raise({ species: s.species, seed: s.seed, genes: s.genes, site, lon, lat, x: spot.x, z: spot.z, first: FIRST[kind], most: land.most, days: land.days, born: Date.now() + flight * 1000 }, this.clock.value + flight);
+    const flight = afoot ? Math.max(0.6, (eye.y - f.heightAt(spot.x, spot.z)) / 34) : clamp(far / 72, 0.75, 1.5), plant = this.#raise({ species: s.species, seed: s.seed, genes: s.genes, site, lon, lat, x: spot.x, z: spot.z, first: FIRST[kind], most: land.most, days: land.days, born: Date.now() + flight * 1000 }, this.clock.value + flight);
     plant.room = spot.room; plant.wide = 1; plant.aside = aside(spot.x, spot.z); plant.off = Math.hypot(spot.x - eye.x, spot.z - eye.z);
     if (this.plants.length >= KEPT) this.plants.splice(this.plants.indexOf(this.plants.reduce((a, b) => (a.born < b.born ? a : b))), 1);
     this.plants.push(plant); this.#cut(plant);
-    this.world.seeds.cast({ from: eye.clone().addScaledVector(ahead, afoot ? 0.9 : 7).add(low.set(0, afoot ? -0.45 : -1, 0)), to: new THREE.Vector3(spot.x, f.heightAt(spot.x, spot.z), spot.z), time: flight, tone: s.tone, size: afoot ? 0.55 : 3.4, reach: afoot ? 3.2 : 17 });
+    this.world.seeds.cast({ from: eye.clone().addScaledVector(ahead, afoot ? 0.9 : 8).add(low.set(0, afoot ? -0.2 : -0.6, 0)) /* straight out of the middle of the view */, to: new THREE.Vector3(spot.x, f.heightAt(spot.x, spot.z), spot.z), time: flight, tone: s.tone, size: afoot ? 0.55 : 3.4, reach: afoot ? 3.2 : 17 });
     this.greeting = { x: spot.x, z: spot.z, from: plant.birth };
     return plant;
   }

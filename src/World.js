@@ -26,7 +26,7 @@ import { regionAt, regions } from './open/Region.js';
 import { Surveyor } from './open/Surveyor.js';
 
 const SHADOW_HALF = 200;
-const SOW = { afoot: 4.6, aloft: 42, high: 60, stay: 16 }; // metres before one's feet at which a seed is sown, and before the craft beside the way it takes to slow down; how high one may fly; seconds for which the craft lingers
+const SOW = { afoot: 5, aloft: 26, on: 1.6, most: 150, high: 60, stay: 16 }; // metres before one's feet at which a seed is sown, and before a craft that hovers; so many more for each metre a second it makes, and at most; how high one may fly; seconds for which the craft lingers
 const OPEN = 4000, CLOSE = 5200; // metres from its planted land at which a region is opened: the haze still hides it then; and closed again
 
 /**
@@ -159,7 +159,7 @@ export class World {
     if (!this.garden.hand.length) return { why: 'none' };
     if (mode !== 'fly' && !afoot) return { why: 'mode' };
     if (!afoot && at.y - this.field.heightAt(at.x, at.z) > SOW.high) return { why: 'high' };
-    const plant = this.garden.sow({ position: at, ahead: camera.getWorldDirection(new THREE.Vector3()), afoot, far: afoot ? SOW.afoot : SOW.aloft + flight.speed * 0.6 });
+    const plant = this.garden.sow({ position: at, ahead: camera.getWorldDirection(new THREE.Vector3()), afoot, far: afoot ? SOW.afoot : Math.min(SOW.most, SOW.aloft + flight.speed * SOW.on) });
     this.harvest--; if (!afoot) flight.linger = { x: plant.x, y: this.field.heightAt(plant.x, plant.z) + plant.first * 0.55, z: plant.z, left: SOW.stay, for: SOW.stay };
     return { plant };
   }

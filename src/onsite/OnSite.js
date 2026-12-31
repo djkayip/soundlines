@@ -4,7 +4,8 @@ import { FLY } from '../config.js';
 import { lonLatToWorld } from '../data/projection.js';
 import { regionAt } from '../open/Region.js';
 import { Footing } from './Footing.js';
-import { Heading } from './Heading.js';
+import { Heading, screenTurn } from './Heading.js';
+import { Leap } from './Leap.js';
 import { deviceOf, helpFor } from './help.js';
 
 const EYE = 1.6;                   // metres above the ground
@@ -21,6 +22,7 @@ const SAY = {                      // what the visitor is told, in Korean as the
   reach: '씨앗이 바로 앞에 있어요. 화면에서 씨앗을 눌러 보세요.',
   far: (m) => `씨앗까지 ${m} m예요. 조금 더 가까이 걸어가서 눌러 주세요.`,
   met: (m) => `${m} m쯤 떨어진 곳에 다른 사람이 걷고 있어요. 화면으로 둘러보세요.`,
+  leap: '제자리에서 폴짝 뛰어 보세요. 높이 솟아올랐다가 천천히 내려와요. 뛰기 전에 주변을 살피고 휴대폰을 꼭 쥐어 주세요.',
   still: '이 기기에는 방향 센서가 없거나 꺼져 있어요. 화면을 밀어 둘러보세요.',
 };
 
@@ -32,8 +34,10 @@ export class OnSite {
   /**
    * @param {(x:number, z:number) => number} ground
    * @param {(x:number, z:number, near:{x:number, z:number}) => {x:number, z:number}} open  the nearest place that is not inside a trunk or a wall
+   * @param {(x:number, z:number, y:number) => number} roof  underside of whatever masonry hangs above
    */
-  constructor(dom, ground, open) {
+  constructor(dom, ground, open, roof = () => Infinity) {
+    this.roof = roof; this.leap = new Leap(); this.apple = /iphone|ipad/.test(deviceOf(navigator).phone ?? '');
     this.ground = ground; this.open = open; this.on = false; this.footing = new Footing(); this.heading = new Heading();
     this.position = new THREE.Vector3(); this.aside = { x: 0, z: 0 }; this.want = { x: 0, z: 0 }; this.asked = { x: Infinity, z: 0 };
     this.home = { x: 0, z: 0 }; // where one begins who is not in the valley
@@ -72,23 +76,26 @@ export class OnSite {
     const ask = (E) => { try { return E?.requestPermission?.() ?? 'granted'; } catch { return 'denied'; } };
     const answers = Promise.allSettled([ask(window.DeviceOrientationEvent), ask(window.DeviceMotionEvent)]);
     const turn = (this.turn = (this.turn ?? 0) + 1);
-    this.stop(); this.turn = turn; this.on = true; this.footing.reset(); this.placed = false; this.anchor = null; this.away = false; this.blind = null; this.calm = false; this.asked.x = Infinity;
+    this.stop(); this.turn = turn; this.on = true; this.footing.reset(); this.leap.reset(); this.placed = false; this.anchor = null; this.away = false; this.blind = null; this.calm = false; this.asked.x = Infinity;
     if (!this.heading.known) { this.heading.trim = -heading; this.heading.tilt = 0; }
     this.#say('seek');
     const [facing] = await answers;
     if (turn !== this.turn || !this.on) return;
     if (facing.status === 'rejected') { this.#say('tap', true); return; } // opened by a link, without a press
-    this.ears = new AbortController(); const { signal } = this.ears, upright = () => { this.heading.screen = screen.orientation?.angle ?? window.orientation ?? 0; };
-    upright(); addEventListener('orientationchange', upright, { signal }); screen.orientation?.addEventListener?.('change', upright, { signal });
+    this.ears = new AbortController(); const { signal } = this.ears;
     this.barred = facing.value === 'denied'; this.saidStill = false;
     if (facing.value === 'granted') {
       addEventListener('deviceorientation', (e) => this.#turn(e), { signal });
       addEventListener('deviceorientationabsolute', (e) => { if (e.alpha === null) return; const now = performance.now(); if (!(now - this.heading.last < 500)) this.heading.turn(e.alpha, e.beta, e.gamma, now); this.heading.absolute(e.alpha, e.beta, e.gamma, now); }, { signal });
-      addEventListener('devicemotion', ({ accelerationIncludingGravity: a }) => { if (a && a.x !== null) this.footing.feel(a.x, a.y, a.z, this.heading.heading, performance.now()); }, { signal });
+      addEventListener('devicemotion', ({ accelerationIncludingGravity: a }) => { if (!a || a.x === null) return; const now = performance.now(); this.footing.feel(a.x, a.y, a.z, this.heading.heading, now); if (this.leap.feel(a.x, a.y, a.z, now)) this.#leapt(); }, { signal });
     }
     this.#wake(); this.since = performance.now();
     this.#locate();
   }
+
+  /** One has jumped, or pressed the space bar where there is nothing to jump with. */
+  jump() { if (this.on && this.footing.known && !this.waits && this.leap.go()) this.#leapt(); }
+  #leapt() { this.jumped = true; if (this.what === 'leap') this.note = null; }
 
   #locate() {
     if (!navigator.geolocation) { this.#lost('weak'); return; }
@@ -165,6 +172,7 @@ export class OnSite {
   /** @returns {boolean}  whether the view has to be set down elsewhere rather than glide there */
   update(dt) {
     const now = performance.now(), { footing, heading, position: p } = this;
+    heading.screen = screenTurn({ type: screen.orientation?.type, angle: screen.orientation?.angle, turned: window.orientation, apple: this.apple }, heading.known ? heading.raw : null, heading.screen);
     heading.update(dt);
     const { x, z } = footing.update(dt, now);
     if (this.on && this.since) { // what there is to say
@@ -172,7 +180,7 @@ export class OnSite {
       if (!heading.known && now - this.since > 2500 && !this.saidStill && this.what !== 'blind' && this.what !== 'tap' && !(this.barred && (!footing.known || now - this.told < 4000))) { this.saidStill = true; if (this.barred) this.#help('motion'); else this.#say('still'); }
       else if (this.what === 'here' && vague && now - this.told > 4000) this.#say('vague', false, footing.accuracy);
       else if (this.what === 'vague' && !vague) this.#say('here');
-      else if (this.note && !this.note.press && this.what !== 'seek' && this.what !== 'vague' && this.what !== 'wait' && now - this.told > 9000) this.note = null;
+      else if (this.note && !this.note.press && this.what !== 'seek' && this.what !== 'vague' && this.what !== 'wait' && now - this.told > 9000) { const met = this.what === 'here'; this.note = null; if (met && footing.feels && !this.jumped) this.#say('leap'); }
     }
     if (!footing.known) return false;
     // The true place may be inside a trunk or a wall of this world: then one is led round it.
@@ -181,7 +189,8 @@ export class OnSite {
     const ease = cut ? 1 : 1 - Math.exp(-1.6 * dt);
     this.aside.x += (this.want.x - this.aside.x) * ease; this.aside.z += (this.want.z - this.aside.z) * ease;
     p.x = clamp(x + this.aside.x, FLY.cx - FLY.x, FLY.cx + FLY.x); p.z = clamp(z + this.aside.z, FLY.cz - FLY.z, FLY.cz + FLY.z);
-    const y = this.ground(p.x, p.z) + EYE; p.y = cut ? y : Math.max(p.y + (y - p.y) * (1 - Math.exp(-5 * dt)), y - 0.4);
+    const y = this.ground(p.x, p.z) + EYE, foot = this.level ?? y; this.level = cut ? y : Math.max(foot + (y - foot) * (1 - Math.exp(-5 * dt)), y - 0.4);
+    p.y = this.level + this.leap.update(dt, this.leap.aloft ? this.roof(p.x, p.z, p.y) - this.level - 1.5 : Infinity);
     return cut;
   }
 }

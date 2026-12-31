@@ -13,6 +13,22 @@ function attitude(alpha, beta, gamma, out) { return out.setFromEuler(euler.set(b
 function side(q, x, y, z) { v.set(x, y, z).applyQuaternion(q); return { heading: Math.atan2(v.x, -v.z), level: Math.hypot(v.x, v.z) }; }
 
 /**
+ * How far the picture on the screen is turned against the device, as its sensors understand it: 0, 90, -90 or 180.
+ * They mean the device held upright, always. `screen.orientation.angle` does not: on an iPad it is counted from landscape,
+ * so that everything lay on its side however one held it. So on Apple's devices the kind of picture comes from its name
+ * (`portrait-primary`), the side from `window.orientation`, and where that is missing or says something else, from gravity.
+ * @param {{type?:string, angle?:number, turned?:number, apple:boolean}} o  @param {Quaternion|null} raw  the device's attitude  @param {number} last
+ */
+export function screenTurn({ type = '', angle, turned: old, apple }, raw, last = 0) {
+  if (!apple) return angle ?? old ?? 0;
+  const lies = type ? type.startsWith('landscape') : Math.abs(old ?? 0) === 90;
+  if (Number.isFinite(old) && (Math.abs(old) === 90) === lies) return old;
+  const up = raw ? v.set(...(lies ? [1, 0, 0] : [0, 1, 0])).applyQuaternion(raw).y : 0; // which of its edges is the upper one
+  if (Math.abs(up) > 0.25) return lies ? (up > 0 ? 90 : -90) : up > 0 ? 0 : 180;
+  return (Math.abs(last) === 90) === lies ? last : lies ? 90 : 0;
+}
+
+/**
  * Where a phone looks. Two sensors share the work: the gyroscope follows every turn at once and smoothly but does not
  * know north, the compass knows north but trembles and is late. So the gyroscope turns the view, and the
  * compass only corrects, slowly, by how much the gyroscope's own north is off. No DOM in here, so it runs in Node.
@@ -36,7 +52,9 @@ export class Heading {
     if (!this.known || !Number.isFinite(degrees) || accuracy < 0) return;
     const heading = (degrees + DECLINATION) * RAD, top = side(this.raw, 0, 1, 0), back = side(this.raw, 0, 0, -1);
     const [a, b] = [wrap(top.heading - heading), wrap(back.heading - heading)], agree = top.level > 0.17 && back.level > 0.3 && Math.abs(wrap(a - b)) < 0.25 && v.set(0, 1, 0).applyQuaternion(this.raw).y > 0;
-    if (agree) this.#correct(wrap(b + wrap(a - b) * 0.5), 1, accuracy, now);
+    const onSide = Math.abs(v.set(1, 0, 0).applyQuaternion(this.raw).y) > 0.6; // held across: its top edge lies level and points to the left or right, and that is what is meant
+    if (onSide && top.level > 0.8) this.#correct(a, 1, accuracy, now);
+    else if (agree) this.#correct(wrap(b + wrap(a - b) * 0.5), 1, accuracy, now);
     else {
       const likely = this.off === null ? (back.level > 0.5 ? b : a) : Math.abs(wrap(a - this.off)) * (2 - top.level) < Math.abs(wrap(b - this.off)) * (2 - back.level) ? a : b;
       if (this.sure < 1 || Math.abs(wrap(likely - this.off)) < 0.5) this.#correct(likely, 0.15, accuracy, now);

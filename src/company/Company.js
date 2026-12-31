@@ -165,7 +165,7 @@ export class Company extends THREE.Group {
       const { at, velocity, seeds } = o.track, when = o.track.moment(now);
       while (o.due.length && o.due[0].stamp <= when + 8) o.due.shift().run();
       if (!o.there) o.walks = +o.track.afoot; else o.walks = clamp(o.walks + (o.track.afoot ? dt : -dt) / TURNS);
-      if (o.track.afoot) { o.ground = this.world.field.heightAt(at.x, at.z); at.y = o.ground + 1.6; o.pace = (o.pace ?? 0) + (Math.min(1, Math.hypot(velocity.x, velocity.z) / 1.4) - (o.pace ?? 0)) * Math.min(1, 2 * dt); }
+      if (o.track.afoot) { o.ground = this.world.field.heightAt(at.x, at.z); const up = at.y - o.ground - 1.6; at.y = o.ground + 1.6 + Math.max(0, up) * smoothstep(1, 3, up); /* who jumps is seen to rise */ o.pace = (o.pace ?? 0) + (Math.min(1, Math.hypot(velocity.x, velocity.z) / 1.4) - (o.pace ?? 0)) * Math.min(1, 2 * dt); }
       else at.y = Math.max(at.y, this.world.field.heightAt(at.x, at.z) + 1.4);
       if (o.left || o.print !== this.print) continue;
       for (const [i, s] of seeds) {

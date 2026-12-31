@@ -2,6 +2,7 @@ import { SOWABLE } from '../seeds/sowing.js';
 import { worldToLonLat } from '../data/projection.js';
 import { DATUM_M, METERS_PER_UNIT, RUINS, VERTICAL } from '../config.js';
 import { touch } from '../core/quality.js';
+import { FLIGHT } from '../camera/FlightController.js';
 import { DECAY, DECAY_PRESETS } from '../ruins/decay.js';
 import { FORCES } from '../seeds/seedPhysics.js';
 import { MiniMap } from './MiniMap.js';
@@ -16,7 +17,7 @@ const HINTS = {
   cinematic: 'Gliding along the soundlines',
   walk: 'On a phone, out there: your real place and the way you look, shown in this world. Drag to set the direction right; walk up to a seed and touch it',
   orbit: 'Drag to orbit, scroll to zoom, right-drag to pan',
-  fly: 'Drag to steer, scroll for throttle, Q and E to sink and rise, Shift to slow down',
+  fly: 'Drag to steer, - and + or scroll for speed down to hovering, Q and E to sink and rise, Shift to slow down',
 };
 const SOWING = { // what is said on sowing
   other: '이 씨앗은 아직 심을 수 없어요. 지금은 쌓인 원반의 씨앗만 심을 수 있어요.',
@@ -76,7 +77,7 @@ export class HUD {
     this.place.innerHTML = '<strong></strong><span></span><span class="sky"></span>';
     this.keys = document.createElement('div');
     this.keys.id = 'keys';
-    this.keys.innerHTML = touch ? '<span>Drag to steer, second finger for <kbd class="space">Turbo<i></i></kbd></span>' : '<span><kbd>WASD</kbd> or <kbd>Arrows</kbd> to fly</span><span><kbd class="space">Space<i></i></kbd> Turbo</span>';
+    this.keys.innerHTML = touch ? '<span>Drag to steer, second finger for <kbd class="space">Turbo<i></i></kbd></span>' : '<span><kbd>WASD</kbd> or <kbd>Arrows</kbd> to fly</span><span><kbd class="space">Space<i></i></kbd> Turbo</span><span><kbd>−</kbd><kbd>+</kbd> <b class="pace"></b></span>';
     this.note = document.createElement('div');
     this.note.id = 'note'; this.note.lang = 'ko'; this.note.setAttribute('role', 'status'); this.note.hidden = true;
     this.note.onclick = (e) => { const does = e.target.dataset?.does; if (does) this.#answer(does, e.target); };
@@ -121,12 +122,18 @@ export class HUD {
       told.textContent = words; sky.textContent = [weather.words, weather.moon.name].filter(Boolean).join('  ·  ');
     };
     weather.onChange();
-    $('[name=speed]').oninput = (e) => { rig.speed = +e.target.value; };
+    $('[name=speed]').oninput = (e) => { rig.setSpeed(+e.target.value); };
     for (const f of this.el.querySelectorAll('[data-force]')) {
       f.oninput = () => { FORCES[f.dataset.force] = f.value / 100; f.nextElementSibling.textContent = `${f.value}%`; };
       f.value = FORCES[f.dataset.force] * 100; f.oninput();
     }
-    rig.onSpeed = (v) => { $('[name=speed]').value = v; };
+    this.pace = this.keys.querySelector('.pace');
+    if (touch) { // a thumb's button: stand still in the air, or go on
+      this.hover = Object.assign(document.createElement('button'), { id: 'hover', type: 'button', lang: 'ko' });
+      this.hover.onclick = () => { this.hover.blur(); rig.hover(); }; document.body.append(this.hover);
+    }
+    const paced = (v) => { $('[name=speed]').value = v; if (this.pace) this.pace.textContent = v ? `${Math.round(FLIGHT.cruise * v * 3.6)} km/h` : 'Hover'; if (this.hover) { this.hover.textContent = v ? '호버' : '출발'; this.hover.setAttribute('aria-label', v ? '공중에 멈추기' : '다시 날기'); this.hover.classList.toggle('still', !v); } };
+    rig.onSpeed = paced; paced(rig.speed);
     const invert = $('[name=invert]');
     // Keys and mouse work like a stick; a finger leads the way it moves. Each remembers its own choice.
     const wish = touch ? 'invert-touch' : 'invert';
@@ -169,7 +176,9 @@ export class HUD {
     $('.seed:not(.ruin-seed)').onsubmit = (e) => { e.preventDefault(); reseed(parseInt(this.seedInput.value, 10) || 0); this.seedInput.blur(); };
     const random = () => !fixed && reseed(Math.floor(Math.random() * 1e6));
     $('[data-new]').onclick = random;
-    addEventListener('keydown', (e) => {
+    addEventListener('keydown', (e) => { // - and + may be held down
+      const step = e.code === 'NumpadAdd' || e.key === '+' || e.code === 'Equal' ? 1 : e.code === 'NumpadSubtract' || e.key === '-' || e.code === 'Minus' ? -1 : 0;
+      if (step && rig.mode === 'fly' && !/numeric/.test(e.target.inputMode) && !e.metaKey && !e.ctrlKey && !e.altKey) { rig.faster(step); return; }
       if (/numeric/.test(e.target.inputMode) || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
       const mode = Object.keys(MODES)[['Digit1', 'Digit2', 'Digit3'].indexOf(e.code)];
       if (mode) this.setMode(mode);
@@ -190,7 +199,7 @@ export class HUD {
     this.rig.setMode(mode);
     this.hint.textContent = HINTS[mode];
     this.map.afoot = mode === 'walk';
-    this.keys.classList.toggle('on', mode === 'fly');
+    this.keys.classList.toggle('on', mode === 'fly'); if (this.hover) this.hover.hidden = mode !== 'fly';
     this.el.querySelectorAll('[data-mode]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.mode === mode));
   }
 

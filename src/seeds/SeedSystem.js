@@ -162,11 +162,11 @@ export class SeedSystem extends THREE.Group {
     motes.end();
   }
 
-  /** Throws a seed that is to be sown: it flies as anything thrown does, lands in `time` seconds, and is taken in by the ground. `reach`: metres to which rings of light run out from there. */
+  /** Shoots a seed that is to be sown: it flies as anything thrown does, point first and spinning, with a trail of its light, lands in `time` seconds, and is taken in by the ground. `reach`: metres to which rings of light run out from there. */
   cast({ from, to, time, tone, size, reach }) {
     const h = (a, b) => this.field.heightAt(a, b), going = to.clone().sub(from).divideScalar(time); going.y += 0.5 * FALL * time;
     if (this.thrown.length >= THROWN) this.thrown.shift();
-    this.thrown.push({ at: from.clone(), going, left: time, age: -time, to, tone, size, reach, slope: [(h(to.x + 2, to.z) - h(to.x - 2, to.z)) / 4, (h(to.x, to.z + 2) - h(to.x, to.z - 2)) / 4] });
+    this.thrown.push({ at: from.clone(), from: from.clone(), start: going.clone(), going, aim: going.clone().normalize(), left: time, age: -time, to, tone, size, reach, slope: [(h(to.x + 2, to.z) - h(to.x - 2, to.z)) / 4, (h(to.x, to.z + 2) - h(to.x, to.z - 2)) / 4] });
   }
 
   #fall(dt, time, n) {
@@ -174,11 +174,16 @@ export class SeedSystem extends THREE.Group {
     this.thrown = this.thrown.filter((s) => s.age < 4);
     for (const s of this.thrown) {
       const before = s.age; s.age += dt;
-      if (s.age < 0) { s.at.addScaledVector(s.going, dt); s.at.y -= 0.5 * FALL * dt * dt; s.going.y -= FALL * dt; } else if (before < 0) { s.at.copy(s.to); this.#burst({ position: s.at, tone: s.tone }, { right: EAST, up: SOUTH, ahead: SKY }, STILL, Math.min(1, s.reach / 14)); }
-      const sinks = clamp(s.age / SINKS), size = s.size * smoothstep(-s.left, -s.left + 0.35, s.age) * (1 - sinks * sinks);
+      const t = s.age + s.left, puff = t / 0.45; if (puff < 1) motes.put(s.from, -s.size * (0.3 + 0.9 * (1 - (1 - puff) ** 2)), s.tone, 0.8 * (1 - puff) ** 1.5, -1); // a hoop of light where it was let go
+      if (s.age < 0.25) for (let k = 1; k <= 10; k++) { // its trail: where it was a moment ago, drawn from the same throw
+        const b = Math.min(t, s.left) - k * 0.022, fade = (1 - k / 11) * (1 - clamp(s.age * 4)); if (b <= 0 || fade <= 0) continue;
+        motes.put(point.copy(s.from).addScaledVector(s.start, b).setY(s.from.y + s.start.y * b - 0.5 * FALL * b * b), s.size * 0.42 * fade, s.tone, 0.75 * fade);
+      }
+      if (s.age < 0) { s.at.addScaledVector(s.going, dt); s.at.y -= 0.5 * FALL * dt * dt; s.going.y -= FALL * dt; s.aim.copy(s.going).normalize(); } else if (before < 0) { s.at.copy(s.to); this.#burst({ position: s.at, tone: s.tone }, { right: EAST, up: SOUTH, ahead: SKY }, STILL, Math.min(1, s.reach / 14)); }
+      const sinks = clamp(s.age / SINKS), size = s.size * lerp(0.35, 1, smoothstep(-s.left, -s.left + 0.18, s.age)) * (1 - sinks * sinks);
       if (size > 0.01) {
-        point.copy(s.at); point.y += s.size * (0.35 - 0.9 * sinks); facing.setFromAxisAngle(SKY, s.age * 5);
-        pods.setMatrixAt(n, matrix.compose(point, facing, scale.setScalar(size))); s.tone.toArray(aTone.array, n * 3); aLife.array.set([1, 0.35 * (1 - clamp(s.age * 3 + 1)), 1.5], n * 3); n++;
+        point.copy(s.at); point.y += s.size * (0.35 - 0.9 * sinks); lunge.copy(s.aim).negate().lerp(SKY, smoothstep(0, 0.35, s.age)).normalize(); facing.setFromUnitVectors(SKY, lunge).multiply(spun.setFromAxisAngle(SKY, s.age * 13)); // its point goes first, and once in the ground it rights itself
+        pods.setMatrixAt(n, matrix.compose(point, facing, scale.setScalar(size))); s.tone.toArray(aTone.array, n * 3); aLife.array.set([1, 0.5 * (1 - smoothstep(0, 0.4, s.age)), 1.5], n * 3); n++;
         motes.put(point, size * 1.5, s.tone, 0.5 * Math.max(night, 0.5));
         if (s.age < 0) this.#shade(point, size, point.distanceTo(this.eye.position), night);
       }
@@ -235,7 +240,7 @@ export class SeedSystem extends THREE.Group {
   dispose() { this.pods.geometry.dispose(); this.pods.material.dispose(); this.pods.dispose(); this.motes.dispose(); }
 }
 const frustum = new THREE.Frustum(), view = new THREE.Matrix4(), ball = new THREE.Sphere(), matrix = new THREE.Matrix4(), scale = new THREE.Vector3();
-const EAST = new THREE.Vector3(1, 0, 0), SOUTH = new THREE.Vector3(0, 0, 1), SKY = new THREE.Vector3(0, 1, 0), STILL = new THREE.Vector3(), ground = new THREE.Vector3(), facing = new THREE.Quaternion();
+const EAST = new THREE.Vector3(1, 0, 0), SOUTH = new THREE.Vector3(0, 0, 1), SKY = new THREE.Vector3(0, 1, 0), STILL = new THREE.Vector3(), ground = new THREE.Vector3(), facing = new THREE.Quaternion(), spun = new THREE.Quaternion(), lunge = new THREE.Vector3();
 const going = new THREE.Vector3(), pole = new THREE.Vector3(), point = new THREE.Vector3(), slant = new THREE.Vector3(), PEARL = C('#fff4e6'), tint = new THREE.Color();
 
 /** The seed's own movement within its body, for the drawing and for its shadow. */

@@ -11,6 +11,8 @@ const EYE = 6, SPEED = 26, SPACING = 5;
 const FOV = 52, TALL_FOV = 66, TURBO_WIDER = 16; // degrees, bottom to top; upright phones need the taller lens to see as much
 const TAKE_OFF = { height: 5, view: 420, reach: 540 }; // height above the road, how far ahead the way should be clear, and how far from the start of a visit to look for a spot
 
+const SPEEDS = [0, 0.25, 0.5, 1, 1.5, 2, 3]; // on - and +, as shares of the cruise: hovering, 37, 73, 147, 220, 293 and 440 km/h
+
 /** Owns the camera: flight, cinematic track flythrough, walking in the real place, and a still view to turn about (orbit). */
 export class CameraRig {
   /** @param {import('../World.js').World} world */
@@ -29,7 +31,8 @@ export class CameraRig {
     this.motion = { boost: 0, speed: 0, roll: 0, turn: 0 }; // drives the turbo visuals
     this.shakeTime = 0;
 
-    this.walk = new OnSite(dom, (x, z) => field.heightAt(x, z), (x, z, near) => world.openAt(x, z, near));
+    this.walk = new OnSite(dom, (x, z) => field.heightAt(x, z), (x, z, near) => world.openAt(x, z, near), soffitAt); this.walk.leap.calm = this.calm;
+    addEventListener('keydown', (e) => { if (e.code !== 'Space' || this.mode !== 'walk' || e.repeat || (e.target instanceof Element && e.target.closest('input, button, select, textarea'))) return; e.preventDefault(); this.walk.jump(); });
     this.walk.onTouch = (x, y) => { if (!this.hop && world.seeds.visible) this.walk.touched(world.seeds.touch(x, y, this.camera, 80 / innerHeight)); }; // 40 points round it: a fingertip
     this.zoom = 1; this.recoil = 0; // follows walk.zoom, and springs back when the fingers let go
     this.orbit = new OrbitControls(camera, dom);
@@ -37,7 +40,7 @@ export class CameraRig {
     dom.addEventListener('wheel', (e) => { // in flight the wheel is the throttle
       if (this.mode === 'walk') { e.preventDefault(); this.walk.closer(Math.exp(-e.deltaY * 0.002)); clearTimeout(this.idle); this.idle = setTimeout(() => this.walk.release(), 350); }
       if (this.mode !== 'fly') return;
-      e.preventDefault(); this.speed = clamp(this.speed - e.deltaY * 0.0012, 0, 3); this.onSpeed?.(this.speed);
+      e.preventDefault(); this.setSpeed(clamp(this.speed - e.deltaY * 0.0012, 0, 3));
     }, { passive: false });
   }
 
@@ -48,11 +51,18 @@ export class CameraRig {
     this.charted = place; this.routes = buildRoutes(place); this.route = 0; this.distance = 60;
   }
 
+  /** The next speed up or down: from hovering on the spot to three times the cruise. */
+  faster(way) { const at = this.speed; this.setSpeed(way > 0 ? SPEEDS.find((v) => v > at + 0.01) ?? at : SPEEDS.findLast((v) => v < at - 0.01) ?? 0); }
+  setSpeed(v) { if (v === this.speed) return; if (v > this.speed) this.flight.linger = null; /* whoever speeds up has looked long enough */ if (this.speed > 0) this.before = this.speed; this.speed = v; this.onSpeed?.(v); }
+  /** Stand still in the air, or go on as fast as before. */
+  hover(on = this.speed > 0) { this.setSpeed(on ? 0 : this.before ?? 1); }
+
   get routeName() { return this.routes[this.route]?.name ?? ''; }
 
   setMode(mode) {
     if (mode === 'walk' && this.mode === 'walk') { if (this.walk.note?.press || this.walk.blind) this.walk.start(); return; } // asked again for leave to use the sensors
     if (mode === this.mode) return;
+    if (this.speed === 0) this.hover(false); // whoever hovered does not stand still in the next mode as well
     if (this.mode === 'walk') this.walk.stop();
     const previous = this.mode;
     this.mode = mode;

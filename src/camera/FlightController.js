@@ -24,7 +24,7 @@ export const FLIGHT = {
   step: 1 / 120, maxDt: 0.1,
 };
 
-const LINGER = { slow: 7, stop: 12, gain: 0.35, turn: 1.1, over: 2.5 }; // coming to look at what one has sown: metres a second at most, metres before it at which one hangs still; how briskly one turns to it; metres above its middle
+const LINGER = { stop: 12, gain: 0.7, turn: 1.1, over: 2.5 }; // coming to look at what one has sown: metres before it at which one hangs still, and how briskly one comes there; how briskly one turns to it; metres above its middle
 /** Taking off from where one stood on foot, in seconds: it floats up first, and the way ahead comes by and by. `up`: metres a second at most. */
 const RISE = { up: 3.2, lifts: 2.2, rests: [5, 9], goes: [1, 9.5], nose: 0.04 };
 
@@ -107,8 +107,8 @@ export class FlightController {
       if ((look.left -= h) <= 0 || (turbo && look.left < look.for - 1)) this.linger = null;
       else {
         const dx = look.x - p.x, dz = look.z - p.z, far = Math.hypot(dx, dz), off = Math.atan2(-dx, -dz) - this.yaw, hands = 1 - Math.min(1, Math.hypot(turn, push) * 3), ease = damp(LINGER.turn * hands * smoothstep(0, 1.5, look.for - look.left), h);
-        near = clamp((far - LINGER.stop) * LINGER.gain, 0, LINGER.slow) + (F.cruise * this.throttle) * (1 - smoothstep(0, 1, look.for - look.left));
-        hold = hands * smoothstep(0, 1.5, look.for - look.left); down = clamp((look.y + LINGER.over - p.y) * 0.6, -5, 3) * hold;
+        near = Math.max(0, (far - LINGER.stop) * LINGER.gain); // who hovers stays where they are
+        hold = hands * smoothstep(0, 1.5, look.for - look.left); down = clamp((look.y + LINGER.over - p.y) * 0.6, -5, 3) * hold * Math.min(1, this.throttle * 4);
         this.yaw += Math.atan2(Math.sin(off), Math.cos(off)) * ease; this.pitch += (clamp(Math.atan2(look.y - p.y, far), -0.7, 0.3) - this.pitch) * ease;
       }
     }
@@ -130,7 +130,7 @@ export class FlightController {
     this.flex = lean + e * (x0 * cs + k0 * sn);
     this.flexVel = e * ((k0 * wd - z * w * x0) * cs - (x0 * wd + z * w * k0) * sn);
     // Hands off, the nose drifts back to the horizon.
-    this.pitch += -this.pitch * damp(0.3 * (1 - hold) * (1 - Math.min(1, Math.abs(nose) * 4)), h);
+    this.pitch += -this.pitch * damp(0.3 * (1 - hold) * smoothstep(0, F.slow, this.speed) * (1 - Math.min(1, Math.abs(nose) * 4)), h);
     if (rising) this.pitch += (RISE.nose - this.pitch) * damp(1.2 * smoothstep(0, 1.2, t0) * (1 - gone) * (1 - Math.min(1, Math.abs(nose) * 4)), h); // the phone may have pointed at the ground, or the sky
     if (Math.abs(this.pitch) > F.pitchLimit) this.pitch += (Math.sign(this.pitch) * F.pitchLimit - this.pitch) * damp(3, h);
 
@@ -143,12 +143,12 @@ export class FlightController {
     this.yaw += this.yawVel * h;
 
     const cruise = (slow ? F.slow : F.cruise) * this.throttle, want = cruise + (F.turbo * Math.max(this.throttle, 0.35) - cruise) * this.boost;
-    this.speed += (Math.min(want * gone, near) - this.speed) * damp(1.8, h);
+    this.speed += (Math.min(want * gone, near) - this.speed) * damp(this.linger ? 2.8 : 1.8, h);
 
     // Outward speed runs out just before the boundary, so it is never a wall.
     const spare = (at, v, limit) => (at * v > 0 ? v * (1 - smoothstep(limit - EDGE.brake, limit, Math.abs(at))) : v);
     const attitude = this.pitch + this.flex, cp = Math.cos(attitude), vx = spare(px, -Math.sin(this.yaw) * cp * this.speed, L.x), vz = spare(pz, -Math.cos(this.yaw) * cp * this.speed, L.z);
-    let vy = Math.sin(attitude) * this.speed * (1 - hold) + down + clamp(lift, -1, 1) * F.climb + floats;
+    let vy = Math.sin(attitude) * this.speed * (1 - hold) + down + clamp(lift, -1, 1) * F.climb * (0.35 + 0.65 * smoothstep(0, F.cruise, this.speed)) + floats;
     if (vy > 0) vy *= 1 - smoothstep(F.ceiling * 0.7, F.ceiling, p.y - Math.max(0, this.ground(p.x, p.z)));
 
     // Cushion: look along the path and find the climb that clears everything ahead. Open ground
@@ -192,7 +192,7 @@ export class FlightController {
     if (!ok) { this.reset(); this.position.copy(this.safe ?? this.position.set(0, 120, 0)); } // never hand a broken pose to the renderer
     (this.safe ??= new THREE.Vector3()).copy(this.position);
     this.yaw = Math.atan2(Math.sin(this.yaw), Math.cos(this.yaw));
-    this.quaternion.setFromEuler(euler.set(clamp(this.pitch + this.flex, -1.45, 1.45), this.yaw, this.roll, 'YXZ'));
+    this.quaternion.setFromEuler(euler.set(clamp(this.pitch + this.flex, -1.45, 1.45), this.yaw, this.roll * (0.3 + 0.7 * smoothstep(0, FLIGHT.slow, this.speed)), 'YXZ')); // hovering, it turns nearly level
   }
 }
 const euler = new THREE.Euler();
