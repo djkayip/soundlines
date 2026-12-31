@@ -19,10 +19,11 @@ const CELL = 4194304;
 
 /**
  * A frame of thin upright ribs that opens into a body and gathers again, with slanting cells set into it one by one: after a
- * hanging lantern the artist showed. The ribs are kin to the soundlines on the ground, a bundle of parallel lines: flat blades
- * set on edge, each in one piece from the ground to the crown, touching where they are gathered, with open air between them where
- * the body begins and ends. Between two neighbours stands a column of cells. Each is a low pyramid of four folded planes that
- * *stands out* from the frame and is cut off at its top by a window; its uppermost edge stands off a little farther.
+ * hanging lantern the artist showed. The ribs are kin to the soundlines on the ground, a bundle of parallel lines: thin
+ * plates set on edge that reach far in towards the axis, each in one piece from the ground to the crown, close together where they
+ * are gathered, with open air between them where the body begins and ends. Between two neighbours stands a column of cells. Each is a low pyramid of four folded planes that
+ * *stands out* from the frame and is cut off at its top by a window, from whose rim
+ * walls go down into it, so that it is felt as a body and not as a sheet; its uppermost edge stands off a little farther.
  * The windows open and shut one after another and shine as they open, so that light winds up the body; shut, a small lozenge is left of them.
  * Trees differ in how many ribs and rows there are, which way and how far the cells slant, where the body
  * is widest, in having one body or up to three on one bundle, and in a crown that gathers or opens as a cup.
@@ -88,21 +89,21 @@ export class CellLantern extends TreeSpecies {
       for (const k of o) { mb.hinge = [...ways[k].toArray(), w]; mb.vertex(pts[k], n, front[k], back[k], 0, 0); }
       mb.idx.push(start, start + 2, start + 1, start + 1, start + 2, start + 3); mb.grids.push({ start, rows: 2, row: 2, ...more });
     };
-    const blade = (0.8 * TAU * core) / N, deep = core * 0.75;
-    /** The frame: one blade to a rib, its outer edge and its two sides, from under the ground to the crown. */
+    const blade = (0.36 * TAU * core) / N;
+    /** The frame: one thin plate to a rib, set on edge and reaching far in towards the axis: its outer edge and its two sides, from under the ground to the crown. */
     const frame = () => {
       const K = 18 + 12 * count;
       for (let i = 0; i < N; i++) for (const face of [0, 1, 2]) {
         const start = mb.count;
         for (let k = 0; k <= K; k++) {
           const t = lerp(-0.03, 1, k / K), pos = at(i, t), r = radius(t), out = n.set(pos.x, 0, pos.z).normalize().clone(), side = new Vector3(-out.z, 0, out.x), wide = smoothstep(core * 1.6, R * 0.8, r);
-          const half = 0.5 * Math.min(blade, (0.8 * TAU * r) / N), front = [side.clone().multiplyScalar(-half), side.clone().multiplyScalar(half)], back = front.map((q) => q.clone().addScaledVector(out, -deep));
+          const deep = r - core * 0.12, half = 0.5 * blade, front = [side.clone().multiplyScalar(-half), side.clone().multiplyScalar(half)], back = front.map((q) => q.clone().addScaledVector(out, -deep));
           const ends = [front, [front[1], back[1]], [back[0], front[0]]][face], way = face ? side.multiplyScalar(face === 1 ? 1 : -1) : out;
-          const outer = p.rib.clone().lerp(p.ridge, 0.45 + 0.4 * wide), inner = p.rib.clone().lerp(p.ridge, 0.3 * wide);
+          const outer = p.ridge.clone().lerp(p.shade, face ? 0.1 + 0.25 * wide : 0.3 + 0.3 * wide), inner = p.rib;
           mb.hinge = still;
           ends.forEach((q, j) => { const c = face && (face === 1 ? j : 1 - j) ? inner : outer; mb.vertex(q.clone().add(pos).addScaledVector(out, blade * 0.3), way, c, c, 0, 0); });
         }
-        mb.grids.push({ start, rows: K + 1, row: 2, ...(face && { skin: deep }) });
+        mb.grids.push({ start, rows: K + 1, row: 2, ...(face && { skin: core * 0.8 }) });
         for (let k = 0; k < K; k++) { const q = start + k * 2; mb.idx.push(q, q + 2, q + 1, q + 1, q + 2, q + 3); }
       }
     };
@@ -116,15 +117,19 @@ export class CellLantern extends TreeSpecies {
       for (let i = 0; i < N; i++) for (let k = 0; k < rows; k++) {
         const v = (k + 0.5) / rows, full = Math.sin(Math.PI * lerp(0.1, 0.9, v)) ** 0.6;
         // Its corners lie against the sides of the two ribs; cells of a column meet edge to edge.
-        const corner = (u, w) => { const t = t0 + (k + w + u * slant) * step, gap = (0.42 * Math.min(blade, (0.8 * TAU * radius(t)) / N) * N) / (TAU * radius(t)); return at(i + lerp(gap, 1 - gap, u), t); }, outer = [corner(0, 0), corner(1, 0), corner(0, 1), corner(1, 1)];
+        const corner = (u, w) => { const t = t0 + (k + w + u * slant) * step, gap = (0.42 * blade * N) / (TAU * radius(t)); return at(i + lerp(gap, 1 - gap, u), t); }, outer = [corner(0, 0), corner(1, 0), corner(0, 1), corner(1, 1)];
         const mid = outer[0].clone().add(outer[1]).add(outer[2]).add(outer[3]).multiplyScalar(0.25), out = new Vector3(mid.x, 0, mid.z).normalize(), size = Math.min(outer[0].distanceTo(outer[1]), outer[0].distanceTo(outer[2]));
         const open = g.window * 0.78 * full * rng.range(0.85, 1.12), high = (0.16 + 0.55 * g.depth) * size, heart = mid.clone().addScaledVector(out, high);
         const inner = outer.map((o, j) => heart.clone().lerp(o, open).addScaledVector(out, open * high + (j > 1 ? 0.35 : 0) * g.lift * size)); // back out to the height of the heart: the window lies flat on top, its upper edge farther out
         const zero = new Vector3(), shut = inner.map((q) => heart.clone().sub(q).multiplyScalar(0.7).addScaledVector(out, high * 0.25));
+        // From the rim of the window four walls go down into the cell: by them it is felt as a body, not as a sheet.
+        const wall = high * 0.8 + 0.2 * size, sole = inner.map((q) => q.clone().lerp(heart, 0.14).addScaledVector(out, -wall)), sunk = shut.map((q) => q.clone().multiplyScalar(0.94));
         const beat = Math.round((((k * climb) / TAU + (i * rounds) / N + b * 0.3) % 1) * 64), w = -(CELL + beat);
         // Lightest in the middle of the body, passing into the ribs towards either end.
         const end = smoothstep(0.3, 0, Math.min(v, 1 - v)) * 0.75, own = rng.range(0, 0.45), face = p.cell.clone().lerp(p.shade, Math.max(own, end * 1.2)), lip = face.clone().lerp(p.inside, 0.4), inn = p.inside.clone().lerp(p.deep, 0.2 + 0.6 * end + rng.range(0, 0.3));
         for (const [x, y] of [[0, 1], [1, 3], [3, 2], [2, 0]]) plane([outer[x], outer[y], inner[x], inner[y]], [zero, zero, shut[x], shut[y]], w, [face, face, lip, lip], [inn, inn, inn, inn], { skin: small });
+        const top = inn.clone().lerp(p.cell, 0.25), low = p.deep.clone().lerp(p.ridge, 0.35 + 0.4 * end), back = [p.shade, p.shade, low, low];
+        for (const [x, y] of [[0, 1], [1, 3], [3, 2], [2, 0]]) plane([inner[x], inner[y], sole[x], sole[y]], [shut[x], shut[y], sunk[x], sunk[y]], w, [top, top, low, low], back, { skin: small }, heart.clone().sub(inner[x].clone().add(inner[y]).multiplyScalar(0.5)));
       }
       // From where no window could be seen any more, the body is one sheet.
       const start = mb.count, K = 9;
