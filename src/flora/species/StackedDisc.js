@@ -3,7 +3,7 @@ import { TreeSpecies } from '../TreeSpecies.js';
 import { C } from '../../core/color.js';
 import { TAU, smoothstep, lerp, grade } from '../../core/math.js';
 import { slopes } from '../rock.js';
-import { WAYS, bent, grow, lower, upper, wishes } from '../discWays.js';
+import { FOLDS, SLOTS, WAYS, bent, folded, grow, lower, plain, reach, slot, spot, traits, upper, wishes } from '../discWays.js';
 
 const pal = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, C(v, 0.76)]));
 const PALETTES = [
@@ -14,7 +14,7 @@ const PALETTES = [
 
 /**
  * Spinning-top towers: dishes joined by hourglass stems, each rocking on its own joint. Beside the tower they
- * grow in five other ways (discWays.js). All are planted by the room the tower takes, so that none has moved.
+ * grow in nine other ways, and over these lie traits: where a tree is broad, when it stops growing (discWays.js). All are planted by the room the tower takes, so that none has moved.
  */
 export class StackedDisc extends TreeSpecies {
   id = 'disc'; label = 'Stacked-disc canopy'; swatch = '#ffa8b8'; share = 1.25; archetypes = 16;
@@ -53,9 +53,12 @@ export class StackedDisc extends TreeSpecies {
   /** How much a place asks for each of the ways. */
   wishes(site) { return wishes(site); }
 
+  /** What sets the trees of one form apart beside their way, or null. */
+  traits(way, rng) { const t = traits(way, rng); return plain(t) ? null : t; }
+
   build(g, rng, detail, mb) {
     const p = PALETTES[g.tint], seg = detail < 0.3 ? 12 : grade(16, 40, detail);
-    const other = mb.way && grow(mb.way.name, g, mb.way.seed);
+    const other = mb.way && grow(mb.way.name, g, mb.way.seed, mb.way.traits ?? undefined);
     if (other) { this.#other(other, p, seg, detail, mb); return; }
     const tiers = Math.max(2, Math.min(g.tiers, Math.floor(g.height / (g.radius * 0.36)))), gap = g.height / tiers; // room to lean between broad dishes
     const q = new Quaternion(), S = new Vector3(), M = new Matrix4();
@@ -102,9 +105,9 @@ export class StackedDisc extends TreeSpecies {
     });
   }
 
-  /** Wide striped plate resting on the ground. */
-  #plate(size, p, seg, mb) {
-    mb.lathe([[1, -0.12, p.under], [1, 0.02, p.rim], [0.86, 0.045, p.body], [0.85, 0.045, p.deep], [0.72, 0.06, p.deep], [0.71, 0.06, p.band], [0.5, 0.085, p.body], [0.3, 0.16, p.deep], [0.16, 0.3, p.body], [0.1, 0.5, p.body]], seg, new Matrix4().compose(new Vector3(0, 0.2, 0), new Quaternion(), new Vector3(size, size * 0.6, size)));
+  /** Wide striped plate resting on the ground; its middle rises `x` and `z` aslant, along the stem that stands on it. */
+  #plate(size, p, seg, mb, x = 0, z = 0) {
+    mb.lathe([[1, -0.12, p.under], [1, 0.02, p.rim], [0.86, 0.045, p.body], [0.85, 0.045, p.deep], [0.72, 0.06, p.deep], [0.71, 0.06, p.band], [0.5, 0.085, p.body], [0.3, 0.16, p.deep], [0.16, 0.3, p.body], [0.1, 0.5, p.body]], seg, new Matrix4().set(size, x * size * 0.6, 0, 0, 0, size * 0.6, 0, 0.2, 0, z * size * 0.6, size, 0, 0, 0, 0, 1));
   }
 
   /** Hourglass stem, `w` wide, from the dish below, or the ground, up to dish `d`. Its ends lean with the dishes they join. */
@@ -121,15 +124,16 @@ export class StackedDisc extends TreeSpecies {
   /** The mesh of a tree that grew in another way than the tower's, made to fit into the room of the tower it is planted by. */
   #other({ foot, dishes, stems }, p, seg, detail, mb) {
     const { height, radius } = mb.way, up = new Vector3(0, 1, 0), v = new Vector3(), M = new Matrix4();
-    let top = 0, reach = foot;
+    let top = 0, wide = foot;
     for (const d of dishes) {
-      const tilt = Math.hypot(...d.lean), lift = Math.max(bent(d, 1), 0.22 * d.thick + d.body); d.at = new Vector3(...d.at);
+      const tilt = Math.hypot(...d.lean), lift = Math.max(bent(d, 1) + Math.abs(folded(d, 1, 0)), 0.22 * d.thick + d.body), R = reach(d); d.at = new Vector3(...d.at);
       d.turn = new Quaternion().setFromAxisAngle(v.set(d.lean[0] / (tilt || 1), 0, d.lean[1] / (tilt || 1)), tilt);
-      top = Math.max(top, d.at.y + lift + d.R * Math.sin(tilt)); reach = Math.max(reach, Math.hypot(d.at.x, d.at.z) + d.R);
+      top = Math.max(top, d.at.y + lift + R * Math.sin(tilt)); wide = Math.max(wide, Math.hypot(d.at.x, d.at.z) + R);
     }
-    const k = Math.min(1.1, height / top, radius / reach);
+    const k = Math.min(1.1, height / top, radius / wide);
     for (const d of dishes) { d.at.multiplyScalar(k); d.R *= k; d.thick *= k; d.body *= k; }
-    this.#plate(foot * k, p, seg, mb);
+    const first = dishes[stems.find((s) => s.from < 0).to].at;
+    this.#plate(foot * k, p, seg, mb, first.x / first.y, first.z / first.y);
     for (const { from, to, root, w } of stems) {
       const lo = dishes[from], start = root ? new Vector3(...root).multiplyScalar(k) : lo.at.clone();
       if (lo?.body) start.addScaledVector(v.copy(up).applyQuaternion(lo.turn), lo.body * 0.8);
@@ -141,7 +145,13 @@ export class StackedDisc extends TreeSpecies {
       mb.rock(d.at, d.tier, d.amp); M.compose(d.at, d.turn, v.set(d.R, d.R, d.R));
       const rings = d.knot ? KNOT : d.body ? (few ? GROWN.filter((q) => q[3]) : GROWN) : [...(few && !d.curve ? UNDER.filter((q) => q[3]) : UNDER), ...(few ? OVER.filter((q) => q[3]) : OVER), ...(d.top && !few ? BUTTON : HEART)];
       // Rings are given in thicknesses. A cup bends them up, a grown body draws them out to its middle.
-      mb.lathe(rings.map(([r, y, tone]) => [r, (y * d.thick + bent(d, r) + (y > 0.05 ? d.body * (1 - r) : 0)) / d.R, p[tone]]), round, M);
+      const high = (r, y) => y * d.thick + bent(d, r) + (y > 0.05 ? d.body * (1 - r) : 0);
+      if (!(d.fold || d.split || d.side || d.crest)) { mb.lathe(rings.map(([r, y, tone]) => [r, high(r, y) / d.R, p[tone]]), round, M); continue; }
+      const cut = d.split && slot(d), angles = around(round, d);
+      mb.shell(rings.map(([r, y, tone]) => [r, y, p[tone]]), angles, (r, y, q) => {
+        const most = cut && ((((q * SLOTS) / TAU) % 1) + 1) % 1 < cut[0] ? cut[1] : 1, at = Math.min(r, most), [x, z] = spot(d, at, q);
+        return new Vector3(x, high(at, y) + folded(d, at, q), z).applyQuaternion(d.turn).add(d.at);
+      });
     }
     mb.rock();
   }
@@ -183,6 +193,14 @@ export class StackedDisc extends TreeSpecies {
     }
     for (const d of dishes) pose(d, [0, 0], 0.01);
   }
+}
+
+/** Angles at which a dish that is not round is cut: evenly, and close on both sides of every ridge and every slot's edge, so that these stay sharp. */
+function around(count, d) {
+  const all = Array.from({ length: count + 1 }, (_, i) => (i / count) * TAU), add = (q, e) => { for (const v of [q - e, q + e]) if (v > 1e-4 && v < TAU - 1e-4) all.push(v); };
+  if (d.fold) for (let k = 0; k <= FOLDS * 2; k++) add((k / (FOLDS * 2)) * TAU, 0.006);
+  if (d.split) { const [wide] = slot(d); for (let k = 0; k <= SLOTS; k++) { add((k / SLOTS) * TAU, 0.002); add(((k + wide) / SLOTS) * TAU, 0.002); } }
+  return all.sort((a, b) => a - b);
 }
 
 /** Middle of the topmost dish: a low button of rings, with a groove round its heart. */

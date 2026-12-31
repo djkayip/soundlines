@@ -25,6 +25,7 @@ export const shared = {
   uGlowMap: { value: null },                                       // light cast by the trees, see atmosphere/GlowField.js
   uGlowAt: { value: new Vector2() },                               // the middle of that map
   uRipple: { value: new Vector4(0, 0, 0, 1) },                     // light running out over the view when a seed is taken in: colour on screen, progress (1 = none)
+  uGreet: { value: new Vector4(0, 0, 0, 0) },                      // a seed has been sown at x, z: light runs out from there through the trees, now so many metres off, so strong
   uMist: { value: 0 }, uMistCool: { value: new Color() }, uMistWarm: { value: new Color() }, // morning mist, and fog
   uMistTall: { value: 52 },                                        // metres in which it thins to a third
   // The real weather, written by weather/Weather.js: shares 0..1.

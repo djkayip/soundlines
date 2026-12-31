@@ -16,6 +16,8 @@ const BEAM = { tall: 95, from: 60, to: 1700 };          // the thread of light a
 const SPARKS = Math.round(120 * quality.streaks), RIPPLE = 1.7; // sparks when a seed is taken in, and seconds the light takes to run out to the edge of the view
 const SHADE = { to: 700 };       // metres from which the shadow under a seed is seen
 const GOLDEN = 2.39996;
+const THROWN = 4;               // seeds that may be on their way into the ground at once
+const SINKS = 1.5, FALL = 9.8;   // seconds in which one that has landed goes into the ground; and the pull of the earth
 
 /**
  * Seeds hovering beside the trees that bore them, moored as on a soft spring and rocked by the
@@ -44,13 +46,14 @@ export class SeedSystem extends THREE.Group {
     this.name = 'seeds'; this.field = field; this.trees = trees; this.surface = surface; this.gathered = gathered;
     /** @type {Seed[]}  by their numbers, the same for everyone; those of regions that are not open are missing, so go through it with forEach, filter and the like, which leave gaps out */
     this.list = [];
-    const g = seedGeometry(), n = SLOTS, each = (size) => new THREE.InstancedBufferAttribute(new Float32Array(n * size), size).setUsage(THREE.DynamicDrawUsage);
+    const g = seedGeometry(), n = SLOTS + THROWN, each = (size) => new THREE.InstancedBufferAttribute(new Float32Array(n * size), size).setUsage(THREE.DynamicDrawUsage);
     g.setAttribute('aTone', each(3)); g.setAttribute('aLife', each(3));
     this.pods = new THREE.InstancedMesh(g, podMaterial(), n);
     this.pods.instanceMatrix.setUsage(THREE.DynamicDrawUsage); this.pods.frustumCulled = false; this.pods.count = 0;
     this.pods.castShadow = this.pods.receiveShadow = true; this.pods.customDepthMaterial = podShadow();
     this.motes = new Motes(n * 2 + 900);
     this.small = 0; // 1 for one on foot
+    this.thrown = [];  // on their way into the ground, see cast()
     this.sparks = []; // those in the air: { age, life, space, at, way, size, tone }
     this.eye = { position: new THREE.Vector3(), from: new THREE.Vector3(), right: new THREE.Vector3(), up: new THREE.Vector3(), ahead: new THREE.Vector3(), span: 1 };
     this.add(this.pods, this.motes);
@@ -141,6 +144,7 @@ export class SeedSystem extends THREE.Group {
       s.tone.toArray(aTone.array, n * 3); aLife.array.set([s.phase, body.free * (0.5 + 0.5 * body.near), light], n * 3); n++;
       motes.put(s.position, size * 1.25, s.tone, Math.min(light, 1.15) * 0.5 * Math.max(night, 0.6 * smoothstep(lerp(150, 40, small), lerp(500, 160, small), away)) * lerp(0.35, 1, calm)); // a glow in the dark, or far off; by day and near there is only the thing itself
     });
+    n = this.#fall(dt, time, n);
     pods.count = n; pods.visible = n > 0;
     pods.instanceMatrix.needsUpdate = aTone.needsUpdate = aLife.needsUpdate = n > 0;
 
@@ -156,6 +160,34 @@ export class SeedSystem extends THREE.Group {
     }
     this.sparks.length = kept;
     motes.end();
+  }
+
+  /** Throws a seed that is to be sown: it flies as anything thrown does, lands in `time` seconds, and is taken in by the ground. `reach`: metres to which rings of light run out from there. */
+  cast({ from, to, time, tone, size, reach }) {
+    const h = (a, b) => this.field.heightAt(a, b), going = to.clone().sub(from).divideScalar(time); going.y += 0.5 * FALL * time;
+    if (this.thrown.length >= THROWN) this.thrown.shift();
+    this.thrown.push({ at: from.clone(), going, left: time, age: -time, to, tone, size, reach, slope: [(h(to.x + 2, to.z) - h(to.x - 2, to.z)) / 4, (h(to.x, to.z + 2) - h(to.x, to.z - 2)) / 4] });
+  }
+
+  #fall(dt, time, n) {
+    const { pods, motes } = this, { aTone, aLife } = pods.geometry.attributes, night = shared.uGlow.value;
+    this.thrown = this.thrown.filter((s) => s.age < 4);
+    for (const s of this.thrown) {
+      const before = s.age; s.age += dt;
+      if (s.age < 0) { s.at.addScaledVector(s.going, dt); s.at.y -= 0.5 * FALL * dt * dt; s.going.y -= FALL * dt; } else if (before < 0) { s.at.copy(s.to); this.#burst({ position: s.at, tone: s.tone }, { right: EAST, up: SOUTH, ahead: SKY }, STILL, Math.min(1, s.reach / 14)); }
+      const sinks = clamp(s.age / SINKS), size = s.size * smoothstep(-s.left, -s.left + 0.35, s.age) * (1 - sinks * sinks);
+      if (size > 0.01) {
+        point.copy(s.at); point.y += s.size * (0.35 - 0.9 * sinks); facing.setFromAxisAngle(SKY, s.age * 5);
+        pods.setMatrixAt(n, matrix.compose(point, facing, scale.setScalar(size))); s.tone.toArray(aTone.array, n * 3); aLife.array.set([1, 0.35 * (1 - clamp(s.age * 3 + 1)), 1.5], n * 3); n++;
+        motes.put(point, size * 1.5, s.tone, 0.5 * Math.max(night, 0.5));
+        if (s.age < 0) this.#shade(point, size, point.distanceTo(this.eye.position), night);
+      }
+      if (s.age > 0) for (let k = 0; k < 3; k++) { // its light runs out over the ground
+        const t = (s.age - k * 0.45) / 2.2; if (t <= 0 || t >= 1) continue;
+        motes.ring(ground.copy(s.to).setY(s.to.y + 0.06), 0.15 + s.reach * (1 - (1 - t) ** 2.2) * (1 - 0.18 * k), s.tone, 0.95 * (1 - t) ** 1.3, s.slope);
+      }
+    }
+    return n;
   }
 
   /** The soft shadow right under it, whatever the sun does: it ties the seed to a place on the ground, by which the eye judges how far off it is. */
@@ -203,6 +235,7 @@ export class SeedSystem extends THREE.Group {
   dispose() { this.pods.geometry.dispose(); this.pods.material.dispose(); this.pods.dispose(); this.motes.dispose(); }
 }
 const frustum = new THREE.Frustum(), view = new THREE.Matrix4(), ball = new THREE.Sphere(), matrix = new THREE.Matrix4(), scale = new THREE.Vector3();
+const EAST = new THREE.Vector3(1, 0, 0), SOUTH = new THREE.Vector3(0, 0, 1), SKY = new THREE.Vector3(0, 1, 0), STILL = new THREE.Vector3(), ground = new THREE.Vector3(), facing = new THREE.Quaternion();
 const going = new THREE.Vector3(), pole = new THREE.Vector3(), point = new THREE.Vector3(), slant = new THREE.Vector3(), PEARL = C('#fff4e6'), tint = new THREE.Color();
 
 /** The seed's own movement within its body, for the drawing and for its shadow. */

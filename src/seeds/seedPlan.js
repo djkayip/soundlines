@@ -2,6 +2,7 @@ import { Vector3 } from 'three';
 import { RNG, hashSeed } from '../core/prng.js';
 import { lonLatToWorld } from '../data/projection.js';
 import { signature } from '../flora/ForestPlan.js';
+import { merge } from './sowing.js';
 
 /** Chooses where the seeds of one region hover: some within the first view of a visit, the others spread over the land, each species with its share. */
 export function scatterSeeds(seed, trees, field, ruins) {
@@ -22,10 +23,13 @@ export function scatterSeeds(seed, trees, field, ruins) {
   for (const gap of [520, 420, 320, 200]) sow(hosts, rest, gap);
   found.length = Math.min(found.length, rest);
   for (const f of fixed) found.push(...standing(f, trees, field, ruins, found, rng));
-  return found.map(({ tree: t, at, always = false }, i) => ({
-    slot: first + i, id: `${seed}-${first + i}`, always, speciesId: t.species.id, color: signature(t), parent: { seed: t.genome.seed, genes: { ...t.genome.genes }, x: t.site.x, z: t.site.z },
+  // Each seed is the second generation: the tree beside it and the nearest other one of its kind have each given a copy of their genes.
+  const adults = trees.filter((t) => !t.inRuin && t.height > 14), mate = (t) => adults.reduce((a, b) => (b !== t && b.species === t.species && (!a || Math.hypot(b.site.x - t.site.x, b.site.z - t.site.z) < Math.hypot(a.site.x - t.site.x, a.site.z - t.site.z)) ? b : a), null) ?? t;
+  const kin = (t) => ({ seed: t.genome.seed, genes: { ...t.genome.genes }, x: t.site.x, z: t.site.z });
+  return found.map(({ tree: t, at, always = false }, i) => { const other = mate(t), dna = hashSeed(seed, 'seed', first + i), genes = merge(t.genome.genes, other.genome.genes, dna); return {
+    slot: first + i, id: `${seed}-${first + i}`, always, speciesId: t.species.id, color: signature({ species: t.species, genome: { genes } }), dna, genes, parent: kin(t), other: kin(other),
     at: [at.x, at.y, at.z], ground: field.heightAt(at.x, at.z), phase: rng.next() * 6.283, size: rng.range(5, 6.4), spin: rng.range(0.25, 0.5) * rng.sign(), breath: t.period,
-  }));
+  }; });
 }
 
 /** Seeds that are to stand on certain streets, wherever the forest leaves room on them: real places one can walk to. */

@@ -122,11 +122,11 @@ export class MiniMap {
     const now = performance.now(), was = this.drawn, aim = this.afoot ? STROLL[+this.wide] : this.wide ? WIDE : NEAR, still = Math.abs(aim / this.span - 1) < 0.002;
     const c = this.canvas, dpr = Math.min(devicePixelRatio, 2), w = Math.round(W * dpr), h = Math.round(H * dpr), resized = c.width !== w || c.height !== h;
     const seeds = (this.seeds?.() ?? []).filter((s) => s.state !== 'collected');
-    const others = this.others?.() ?? [];
+    const others = this.others?.() ?? [], plants = this.plants?.() ?? [];
     const moved = Math.hypot(p.x - was.x, p.z - was.z) * (W / this.span) + Math.abs(Math.sin((heading - was.heading) / 2)) * W;
-    if (now - was.at < 28 || (still && !resized && moved < 0.4 && was.sheet === this.sharp && was.seeds === seeds.length && (!was.pulse || now - was.at < 60))) return; // seeds pulse, fifteen times a second
+    if (now - was.at < 28 || (still && !resized && moved < 0.4 && was.sheet === this.sharp && was.seeds === seeds.length + plants.length && (!was.pulse || now - was.at < 60))) return; // seeds pulse, fifteen times a second
     this.span = still ? aim : aim + (this.span - aim) * Math.exp(-Math.min(0.1, (now - was.at) / 1000) * 4.5);
-    this.drawn = { x: p.x, z: p.z, heading, at: now, sheet: this.sharp, seeds: seeds.length, pulse: seeds.length + others.length + (this.marks?.length ?? 0) > 0 };
+    this.drawn = { x: p.x, z: p.z, heading, at: now, sheet: this.sharp, seeds: seeds.length + plants.length, pulse: seeds.length + others.length + (this.marks?.length ?? 0) > 0 };
     if (resized) { c.width = w; c.height = h; }
 
     const f = Math.max(0, (this.span - NEAR) / (WIDE - NEAR)), mid = { x: p.x + (FLY.cx - p.x) * f, z: p.z + (FLY.cz - p.z) * f };
@@ -168,6 +168,10 @@ export class MiniMap {
     g.fillStyle = beam; g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, 34, -Math.PI / 2 - 0.45, -Math.PI / 2 + 0.45); g.fill();
     arrow(g, 1, this.own ?? '#ff6a38');
     g.restore();
+    // What one has sown, over everything else: a round mark on a stem that stands on the true place. If none is on the map, the nearest shows at its rim.
+    const [vx, vy] = at(p), spots = plants.map((o) => { const [x, y] = at(o); return { x, y, color: o.color, far: Math.hypot(x - vx, y - vy) }; }), seen = spots.filter(({ x, y }) => x > 4 && y > 4 && x < W - 4 && y < H + 4);
+    for (const o of seen.sort((a, b) => a.y - b.y)) sprout(g, o.x, o.y, o.far < 22 ? 26 : 15, this.wide && !this.afoot ? 0.75 : 1, o.color);
+    if (!seen.length && spots.length) { const o = spots.reduce((a, b) => (a.far < b.far ? a : b)), t = Math.min((o.x > vx ? W - 12 - vx : vx - 12) / Math.max(1e-3, Math.abs(o.x - vx)), (o.y > vy ? H - 12 - vy : vy - 12) / Math.max(1e-3, Math.abs(o.y - vy))); sprout(g, vx + (o.x - vx) * t, vy + (o.y - vy) * t, 0, 0.8, o.color); }
     // A compass needle in the corner: its coral half points north.
     g.save(); g.translate(W - 17, 17);
     g.fillStyle = 'rgb(8 44 104 / .8)'; g.beginPath(); g.arc(0, 0, 11, 0, 7); g.fill(); g.rotate(-heading);
@@ -179,6 +183,15 @@ export class MiniMap {
 function arrow(g, size, color) {
   g.scale(size, size); g.beginPath(); g.moveTo(0, -8); g.lineTo(5.5, 6); g.lineTo(0, 3); g.lineTo(-5.5, 6); g.closePath();
   g.lineJoin = 'round'; g.strokeStyle = 'rgb(8 44 104 / .8)'; g.lineWidth = 3.6; g.stroke(); g.strokeStyle = '#fff6f0'; g.lineWidth = 1.7; g.stroke(); g.fillStyle = color; g.fill();
+}
+
+/** A plant one has sown: two dishes on a stem, in a round mark of its colour, `up` pixels above its place. */
+function sprout(g, x, y, up, size, color) {
+  g.save(); g.translate(x, y); g.scale(size, size); g.lineCap = 'round';
+  if (up) for (const [ink, wide] of [['rgb(8 44 104 / .85)', 4], ['#fff6f0', 1.8]]) { g.strokeStyle = ink; g.lineWidth = wide; g.beginPath(); g.moveTo(0, 0); g.lineTo(0, -up + 8); g.stroke(); }
+  g.translate(0, -up); g.beginPath(); g.arc(0, 0, 9, 0, 7); g.fillStyle = '#fff6f0'; g.strokeStyle = 'rgb(8 44 104 / .85)'; g.lineWidth = 3; g.stroke(); g.fill(); g.beginPath(); g.arc(0, 0, 7.6, 0, 7); g.fillStyle = color; g.fill();
+  g.strokeStyle = '#3a0d1c'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(0, 4.4); g.lineTo(0, -3.4); g.stroke(); g.lineWidth = 2; g.beginPath(); g.moveTo(-4.4, -3.4); g.lineTo(4.4, -3.4); g.moveTo(-2.8, 0.7); g.lineTo(2.8, 0.7); g.stroke();
+  g.restore();
 }
 
 /** One on foot: a round mark, with a nib that shows which way they look. */

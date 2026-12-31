@@ -24,6 +24,7 @@ export const FLIGHT = {
   step: 1 / 120, maxDt: 0.1,
 };
 
+const LINGER = { slow: 7, stop: 12, gain: 0.35, turn: 1.1, over: 2.5 }; // coming to look at what one has sown: metres a second at most, metres before it at which one hangs still; how briskly one turns to it; metres above its middle
 /** Taking off from where one stood on foot, in seconds: it floats up first, and the way ahead comes by and by. `up`: metres a second at most. */
 const RISE = { up: 3.2, lifts: 2.2, rests: [5, 9], goes: [1, 9.5], nose: 0.04 };
 
@@ -57,6 +58,7 @@ export class FlightController {
   reset() {
     this.yaw = this.pitch = this.roll = this.rollVel = 0;
     this.pitchVel = this.pitchAcc = this.flex = this.flexVel = this.yawVel = this.speed = this.lift = this.boost = 0;
+    this.linger = null;          // { x, y, z, left }: a place to hang before and look at, for so many seconds; turbo ends it
     this.rise = Infinity;        // seconds since one took off from the ground; Infinity when under way
   }
 
@@ -82,7 +84,7 @@ export class FlightController {
 
   #step(h, { pitch: push = 0, turn = 0, lift = 0, turbo = false, slow = false }) {
     const F = FLIGHT, p = this.position, L = this.limit;
-    this.boost += ((turbo ? 1 : 0) - this.boost) * damp(turbo ? 1.9 : 1.35, h);
+    this.boost += ((turbo && !this.linger ? 1 : 0) - this.boost) * damp(this.linger ? 3 : turbo ? 1.9 : 1.35, h);
 
     const t0 = this.rise, rising = t0 < RISE.goes[1]; // who asks for turbo is off the sooner
     this.rise = rising ? t0 + h * (1 + 1.5 * this.boost) : Infinity;
@@ -97,6 +99,18 @@ export class FlightController {
          off = Math.atan2(Math.sin(home - this.yaw), Math.cos(home - this.yaw));
       edge *= smoothstep(0.7, 1.5, Math.abs(off));
       turn += (clamp(-off * 1.4, -1, 1) - turn) * edge;
+    }
+
+    // Something was sown over there: the craft slows down, comes near and looks at it. Whoever steers meanwhile, steers.
+    let near = Infinity, down = 0, hold = 0; const look = this.linger;
+    if (look) {
+      if ((look.left -= h) <= 0 || (turbo && look.left < look.for - 1)) this.linger = null;
+      else {
+        const dx = look.x - p.x, dz = look.z - p.z, far = Math.hypot(dx, dz), off = Math.atan2(-dx, -dz) - this.yaw, hands = 1 - Math.min(1, Math.hypot(turn, push) * 3), ease = damp(LINGER.turn * hands * smoothstep(0, 1.5, look.for - look.left), h);
+        near = clamp((far - LINGER.stop) * LINGER.gain, 0, LINGER.slow) + (F.cruise * this.throttle) * (1 - smoothstep(0, 1, look.for - look.left));
+        hold = hands * smoothstep(0, 1.5, look.for - look.left); down = clamp((look.y + LINGER.over - p.y) * 0.6, -5, 3) * hold;
+        this.yaw += Math.atan2(Math.sin(off), Math.cos(off)) * ease; this.pitch += (clamp(Math.atan2(look.y - p.y, far), -0.7, 0.3) - this.pitch) * ease;
+      }
     }
 
     // Pitch: the stick asks for a rate; the last stretch before the limit resists.
@@ -116,7 +130,7 @@ export class FlightController {
     this.flex = lean + e * (x0 * cs + k0 * sn);
     this.flexVel = e * ((k0 * wd - z * w * x0) * cs - (x0 * wd + z * w * k0) * sn);
     // Hands off, the nose drifts back to the horizon.
-    this.pitch += -this.pitch * damp(0.3 * (1 - Math.min(1, Math.abs(nose) * 4)), h);
+    this.pitch += -this.pitch * damp(0.3 * (1 - hold) * (1 - Math.min(1, Math.abs(nose) * 4)), h);
     if (rising) this.pitch += (RISE.nose - this.pitch) * damp(1.2 * smoothstep(0, 1.2, t0) * (1 - gone) * (1 - Math.min(1, Math.abs(nose) * 4)), h); // the phone may have pointed at the ground, or the sky
     if (Math.abs(this.pitch) > F.pitchLimit) this.pitch += (Math.sign(this.pitch) * F.pitchLimit - this.pitch) * damp(3, h);
 
@@ -129,12 +143,12 @@ export class FlightController {
     this.yaw += this.yawVel * h;
 
     const cruise = (slow ? F.slow : F.cruise) * this.throttle, want = cruise + (F.turbo * Math.max(this.throttle, 0.35) - cruise) * this.boost;
-    this.speed += (want * gone - this.speed) * damp(1.8, h);
+    this.speed += (Math.min(want * gone, near) - this.speed) * damp(1.8, h);
 
     // Outward speed runs out just before the boundary, so it is never a wall.
     const spare = (at, v, limit) => (at * v > 0 ? v * (1 - smoothstep(limit - EDGE.brake, limit, Math.abs(at))) : v);
     const attitude = this.pitch + this.flex, cp = Math.cos(attitude), vx = spare(px, -Math.sin(this.yaw) * cp * this.speed, L.x), vz = spare(pz, -Math.cos(this.yaw) * cp * this.speed, L.z);
-    let vy = Math.sin(attitude) * this.speed + clamp(lift, -1, 1) * F.climb + floats;
+    let vy = Math.sin(attitude) * this.speed * (1 - hold) + down + clamp(lift, -1, 1) * F.climb + floats;
     if (vy > 0) vy *= 1 - smoothstep(F.ceiling * 0.7, F.ceiling, p.y - Math.max(0, this.ground(p.x, p.z)));
 
     // Cushion: look along the path and find the climb that clears everything ahead. Open ground

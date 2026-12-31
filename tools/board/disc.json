@@ -1,0 +1,8 @@
+{
+  "hero": [96, 92, 78], "sizes": ["colossus", "giant", "great", "grown", "sapling"], "hours": 88, "motion": 87, "beats": [20, 21.2, 22.4, 23.6, 24.8, 26],
+  "base": { "seed": 20250, "genes": { "height": 58, "tiers": 6, "radius": 20, "alternate": 0.4, "crown": 0.8, "tilt": 0.25, "waist": 0.13, "wander": 0.05, "tint": 0, "stretch": 1, "size": 1, "torsion": 0, "lean": 0, "warmth": 0, "pallor": 0 } },
+  "gap": 70,
+  "genes": { "tiers": [3, 4, 6, 8, 9], "height": [30, 44, 58, 72, 86], "radius": [12, 17, 21, 26, 31], "alternate": [0.15, 0.3, 0.45, 0.6, 0.75], "crown": [0.35, 0.55, 0.75, 0.95, 1.15], "tilt": [0.03, 0.24, 0.44, 0.65, 0.85], "waist": [0.07, 0.1, 0.13, 0.165, 0.2], "wander": [0, 0.04, 0.08, 0.12, 0.16] },
+  "parents": { "a": { "seed": 20250, "tint": [0, 2], "height": 0.8, "tiers": 0.75, "radius": 0.25, "alternate": 0.6, "crown": 0.35, "tilt": 0.2, "waist": 0.4, "wander": 0.3 },
+    "b": { "seed": 911, "tint": [1, 1], "height": 0.3, "tiers": 0.2, "radius": 0.8, "alternate": 0.3, "crown": 0.85, "tilt": 0.65, "waist": 0.7, "wander": 0.5 } }
+}

@@ -19,12 +19,14 @@ import { SkyDome } from './atmosphere/SkyDome.js';
 import { Pollen } from './atmosphere/WindStreams.js';
 import { Weather } from './weather/Weather.js';
 import { SeedSystem } from './seeds/SeedSystem.js';
+import { Garden } from './seeds/Garden.js';
 import { Company } from './company/Company.js';
 import { Place } from './open/Place.js';
 import { regionAt, regions } from './open/Region.js';
 import { Surveyor } from './open/Surveyor.js';
 
 const SHADOW_HALF = 200;
+const SOW = { afoot: 4.6, aloft: 42, high: 60, stay: 16 }; // metres before one's feet at which a seed is sown, and before the craft beside the way it takes to slow down; how high one may fly; seconds for which the craft lingers
 const OPEN = 4000, CLOSE = 5200; // metres from its planted land at which a region is opened: the haze still hides it then; and closed again
 
 /**
@@ -106,7 +108,7 @@ export class World {
   }
 
   /** The ground has changed: the far land makes room for the regions that are open, and no more. */
-  #lay() { this.field.patches = new Map([...this.places].map(([id, p]) => [id, p.patch])); for (const { region, terrain, lines } of this.places.values()) if (!terrain.parent) this.scene.add(still(terrain), still(lines)); this.horizon.around([...this.places.values()].map((p) => p.region)); }
+  #lay() { this.field.patches = new Map([...this.places].map(([id, p]) => [id, p.patch])); for (const { region, terrain, lines } of this.places.values()) if (!terrain.parent) this.scene.add(still(terrain), still(lines)); this.horizon.around([...this.places.values()].map((p) => p.region)); this.garden?.settle(); }
 
   #count() { this.trees = [...this.places.values()].flatMap((p) => p.forest?.trees ?? []); this.poolsStale = true; }
 
@@ -140,11 +142,26 @@ export class World {
     if (first) {
       this.seeds = new SeedSystem({ gathered: this.gathered, trees: () => this.trees, field: { heightAt: (x, z) => this.field.heightAt(x, z) }, surface: (x, z, y) => this.surfaceAt(x, z, y) });
       this.seeds.onMove = (i, at, strength) => { if (!this.poolsStale) this.glow.move(this.treePools + i, at.x, at.z, strength); }; // its light goes with it
-      this.seeds.onCollect = (s, i) => { this.harvest++; this.company.gathered(i); this.onCollect?.(s); };
+      this.garden = new Garden({ world: this, species: this.species }); this.garden.onChange = () => { this.poolsStale = true; }; this.scene.add(still(this.garden)); // what the visitor has sown
+      this.seeds.onCollect = (s, i) => { this.harvest++; this.garden.take(s); this.company.gathered(i); this.onCollect?.(s); };
       this.scene.add(still(this.seeds));
     }
     this.company.adopt(this.seeds, hashSeed(EDITION, this.seed, JSON.stringify(this.plan)) >>> 1); // which of the visitors share this world
     return true;
+  }
+
+  /**
+   * Sows one of the seeds in the hand, before the visitor, who is flying or on foot. @returns {{plant?:object, why?:string}}
+   * `why` not: 'none' in the hand, 'high' above the ground, or 'mode', where one only looks on.
+   */
+  sow(rig) {
+    const { camera, mode, flight } = rig, afoot = mode === 'walk', at = camera.position;
+    if (!this.garden.hand.length) return { why: 'none' };
+    if (mode !== 'fly' && !afoot) return { why: 'mode' };
+    if (!afoot && at.y - this.field.heightAt(at.x, at.z) > SOW.high) return { why: 'high' };
+    const plant = this.garden.sow({ position: at, ahead: camera.getWorldDirection(new THREE.Vector3()), afoot, far: afoot ? SOW.afoot : SOW.aloft + flight.speed * 0.6 });
+    this.harvest--; if (!afoot) flight.linger = { x: plant.x, y: this.field.heightAt(plant.x, plant.z) + plant.first * 0.55, z: plant.z, left: SOW.stay, for: SOW.stay };
+    return { plant };
   }
 
   /** Opens and closes regions as the visitor moves, one at a time, and has near ruins cut in full. */
@@ -175,7 +192,7 @@ export class World {
   placeNear(at) { let best = null; for (const p of this.places.values()) if (!best || p.away(at) < best.away(at)) best = p; return best; }
 
   /** What a camera must stay above: terrain, or solid masonry standing on it. */
-  surfaceAt(x, z, y) { const p = this.placeAt(x, z), ground = this.field.heightAt(x, z); return p ? Math.max(ground, p.solidAt(x, z, y, solid).over) : ground; }
+  surfaceAt(x, z, y) { const p = this.placeAt(x, z), ground = Math.max(this.field.heightAt(x, z), this.garden?.over(x, z) ?? 0); return p ? Math.max(ground, p.solidAt(x, z, y, solid).over) : ground; }
 
   /** What a camera at height `y` must stay below: the underside of a wing, or nothing. */
   soffitAt(x, z, y) { return this.placeAt(x, z)?.solidAt(x, z, y, solid).under ?? Infinity; }
@@ -205,7 +222,7 @@ export class World {
   castLight(renderer) {
     const beat = this.lit = (this.lit ?? -1) + 1;
     renderer.shadowMap.needsUpdate = true;
-    if (this.poolsStale) { const trees = [...this.places.values()].flatMap((p) => p.forest?.pools() ?? []), seeds = this.seeds.pools(), loose = [...seeds, ...this.company.pools()]; this.treePools = trees.length; this.seedPools = seeds.length; this.glow.setPools([...trees, ...loose]); this.glow.loosen(trees.length, loose.length); this.poolsStale = false; } else if (beat % quality.glowEvery) return;
+    if (this.poolsStale) { const trees = [...this.places.values()].flatMap((p) => p.forest?.pools() ?? []).concat(this.garden.pools()), seeds = this.seeds.pools(), loose = [...seeds, ...this.company.pools()]; this.treePools = trees.length; this.seedPools = seeds.length; this.glow.setPools([...trees, ...loose]); this.glow.loosen(trees.length, loose.length); this.poolsStale = false; } else if (beat % quality.glowEvery) return;
     this.glow.render(renderer, this.eye);
   }
 
@@ -247,6 +264,7 @@ export class World {
     this.company.lead(dt);
     this.seeds.afoot = this.company.afoot; this.seeds.update(dt, this.time, camera);
     this.company.update(dt, camera, boost);
+    this.garden.update(dt);
 
     // Thin the haze with altitude so the valley stays saturated from the air.
     const height = camera.position.y - this.field.heightAt(camera.position.x, camera.position.z);

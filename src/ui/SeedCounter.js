@@ -9,10 +9,13 @@ export class SeedCounter {
   constructor(count = 0) {
     this.el = Object.assign(document.createElement('div'), { id: 'seeds' });
     this.el.setAttribute('role', 'status');
-    this.el.innerHTML = `<i class="halo"></i>${ICON}<span class="count"><b></b></span>`;
+    this.el.innerHTML = `<i class="halo"></i>${ICON}<span class="count"><b></b></span><button type="button" class="sow" lang="ko" title="Key F" hidden></button>`;
+    this.button = this.el.querySelector('.sow'); this.button.onclick = () => { this.button.blur(); this.onSow?.(); };
     this.calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.show(count);
   }
+  /** How many of them can be sown: with none there is no button. */
+  offer(n) { this.button.hidden = !n; this.button.textContent = `심기 ${n}`; this.button.setAttribute('aria-label', `씨앗 심기, ${n}개 있음`); }
   show(count) {
     this.count = count; this.el.setAttribute('aria-label', `Seeds gathered: ${count}`);
     const row = this.el.querySelector('.count'); row.replaceChildren(Object.assign(document.createElement('b'), { textContent: count }));

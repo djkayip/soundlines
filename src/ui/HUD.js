@@ -1,3 +1,4 @@
+import { SOWABLE } from '../seeds/sowing.js';
 import { worldToLonLat } from '../data/projection.js';
 import { DATUM_M, METERS_PER_UNIT, RUINS, VERTICAL } from '../config.js';
 import { touch } from '../core/quality.js';
@@ -16,6 +17,12 @@ const HINTS = {
   walk: 'On a phone, out there: your real place and the way you look, shown in this world. Drag to set the direction right; walk up to a seed and touch it',
   orbit: 'Drag to orbit, scroll to zoom, right-drag to pan',
   fly: 'Drag to steer, scroll for throttle, Q and E to sink and rise, Shift to slow down',
+};
+const SOWING = { // what is said on sowing
+  other: '이 씨앗은 아직 심을 수 없어요. 지금은 쌓인 원반의 씨앗만 심을 수 있어요.',
+  mode: '날거나 걸을 때 심을 수 있어요.', high: '조금 더 낮게 날면 심을 수 있어요.',
+  aside: ({ aside: a, off }) => `앞에는 자리가 없어서 ${Math.abs(a) > 2.4 ? '뒤쪽' : a > 0 ? '오른쪽' : '왼쪽'} ${Math.round(off)} m 거리에 심었어요.`,
+  grown: ({ most, days }) => `여기에 뿌리를 내렸어요. 이 땅에서는 ${Math.round(most)} m쯤까지 자라고 ${days}일쯤 살아요.`,
 };
 const SKIES = { live: ['Live', 'As it is over the real valley now'], clear: ['Clear'], cloudy: ['Cloudy'], fog: ['Fog'], rain: ['Rain'], snow: ['Snow'] };
 const FORCE_NAMES = { pull: ['Attraction', 'How strongly your craft draws the seeds'], swirl: ['Swirl', 'How far its field bends their way'], drag: ['Air drag', 'How firmly the air holds and turns them'] };
@@ -76,7 +83,16 @@ export class HUD {
     this.map = new MiniMap(dataset);
     this.map.seeds = () => (world.seeds.visible ? world.seeds.list : []);
     this.seeds = new SeedCounter(world.harvest);
-    world.onCollect = (seed) => this.seeds.gather(world.harvest, seed.color);
+    const { garden } = world, sowable = () => this.seeds.offer(garden.hand.length); sowable();
+    world.onCollect = (seed) => { this.seeds.gather(world.harvest, seed.color); sowable(); if (!SOWABLE.includes(seed.speciesId) && !this.warned) { this.warned = true; this.word = { text: SOWING.other, until: performance.now() + 6000 }; } };
+    this.seeds.onSow = () => {
+      const { plant, why } = world.sow(rig);
+      if (why) { if (SOWING[why]) this.word = { text: SOWING[why], until: performance.now() + 5000 }; return; }
+      this.seeds.show(Math.max(0, world.harvest)); sowable(); this.map.mark(plant, plant.color);
+      if (rig.mode === 'walk' && Math.abs(plant.aside) > 0.3) this.word = { text: SOWING.aside(plant), until: performance.now() + 6000 };
+    };
+    garden.onGrown = (p) => { this.word = { text: SOWING.grown(p), until: performance.now() + 7000 }; };
+    this.map.plants = () => garden.plants;
     const { company } = world;
     this.company = new CompanyList(); this.map.others = () => (company.visible ? company.crowd : []);
     company.onChange = () => { const { crew } = company; this.company.show(crew); this.map.own = crew[0]?.color; }; company.onChange();
@@ -159,6 +175,7 @@ export class HUD {
       if (mode) this.setMode(mode);
       else if (e.code === 'KeyH') toggle();
       else if (e.code === 'KeyM') this.map.el.click();
+      else if (e.code === 'KeyF') this.seeds.onSow();
       else if (e.code === 'KeyR') random();
       else if (e.code === 'KeyT') newRuins();
       else if (e.code === 'KeyP') this.play.click();
@@ -214,8 +231,9 @@ export class HUD {
   update(camera) {
     this.frames++;
     const e = camera.matrixWorld.elements; this.map.update(camera.position, Math.atan2(-e[8], e[10])); // it looks along its own -z
-    const say = this.rig.walk.note;
-    if (say !== this.said) { this.said = say; this.note.hidden = !say; if (say) this.#tell(say); }
+    if (this.word && performance.now() > this.word.until) this.word = null;
+    const say = this.rig.walk.note ?? this.word;
+    if (say !== this.said) { this.said = say; this.note.hidden = !say; this.note.classList.toggle('high', !!say && say === this.word); if (say) this.#tell(say); }
     const { boost } = this.rig.motion;
     if (boost !== this.shownBoost) { this.shownBoost = boost; this.keys.style.setProperty('--boost', boost.toFixed(3)); }
     const { cycle } = this;

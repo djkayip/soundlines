@@ -34,6 +34,28 @@ float now(){ return uTime * aTempo * (isLattice() ? 1.7 : 1.); }
 /** Drops: a breath climbs the chain. */${GLSL_SWELL}
 /** Rings: their shape runs round them. */${GLSL_RUNNING}
 /** Cells: their windows open and shut. */${GLSL_CELL}
+#ifdef SOWN
+/*
+ * A plant that was sown (src/seeds/): a shoot rises, its dishes still folded up round the stem like shut umbrellas, and they
+ * open from the lowest to the uppermost. From then on it only grows, by the sum of tallAt() in sowing.js.
+ */
+uniform float uSown; float sownAge, sownPart, sownRise, sownScale, sownTall; // seconds since it was sown; how far it has unfolded; what there is of its height; metres to a unit of its mesh, and its height there
+void sownLoad(vec4 row){ // born, first height, last height, height of the mesh
+  sownTall = row.w; sownAge = uSown - row.x; sownPart = clamp((sownAge - .7) / 8.5, 0., 1.);
+  float up = min(1., sownPart / .7); sownRise = 1. - (1. - up) * (1. - up) * (1. - up);
+  sownScale = mix(row.y, row.z, clamp(log(1. + max(0., sownAge - 12.) / 60.) / 9.2184, 0., 1.)) / row.w * smoothstep(0., .1, sownPart);
+}
+float sownOpen(float h){ float x = clamp((sownPart - .2 - .5 * h) / .3, 0., 1.); return x * x * (3. - 2. * x); }
+vec3 sownDish(vec3 d, float open){
+  float r = length(d.xz), lift = (1. - open) * 1.25, wide = mix(.2, 1., open) + .1 * sin(open * 3.14159) * open; vec2 way = d.xz / max(r, 1e-4);
+  return vec3(way.x * r * wide * cos(lift), d.y * sownRise + r * wide * sin(lift), way.y * r * wide * cos(lift));
+}
+vec3 sownNormal(vec3 n, vec3 d, float open){
+  if (open > .999) return n;
+  float lift = (1. - open) * 1.25, c = cos(lift), s = sin(lift); vec2 way = d.xz / max(length(d.xz), 1e-4); float out1 = dot(n.xz, way);
+  n.xz += way * (out1 * c - n.y * s - out1); n.y = out1 * s + n.y * c; return n;
+}
+#endif
 float windy(){ return .45 + .55 * min(uWind, 1.8); }
 vec3 floraTwist(vec3 p, float a){ float c = cos(a), s = sin(a); return vec3(c*p.x + s*p.z, p.y, c*p.z - s*p.x); }
 /** Hinged parts rock on two axes at once; each tier runs a little behind the one below. */${GLSL_ROCK}
@@ -68,9 +90,16 @@ vec3 floraDeform(vec3 p){
   if (isRing()) p = ringPlace(p);
   if (isDrop()) p = dropPlace(p);
   if (aHinge.w > .5) { // discs, stems and caps
-    p = aHinge.xyz + rocked * (p - aHinge.xyz);
+    #ifdef SOWN
+      p = aHinge.xyz * sownRise + rocked * sownDish(p - aHinge.xyz, sownOpen(aHinge.y / sownTall));
+    #else
+      p = aHinge.xyz + rocked * (p - aHinge.xyz);
+    #endif
     p.y += h * 1.5 * sin(now() * .55 - h * 3.2 + ph * 1.7); // the stack breathes
   }
+  #ifdef SOWN
+    else p *= vec3(1., sownRise, 1.) * (.1 + .9 * smoothstep(0., .4, sownPart)); // the plate it stands on
+  #endif
   // Pulse: swells and gathers like a jellyfish, the crown a beat behind the root.
   float pulse = aMotion.y * sin(now() * 1.05 - h * 2.2 + ph);
   p.xz *= 1. + pulse * smoothstep(0., .35, h); p.y *= 1. - pulse * .45;
@@ -91,6 +120,9 @@ vec3 floraDeform(vec3 p){
   float flutter = sin(now() * 4.2 + p.x * .33 + p.y * .47 + ph) * aFlex.y;
   p += lw * uWind * aGene.w * ((sway * (.4 + gust) + gust * 1.4) * h2 + flutter * .55 * (.4 + gust));
   p.y += uWind * aGene.w * flutter * .3;
+  #ifdef SOWN
+    p *= sownScale;
+  #endif
   return p;
 }`;
 const LOAD = /* glsl */`#include <batching_vertex>
@@ -101,39 +133,49 @@ const LOAD = /* glsl */`#include <batching_vertex>
   if (isLattice()) high *= latticeSlide(position).y / max(position.y, .01);
   if (isRing()) high *= max(0., ringPlace(position).y / max(position.y, .01));
   if (isDrop()) high *= max(0., dropPlace(position).y / max(position.y, .01));
+  #ifdef SOWN
+    sownLoad(treeData(treeId, 6)); high *= sownRise;
+  #endif
   torsion = floraTorsion(); squeeze = 0.; sunk = 1.;
   if (isPressed()) { vec2 pressed = floraPress(high); squeeze = pressed.x; torsion += aHinge.z * pressed.y; sunk = 1. - aHinge.y * (high > .001 ? pressed.y / high : squeeze); }`;
 
-const animate = (sh, trees) => {
-  for (const k of ['uTime', 'uWind', 'uWindDir']) sh.uniforms[k] = shared[k];
+const animate = (sh, trees, clock) => {
+  if (clock) sh.uniforms.uSown = clock;
+  for (const k of ['uTime', 'uWind', 'uWindDir', 'uGreet']) sh.uniforms[k] = shared[k];
   sh.uniforms.uTrees = trees;
 };
 
-/** Two-sided painted sheets with brush streaks, back-light glow, wind and night glow. */
-export function createFloraMaterial(trees) {
+/** Two-sided painted sheets with brush streaks, back-light glow, wind and night glow. @param {{value:number}} [clock]  for plants that were sown: seconds, by which they grow */
+export function createFloraMaterial(trees, clock) {
   const mat = clay({ roughness: 0.83, side: THREE.DoubleSide, shadowSide: THREE.DoubleSide });
+  if (clock) mat.defines = { ...mat.defines, SOWN: 1 };
   mat.onBeforeCompile = (sh) => {
-    animate(sh, trees); matt(sh, { wrap: 0.18, sheen: 0.55, grit: true, out: true });
+    animate(sh, trees, clock); matt(sh, { wrap: 0.18, sheen: 0.55, grit: true, out: true });
     for (const k of ['uFill', 'uLit', 'uGlow', 'uGlowMap', 'uGlowAt']) sh.uniforms[k] = shared[k];
+    const face = clock ? 'sownNormal(normal, position - aHinge.xyz, sownOpen(aHinge.y / sownTall))' : 'normal';
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
         attribute vec3 aFront;
         centroid varying vec3 vFrontC, vBackC; varying vec2 vSt; varying vec2 vLife; varying vec3 vPlace, vPlaceN;
-        varying vec4 vStyle, vSignature; varying vec3 vRhythm; varying vec3 vBody; ${PARS}`)
+        varying vec4 vStyle, vSignature; varying vec3 vRhythm; varying vec3 vBody; varying float vGreet; uniform vec4 uGreet; ${PARS}`)
       .replace('#include <batching_vertex>', LOAD)
-      .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = floraTwist(aHinge.w > .5 ? rocked * normal : isDrop() ? dropTurn(normal, true) : isRing() ? ringNormal(normal) : normal, torsion);')
+      .replace('#include <beginnormal_vertex>', `vec3 objectNormal = floraTwist(aHinge.w > .5 ? rocked * ${face} : isDrop() ? dropTurn(normal, true) : isRing() ? ringNormal(normal) : normal, torsion);`)
       .replace('#include <begin_vertex>', `vec3 transformed = floraDeform(position);
         vec4 tint = treeData(treeId, 1);
         vFrontC = mix(aFront * tint.rgb, vec3(1.02, .95, .98), tint.w);
         vBackC = mix((isDrop() ? aFront : isRing() ? ringLining() : aBack) * tint.rgb, vec3(1.02, .95, .98), tint.w); vSt = aSt * treeData(treeId, 5).w; vLife = aFlex; if (isCell() && (dot(aHinge.xyz, aHinge.xyz) > 0. || aHinge.w < -4194304.5)) vLife.y = 1. - cellShut(); // a cell shines as it opens
         vSignature = treeData(treeId, 2); vStyle = treeData(treeId, 3); vRhythm = vec3(treeData(treeId, 5).xy, isCell() ? 2. : isLattice() ? 1. : 0.); // z: flat sides, which turn as they fold; 2 = cells
         vec3 grown = vec3(length(treeMatrix[0].xyz), length(treeMatrix[1].xyz), 0.); // its size, to turn the mesh's units into metres
+        float greet = distance(treeMatrix[3].xz, uGreet.xy) + high * 18. - uGreet.z; vGreet = uGreet.w * exp(-greet * greet / 160.); // it climbs each tree as it passes
+        #ifdef SOWN
+          grown *= sownScale; vGreet = .9 * smoothstep(0., .1, sownPart) * (1. - smoothstep(.7, 1., sownPart)) * (.6 + .4 * aFlex.x); // it shines while it unfolds
+        #endif
         vBody = vStyle.w < 2.5 ? vec3(aSt * (grown.x + grown.y) * .5, 0.) : (position - aHinge.xyz) * grown.xyx;
         vPlace = (treeMatrix * vec4(transformed, 1.)).xyz; vPlaceN = mat3(treeMatrix) * objectNormal;`);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
         centroid varying vec3 vFrontC, vBackC; varying vec2 vSt; varying vec2 vLife; varying vec3 vPlace, vPlaceN;
-        varying vec4 vStyle, vSignature; varying vec3 vRhythm; varying vec3 vBody; // style: streak, backlight, pigment, kind of marks
+        varying vec4 vStyle, vSignature; varying vec3 vRhythm; varying vec3 vBody; varying float vGreet; // style: streak, backlight, pigment, kind of marks
         uniform float uLit, uTime, uFill, uGlow; ${GLSL_GLOW}
         float fHash(vec2 p){ vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
         float fNoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f);
@@ -163,6 +205,7 @@ export function createFloraMaterial(trees) {
         #endif
         // Pigment-tinted bounce: shaded coral stays coral instead of going brown.
         outgoingLight += diffuseColor.rgb * (max(diffuseColor.rgb, 0.) * .14 + vStyle.z * .4) * uFill;
+        if (vGreet > .004) outgoingLight += (max(diffuseColor.rgb, 0.) * .8 + vSignature.rgb * .22) * vGreet; // greeting a seed that was sown near by
         outgoingLight *= mix(.62, 1., smoothstep(0., .06, vLife.x)); // the foot stands in its own shade
         // After dusk each tree shines in its own colour, to its own slow rhythm, root before crown.
         if (uGlow > .003) {
@@ -185,20 +228,20 @@ export function createFloraMaterial(trees) {
         #include <opaque_fragment>`);
     mist(sh);
   };
-  mat.customProgramCacheKey = () => 'flora';
+  mat.customProgramCacheKey = () => (clock ? 'flora-sown' : 'flora');
   return mat;
 }
 
 /** Depth material that bends exactly like the visible one, so shadows match. */
-export function createFloraDepthMaterial(trees) {
-  const mat = new THREE.MeshDepthMaterial({ side: THREE.DoubleSide });
+export function createFloraDepthMaterial(trees, clock) {
+  const mat = new THREE.MeshDepthMaterial({ side: THREE.DoubleSide }); if (clock) mat.defines = { ...mat.defines, SOWN: 1 };
   mat.onBeforeCompile = (sh) => {
-    animate(sh, trees);
+    animate(sh, trees, clock);
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>\n${PARS}`)
       .replace('#include <batching_vertex>', LOAD)
       .replace('#include <begin_vertex>', 'vec3 transformed = floraDeform(position);');
   };
-  mat.customProgramCacheKey = () => 'flora-depth';
+  mat.customProgramCacheKey = () => (clock ? 'flora-sown-depth' : 'flora-depth');
   return mat;
 }

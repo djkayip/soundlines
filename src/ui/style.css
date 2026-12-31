@@ -90,6 +90,9 @@ dt { color: var(--dim); } dd { margin: 0; text-align: right; overflow-wrap: anyw
 #seeds .count { position: relative; min-width: 1.2ch; text-align: center; font-size: 19px; line-height: 1.2; font-weight: 500; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
 #seeds b { display: block; font-weight: inherit; }
 #seeds .old { position: absolute; inset: 0; }
+#seeds .sow { position: relative; pointer-events: auto; margin: 1px -8px 1px 4px; padding: 6px 13px; border: 0; border-radius: 7px; background: var(--coral); color: #1b0b2e; font: inherit; font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer; }
+#seeds .sow[hidden] { display: none; }
+#seeds .sow::before { content: ''; position: absolute; inset: -9px -8px; } /* a fingertip is wider than the button */
 #seeds .halo { position: absolute; z-index: -1; inset: -22px -34px; border-radius: 50%; opacity: 0; background: radial-gradient(closest-side, var(--tone), transparent); mix-blend-mode: screen; }
 #company { position: fixed; left: 50%; top: calc(60px + env(safe-area-inset-top)); z-index: 2; translate: -50% 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 5px 7px; max-width: min(420px, 62vw); margin: 0; padding: 0; list-style: none; pointer-events: none; }
 #company[hidden] { display: none; }
@@ -108,3 +111,5 @@ body.bare #seeds, body.bare #company, body.bare #keys, body.bare #note, body.bar
 @media (pointer: coarse) { :root { --deep: rgb(8 44 104 / .74); } #hud .toggle, #panel, #map, #seeds, #note { backdrop-filter: none; } }
 #perf { position: fixed; left: 50%; top: calc(8px + env(safe-area-inset-top)); translate: -50% 0; z-index: 4; padding: 4px 10px; border-radius: 6px; background: rgb(0 20 50 / .72); font-size: 12px; font-variant-numeric: tabular-nums; white-space: pre; text-align: center; pointer-events: none; }
 #perf.test { top: 50%; translate: -50% -50%; padding: 10px 14px; background: rgb(0 20 50 / .9); font: min(11px, 2.7vw, 2.7vh)/1.35 ui-monospace, Menlo, monospace; text-align: left; }
+#note.high { bottom: auto !important; top: calc(62px + env(safe-area-inset-top)); } /* words about a seed: never over the plant that is growing */
+body:has(#perf) #note.high { top: calc(104px + env(safe-area-inset-top)); }

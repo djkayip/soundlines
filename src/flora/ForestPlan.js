@@ -282,13 +282,13 @@ export class ForestPlan {
     const offered = votes.map((v, i) => [v, i]).filter(([v]) => v).sort((a, b) => b[0] - a[0] || a[1] - b[1]).slice(0, PARTED[stage]).map(([, i]) => i), made = new Map();
     trees.forEach((t, n) => {
       const way = offered.reduce((a, b) => (wish[n][b] > wish[n][a] ? b : a));
-      if (!made.has(way)) { const cut = way ? this.#grow({ species: sp, genome, stage }, { name: sp.ways[way], seed: () => genome.rng(4), height, radius }) : geometry; made.set(way, { cut, form: forms.push(cut) - 1 }); }
+      if (!made.has(way)) { const traits = sp.traits?.(sp.ways[way], genome.rng(20 + way)) ?? null, cut = way || traits ? this.#grow({ species: sp, genome, stage }, { name: sp.ways[way], seed: () => genome.rng(4), height, radius, traits }) : geometry; made.set(way, { cut, form: forms.push(cut) - 1 }); }
       const { cut, form } = made.get(way);
       t.form = form; t.layer = sp.layer ?? sp.id; t.way = sp.ways[way];
-      if (way) t.stem = t.foot > 1.5 ? slice(cut, ...t.waist, t) : null;
+      if (cut !== geometry) t.stem = t.foot > 1.5 ? slice(cut, ...t.waist, t) : null;
     });
     delete geometry.userData.form;
-    if (!made.has(0)) geometry.dispose();
+    if (made.get(0)?.cut !== geometry) geometry.dispose();
   }
 
   /** Fit a tree onto the terrain; false if it would block a track. */
@@ -339,14 +339,7 @@ export class ForestPlan {
     const { trees } = this, data = new Float32Array(trees.length * TREE_TEXELS * 4);
     const forms = this.forms.map((g) => ({ levels: g.userData.levels, index: Uint32Array.from(g.index.array), attributes: Object.entries(g.attributes).map(([name, a]) => ({ name, size: a.itemSize, array: a.array })) }));
     const list = trees.map((t, id) => {
-      const { shading: s, motion: m } = t.species, tone = C(t.species.tints ? signature(t) : t.species.swatch), peak = Math.max(tone.r, tone.g, tone.b);
-      data.set([
-        ...t.gene, ...t.tint,
-        ...[tone.r, tone.g, tone.b].map((v) => Math.max(0, v) / peak), s.night ?? 1,
-        s.streak ?? 0.1, s.glow ?? 0.2, s.fill ?? 0.06, s.marks && t.height > MARKED[0] ? s.marks + 0.05 + 0.4 * smoothstep(...MARKED, t.height) : 0, // kind of marks, with their strength as the fraction
-        m.twist ?? 0, m.pulse ?? 0, m.coil ?? 0, m.sweep ?? 0,
-        t.phase, t.period, t.tempo, Math.max(1, t.size ** 0.7), // giants carry finer brush marks for their size
-      ], id * TREE_TEXELS * 4);
+      data.set(treeRow(t), id * TREE_TEXELS * 4);
       const { position: p, sphere: { center: c, radius }, species: sp } = t;
       return {
         form: t.form, layer: t.layer, species: { id: sp.id, arcade: !!sp.arcade }, stage: t.stage, inRuin: t.inRuin, foot: t.foot, height: t.height, stem: t.stem, phase: t.phase, period: t.period, track: t.site.track,
@@ -357,6 +350,18 @@ export class ForestPlan {
   }
 }
 
+/** What the shader has to know of one tree, in TREE_TEXELS texels: floraMaterial.js reads them in this order. */
+export function treeRow(t) {
+  const { shading: s, motion: m } = t.species, tone = C(t.species.tints ? signature(t) : t.species.swatch), peak = Math.max(tone.r, tone.g, tone.b);
+  return [
+    ...t.gene, ...t.tint,
+    ...[tone.r, tone.g, tone.b].map((v) => Math.max(0, v) / peak), s.night ?? 1,
+    s.streak ?? 0.1, s.glow ?? 0.2, s.fill ?? 0.06, s.marks && t.height > MARKED[0] ? s.marks + 0.05 + 0.4 * smoothstep(...MARKED, t.height) : 0, // kind of marks, with their strength as the fraction
+    m.twist ?? 0, m.pulse ?? 0, m.coil ?? 0, m.sweep ?? 0,
+    t.phase, t.period, t.tempo, Math.max(1, t.size ** 0.7), // giants carry finer brush marks for their size
+  ];
+}
+
 /** Every tree has its own slow breath of light. */
 const rhythm = (t) => { const rng = t.genome.rng(3); t.phase = rng.next(); t.period = rng.range(4, 10); };
 
@@ -364,7 +369,7 @@ const rhythm = (t) => { const rng = t.genome.rng(3); t.phase = rng.next(); t.per
 const DISC_TINTS = ['#ff9bb4', '#e9dcff', '#7fe6f2'];
 /** The colour a tree is known by, as seen on screen. */
 export const signature = ({ species: sp, genome }) => (sp.id === 'disc' ? DISC_TINTS[genome.genes.tint] : sp.tints?.[genome.genes.tint] ?? sp.swatch);
-const poolColor = (tree) => { const c = C(signature(tree), 0.7); return [c.r, c.g, c.b].map((v) => Math.max(0, v)); };
+export const poolColor = (tree) => { const c = C(signature(tree), 0.7); return [c.r, c.g, c.b].map((v) => Math.max(0, v)); };
 
 /** Outline of a tree at one height: x and z of both ends of each piece, in the world. For whoever walks among the trees; it decides nothing about the world. */
 function slice({ index, attributes: { position: { array: p } } }, y, size, { yaw, position }) {

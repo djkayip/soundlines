@@ -20,6 +20,7 @@ npm run dev
 | A / D or Left / Right | Bank and turn |
 | Space (hold) | Turbo |
 | Q / E, Shift | Sink / rise, slow down |
+| F, or the button at the top | Sow a gathered seed (stacked discs so far); it sprouts at once and is remembered on this device |
 | R / T | New seed for the living world / for the ruins |
 | P | Play or pause the day |
 | H | Show or hide the panel |
@@ -78,7 +79,7 @@ building can be followed from new to remnant. Ruins are recut in the background,
   One light plays sun and moon, changing over while it is dark. It also times the dawn mist (`mist.js`).
 - `src/atmosphere/GlowField` lets the trees light the land at night. Each tree adds a pool of its colour,
   at its current brightness, to a small map that ground, ridges, ruins and plants sample. One draw call.
-- `src/seeds/SeedSystem` sets 48 seeds in the valley and 16 by Seobuk Hospital hovering between trees and tracks, each in its parent's colour and carrying its genome.
+- `src/seeds/SeedSystem` sets 48 seeds in the valley and 16 by Seobuk Hospital hovering between trees and tracks, each in the colour of the tree it will be, with genes of two parents. `Garden` and `sowing.js` grow what the visitor sows; `?sow=3` puts seeds in the hand for trials.
   A tall thread of light marks each from afar.
   Fly close and your craft pulls at a seed like a magnet until it tears loose and is drawn in, winding between the trees like a river, moved by the field, the wind and what stands in its way (sliders: Attraction, Swirl, Air drag); the number at the top counts them, and
   the map shows those still waiting. With none in sight the nearest shows at the map's rim.

@@ -29,9 +29,9 @@ export class Motes extends THREE.Mesh {
             vInk.a = aInk.a * mix(1., r / w, .25) * (1. - .55 * hazeAt(uFogDensity, away, aSpot.y + aTall * t));
           }
           if (aTall < -5.) { // a shadow, flat on ground that slopes as the normal in aInk says; drawn a little towards the eye, or the ground would cut into it
-            vec3 n = aInk.xyz, u = normalize(cross(n, vec3(0., 0., 1.))), w = cross(n, u);
+            vec3 n = aInk.xyz; float ring = -20. - aTall; if (ring > -1.) n = normalize(vec3(1. - floor(ring / 64. + .001) / 31., 1., 1. - mod(ring + .01, 64.) / 31.)); vec3 u = normalize(cross(n, vec3(0., 0., 1.))), w = cross(n, u);
             p = viewMatrix * vec4(aSpot.xyz + (u * position.x + w * position.y) * aSpot.w, 1.); away = max(-p.z, .01); p.xyz *= 1. - min(.03, .3 / away);
-            vTall = -2.; vInk.a = aInk.a * (1. - hazeAt(uFogDensity, away, aSpot.y));
+            vTall = ring > -1. ? -1. : -2.; vInk.a = aInk.a * (1. - hazeAt(uFogDensity, away, aSpot.y));
           }
           gl_Position = projectionMatrix * p;
         }`,
@@ -63,6 +63,8 @@ export class Motes extends THREE.Mesh {
     aSpot.array[i] = x; aSpot.array[i + 1] = y; aSpot.array[i + 2] = z; aSpot.array[i + 3] = radius;
     aInk.array[i] = tone.r; aInk.array[i + 1] = tone.g; aInk.array[i + 2] = tone.b; aInk.array[i + 3] = strength;
   }
+  /** A ring of light lying on ground that rises by `slope` a metre, east and south. */
+  ring(at, radius, tone, strength, [e, s] = [0, 0]) { const q = (v) => Math.round((Math.max(-1, Math.min(1, v)) + 1) * 31); this.put(at, radius, tone, strength, -20 - (q(e) * 64 + q(s))); }
   /** A soft shadow on ground of that slope. */
   lay(at, radius, { x, y, z }, strength) { this.put(at, radius, { r: x, g: y, b: z }, strength, -9); }
   end() {

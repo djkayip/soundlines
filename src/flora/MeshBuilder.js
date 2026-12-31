@@ -180,6 +180,22 @@ export class MeshBuilder {
     return this;
   }
 
+  /**
+   * A closed form that is not round: [r, y, colour] rings over any `angles` (rising, the last one turn on from the first),
+   * each point where `put(r, y, angle)` has it. Its normals are taken from the shape itself; two angles close together make an edge.
+   */
+  shell(rings, angles, put) {
+    const start = this.count, row = angles.length, at = rings.map(([r, y]) => angles.map((q) => put(r, y, q))), a = new THREE.Vector3(), b = new THREE.Vector3(), n = new THREE.Vector3();
+    rings.forEach(([r, , tone], i) => angles.forEach((q, s) => {
+      a.subVectors(at[Math.min(rings.length - 1, i + 1)][s], at[Math.max(0, i - 1)][s]); b.subVectors(at[i][s === row - 1 ? 1 : s + 1], at[i][s === 0 ? row - 2 : s - 1]);
+      n.crossVectors(a, b); if (n.lengthSq() < 1e-14) n.set(0, i * 2 > rings.length ? 1 : -1, 0);
+      this.vertex(at[i][s], n.normalize(), tone, tone, q * 6, r * 14);
+    }));
+    this.grids.push({ start, rows: rings.length, row, round: true });
+    for (let i = 0; i < rings.length - 1; i++) for (let s = 0; s < row - 1; s++) { const v = start + i * row + s; this.#quad(this.idx, v, v + 1, v + row, v + row + 1); }
+    return this;
+  }
+
   /** How far point `p` lies from the straight run between `u` and `v`, and how far along it. */
   #aside(P, p, u, v) {
     const dx = P[v] - P[u], dy = P[v + 1] - P[u + 1], dz = P[v + 2] - P[u + 2], ex = P[p] - P[u], ey = P[p + 1] - P[u + 1], ez = P[p + 2] - P[u + 2];
