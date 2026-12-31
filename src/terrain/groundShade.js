@@ -8,7 +8,7 @@ const STOPS = [
 const RAMP = STOPS.slice(1).map(([t, c], i) => `c = mix(c, ${c}, smoothstep(${STOPS[i][0].toFixed(3)}, ${t.toFixed(3)}, s));`).join('\n');
 
 /** Shared uniforms the function below reads. */
-export const GROUND_UNIFORMS = ['uLightDir', 'uKeyed', 'uGround', 'uShade', 'uFill', 'uGlow', 'uGlowMap', 'uGlowAt', 'uTime', 'uRain', 'uWet', 'uWhite', 'uDeck', 'uDrift', 'uSky', 'uWindDir'];
+export const GROUND_UNIFORMS = ['uLightDir', 'uKeyed', 'uGround', 'uShade', 'uFill', 'uGlow', 'uGlowMap', 'uGlowAt', 'uTime', 'uRain', 'uWet', 'uWhite', 'uDeck', 'uDrift', 'uSky', 'uWindDir', 'uGold', 'uKey'];
 
 /**
  * The colour of the valley floor, for the terrain and for the earth drifted against ruins.
@@ -25,7 +25,7 @@ export const GROUND_UNIFORMS = ['uLightDir', 'uKeyed', 'uGround', 'uShade', 'uFi
  * for every drop, and snow lies in drifts across the wind, the turquoise showing between them until it is deep.
  */
 export const GLSL_GROUND = /* glsl */`
-uniform float uKeyed, uTime, uRain, uWet, uWhite, uDeck, uDrift; uniform vec3 uLightDir, uGround, uShade, uSky[6]; uniform vec2 uWindDir; ${GLSL_DROPS}
+uniform float uGold, uKeyed, uTime, uRain, uWet, uWhite, uDeck, uDrift; uniform vec3 uKey, uLightDir, uGround, uShade, uSky[6]; uniform vec2 uWindDir; ${GLSL_DROPS}
 vec3 groundRamp(float s){ vec3 c = ${STOPS[0][1]}; ${RAMP} return c; }
 float slSeen(float size, float px) { return 1. - smoothstep(.16, .5, px / size); }
 /** x = distance to the crack between two plates, y = which plate. */
@@ -101,6 +101,11 @@ vec3 groundShade(vec3 at, vec3 n, float lit, float px) {
   float k = mix(1., smoothstep(.05, .85, lit) * shadow, max(uKeyed, .55 * (1. - shadow)));
   float facing = dot(vec3(marks.x, 0., marks.y), uLightDir); // relief shows where the sun rakes across it
   vec3 c = grad * uGround * mix(uShade, vec3(1.), k) * max(.4, 1. + marks.z + facing * .55 * k * uKeyed);
+  if (uGold > .003) { // the low sun rakes over it: gold on whatever faces it, more so where one looks towards the sun
+    float toSun = max(dot(-V, uLightDir), 0.), sunny = k * uKeyed * uGold * clamp(.55 + facing * 1.6 + (n.y < .999 ? dot(n - vec3(0., 1., 0.), uLightDir) * 1.4 : 0.), 0., 1.6);
+    float share = clamp(sunny * (.42 + .3 * silk + .3 * toSun * toSun), 0., .86); // laid over the blue, not added to it, or the two would make grey
+    c = mix(c, uKey * vec3(.5, .38, .2) * (.66 + .4 * silk + .5 * marks.z + .35 * toSun), share);
+  }
   if (pool > .01) { // shallow water: the sky, softly
     vec3 R = reflect(-V, normalize(vec3(struck * .05, 1., struck * .04))); float up = clamp(R.y, 0., 1.) * 4.99; int i = int(up);
     c = mix(c, mix(uSky[i], uSky[i + 1], fract(up)) * .92, pool * (.2 + .75 * pow(1. - max(V.y, 0.), 3.)));

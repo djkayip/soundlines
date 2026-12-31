@@ -86,6 +86,7 @@ export class SkyDome extends THREE.Mesh {
           col = mix(col, cc, cloud * (1. - .35 * uStars));
           // Sun glow, warmer and wider as it nears the horizon.
           float sun = max(dot(d, uSunDir), 0.), low = 1. - smoothstep(.05, .4, uSunDir.y), sunUp = smoothstep(-.12, .06, uSunDir.y), thin = 1. - .82 * uDeck * uDeck;
+          col = mix(col, uAirSun, airSun(d) * smoothstep(.42, -.02, h) * thin); // the same lit air as before the land
           vec3 warm = mix(vec3(1.9, 1.35, 1.1), vec3(2.6, .95, .4), low);
           col += warm * (pow(sun, 6.) * (.07 + .1 * low) + pow(sun, 60.) * (.2 + .2 * low)) * sunUp * thin;
           col += warm * smoothstep(.9992, .9996, sun) * low * 1.6 * sunUp;

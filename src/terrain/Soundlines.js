@@ -70,7 +70,7 @@ function createLineMaterial(tint) {
         float s = vData.x, seed = vData.z, e = abs(vData.y);
         if (seed < 0.) { // the light around the bundle, breathing slowly along it
           float lit = 1. - smoothstep(-seed * .35, 1., e), breath = .8 + .3 * sin(s * .009 - uTime * .7);
-          vec3 glow = mix(uTint * uLine * vec3(.2, .95, 1.05), uHaze, vFog);
+          vec3 glow = mix(uTint * uLine * vec3(.2, .95, 1.05), airTone(uHaze, vRay), vFog);
           if (uMist > .002) { vec4 veil = mistAlong(vRay, cameraPosition.y); glow = mix(glow, veil.rgb, veil.a * mix(.85, 1., smoothstep(1.1, 2., uMist))); }
           float a = lit * lit * .17 * breath * vData.w * (1. - .4 * vFog);
           gl_FragColor = vec4(glow * a, a * .35); // mostly added to the ground, as light is, and hardly covering it return;
@@ -80,7 +80,7 @@ function createLineMaterial(tint) {
         float pulse = pow(.5 + .5 * sin(s * .021 - uTime * (1.3 + seed) + seed * 40.), 10.);
         float hum = .82 + .18 * sin(s * .11 + seed * 90. + vData.y * 2. - uTime * 2.);
         vec3 col = uTint * uLine * mix(vec3(1.), ${glslVec3(C('#1fc4d2'))}, smoothstep(.12, .6, uWhite)) * (.98 + pulse * .95); // white on white would be lost: on snow they are the turquoise of the ground, thawed free
-        col = mix(col, uHaze * 1.25, vFog);
+        col = mix(col, airTone(uHaze, vRay) * 1.25, vFog);
         if (uMist > .002) { vec4 veil = mistAlong(vRay, cameraPosition.y); col = mix(col, veil.rgb * 1.12, veil.a * mix(.85, 1., smoothstep(1.1, 2., uMist))); } // the lines stay readable
         float a = vFade * hum * vData.w * (.8 + .2 * pulse), halo = spill * (1. - edge) * a * (.25 + .3 * pulse);
         gl_FragColor = vec4(col * a * edge + col * vec3(.55, 1., 1.05) * halo, a * edge + halo * .3);
@@ -129,7 +129,7 @@ function createWaterMaterial() {
         col += glowLight(vAt, vec3(0., 1., 0.)) * .5;
         float calm = 1. - smoothstep(.45, .95, e / bank), crest = (a.x * .7 + b.x * .55 + c.x * .4) * calm, brim = (.25 + .75 * slNoise(vec2(s * .05, side + 50.))) * smoothstep(bank - soft - max(.35, px * 1.2) / half_, bank - soft, e);
         col += uLine * ${glslVec3(C('#aef3ff'))} * (crest * .9 + max(struck, 0.) * .8 + brim * .38 + .16 * uGlow * (1. - e * e));
-        float f = uFogDensity * .75 * dist; col = mix(col, uHaze, 1. - exp(-f * f));
+        float f = uFogDensity * .75 * dist; col = mix(col, airTone(uHaze, ray), 1. - exp(-f * f));
         if (uMist > .002) { vec4 veil = mistAlong(ray, cameraPosition.y); col = mix(col, veil.rgb, veil.a); }
         float cover = inside * (.8 + .2 * min(1., crest + brim));
         gl_FragColor = vec4(col * cover, cover);

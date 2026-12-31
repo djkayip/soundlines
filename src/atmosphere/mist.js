@@ -7,9 +7,14 @@ import { ACROSS } from './GlowField.js';
  * at night it takes the colours of the trees that glow in it. It is integrated along the view ray, cyan-grey in the shade and
  * rose-gold toward the rising sun. Sky, land and lines share it, so the horizon has no seam.
  */
-export const MIST_UNIFORMS = { uMist: shared.uMist, uMistCool: shared.uMistCool, uMistWarm: shared.uMistWarm, uMistTall: shared.uMistTall, uMistSun: shared.uSunDir, uMistDrift: shared.uDrift, uMistGlow: shared.uGlow, uMistMap: shared.uGlowMap, uMistAt: shared.uGlowAt };
+export const MIST_UNIFORMS = { uMist: shared.uMist, uMistCool: shared.uMistCool, uMistWarm: shared.uMistWarm, uMistTall: shared.uMistTall, uMistSun: shared.uSunDir, uMistDrift: shared.uDrift, uMistGlow: shared.uGlow, uMistMap: shared.uGlowMap, uMistAt: shared.uGlowAt, uAirNear: shared.uAirNear, uAirSun: shared.uAirSun, uAirGold: shared.uGold };
 export const GLSL_MIST = /* glsl */`
 uniform sampler2D uMistMap; uniform vec2 uMistAt; uniform float uMistGlow; uniform float uMist, uMistTall, uMistDrift; uniform vec3 uMistCool, uMistWarm, uMistSun;
+uniform vec3 uAirNear, uAirSun; uniform float uAirGold;
+/** How much the air this way is lit by a sun behind it: broad, strongest low down. */
+float airSun(vec3 way){ float s = max(dot(way, uMistSun), 0.); return s * s * s * (.22 + .6 * uAirGold) * smoothstep(-.12, .05, uMistSun.y); }
+/** The colour of the air: cool some hundred metres off, that of the horizon far away, and golden towards a low sun. */
+vec3 airTone(vec3 haze, vec3 ray){ float d = length(ray); return mix(mix(uAirNear, haze, smoothstep(350., 2600., d)), uAirSun, airSun(ray / max(d, .001))); }
 float miHash(vec2 p){ vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 float miNoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(miHash(i), miHash(i + vec2(1., 0.)), f.x), mix(miHash(i + vec2(0., 1.)), miHash(i + vec2(1., 1.)), f.x), f.y); }
 vec3 mistGlow(vec3 p){ vec2 uv = (p.xz - uMistAt) / ${ACROSS.toFixed(1)} + .5, rim = 1. - smoothstep(.42, .5, abs(uv - .5)); return texture2D(uMistMap, uv).rgb * rim.x * rim.y * exp(-max(p.y, 0.) / 62.); }
@@ -34,11 +39,11 @@ vec4 mistAlong(vec3 ray, float eye){
 /**
  * Haze lies in the valley and thins with height, so whatever is tall enough stands clear
  * of it: the crowns of giant trees, and Bukhansan, 9 km from Wonheung. Colours begin to pale
- * from about 200 m, and a thin layer hangs at the waist of the giants, 70 m up.
+ * from about 160 m, most of all near the ground, so that feet are lost before crowns, and a thin layer hangs at the waist of the giants, 70 m up.
  */
 export const GLSL_HAZE = /* glsl */`
 float hazeAt(float density, float dist, float y){
-  float f = density * dist, air = f * f + density * .3 * max(dist - 200., 0.), waist = (y - 70.) / 26.;
+  float f = density * dist, air = f * f + density * (.36 + .55 * exp(-max(y, 0.) / 38.)) * max(dist - 160., 0.), waist = (y - 70.) / 26.;
   return (1. - exp(-air - .26 * exp(-waist * waist) * smoothstep(250., 900., dist))) * mix(1., .36, smoothstep(60., 760., y)); }`;
 
 /** Add haze and mist to a built-in lit material, in place of its fog. Call from onBeforeCompile. */
@@ -47,6 +52,6 @@ export function mist(sh) {
   sh.fragmentShader = sh.fragmentShader
     .replace('#include <common>', `#include <common>\n${GLSL_MIST}${GLSL_HAZE}`)
     .replace('#include <fog_fragment>', `vec3 sight = (vec4(-vViewPosition, 0.) * viewMatrix).xyz;
-      gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, hazeAt(fogDensity, length(sight), cameraPosition.y + sight.y));
+      gl_FragColor.rgb = mix(gl_FragColor.rgb, airTone(fogColor, sight), hazeAt(fogDensity, length(sight), cameraPosition.y + sight.y));
       if (uMist > .002) { vec4 veil = mistAlong(sight, cameraPosition.y); gl_FragColor.rgb = mix(gl_FragColor.rgb, veil.rgb, veil.a); }`);
 }

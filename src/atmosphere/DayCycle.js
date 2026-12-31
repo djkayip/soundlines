@@ -44,11 +44,16 @@ const KEYS = [
     fill: 0.8, line: [1, 0.95, 0.92], ring: '#f7cfc6', stars: 0, glow: 0.06,
   },
   { h: 9, ...DAY },
-  { h: 15.2, ...DAY },
+  { h: 14.6, ...DAY },
+  { // the golden hour: honey low down, lilac in the shade
+    h: 16.4, sky: ['#ffb081', '#ffc697', '#fbdcc0', '#b6d5d6', '#53b8ca', '#1c8db8'], cloud: ['#f3a58f', '#fff0c8'], haze: '#fdbb98',
+    key: [3, 2.05, 0.98], top: [0.8, 0.78, 1.08], low: [1.32, 0.78, 0.58], ground: [1.06, 0.92, 0.82], shade: [0.22, 0.25, 0.5],
+    fill: 0.95, line: [1, 0.96, 0.88], ring: '#ffe3bd', stars: 0, glow: 0,
+  },
   {
-    h: 17.3, sky: ['#ff9e74', '#ffba8e', '#f3cdb0', '#97cfd0', '#3bb2c8', '#1389b6'], cloud: ['#f79c8c', '#ffe3bd'], haze: '#fdb194',
-    key: [2.6, 1.85, 1.08], top: [0.86, 0.8, 1], low: [1.3, 0.72, 0.62], ground: [1.05, 0.88, 0.8], shade: [0.22, 0.26, 0.5],
-    fill: 0.94, line: [1, 0.96, 0.9], ring: '#ffdcc0', stars: 0, glow: 0,
+    h: 17.7, sky: ['#ff9552', '#ffae6c', '#fdc79a', '#e0b6b8', '#8aa0c8', '#3f6aaa'], cloud: ['#e8808a', '#ffe0a0'], haze: '#ff9f6e',
+    key: [3.3, 1.8, 0.66], top: [0.66, 0.6, 1.02], low: [1.3, 0.66, 0.46], ground: [1.02, 0.78, 0.74], shade: [0.24, 0.24, 0.52],
+    fill: 0.88, line: [1, 0.93, 0.8], ring: '#ffd2a0', stars: 0, glow: 0.03,
   },
   {
     h: 18.5, sky: ['#ff6a4d', '#ff8662', '#f58f86', '#b07fb4', '#5b68b0', '#2d428f'], cloud: ['#d9506e', '#ffb07e'], haze: '#f77f6c',
@@ -77,7 +82,7 @@ const LATITUDE = 37.65;
 const light = (c) => Math.max(1e-5, c.r * 0.3 + c.g * 0.55 + c.b * 0.15);
 /** A colour as a pure hue, as bright as grey. */
 const hue = (hex) => { const c = C(hex); return c.multiplyScalar(1 / light(c)); };
-const PEARL = hue('#bfc6dc'), SMOKE = hue('#d9c9bd'), OCHRE = hue('#e2ab72'), SLATE = hue('#8d93bd'), MILK = hue('#dfe6ec');
+const PEARL = hue('#bfc6dc'), SMOKE = hue('#d9c9bd'), OCHRE = hue('#e2ab72'), SLATE = hue('#8d93bd'), MILK = hue('#dfe6ec'), LILAC = hue('#b9b4e6'), HONEY = hue('#ffbd62');
 /** Moves a colour towards a hue, keeping how bright it is, or going to `level`. */
 const veiled = (c, tint, share, level = light(c)) => { if (share > 0) c.lerp(tone.copy(tint).multiplyScalar(level), share); return c; };
 const tone = new Color();
@@ -167,6 +172,11 @@ export class DayCycle {
     u.uFill.value = fill; u.uStars.value = stars; u.uGlow.value = this.glow = glow;
     u.uExposure.value = expose; this.scene.environmentIntensity = bounce;
     this.scene.fog.color.copy(u.uHaze.value);
+
+    // The golden hour, and a lesser one after sunrise. The air: cool near by, honey towards the sun.
+    const gold = u.uGold.value = (smoothstep(15.2, 17, h) * (1 - smoothstep(18.1, 19.1, h)) + 0.55 * smoothstep(5.6, 6.5, h) * (1 - smoothstep(7, 8.6, h))) * (1 - 0.9 * gloom);
+    u.uAirNear.value.copy(u.uSky.value[2]).lerp(u.uSky.value[3], 0.35).lerp(tone.copy(LILAC).multiplyScalar(light(u.uSky.value[2])), 0.45 * day * (1 - gloom) * (1 - 0.6 * gold)).lerp(u.uHaze.value, 0.25 + 0.5 * (1 - day) + 0.4 * gold);
+    u.uAirSun.value.copy(u.uHaze.value).lerp(tone.copy(HONEY).multiplyScalar(light(u.uSky.value[1]) * 1.25), 0.75 * gold);
 
     // Mist gathers before sunrise, holds while the sun is low, and burns off by mid-morning. Real fog lies at any hour, deeper, in the colours of the sky.
     const dawn = smoothstep(4.2, 5.8, h) * (1 - smoothstep(6.8, 9.4, h)) * (1 - 0.6 * gloom), bright = 0.2 + 0.8 * smoothstep(4.9, 6.9, h), thick = 2.3 * w.fog ** 1.25, part = thick / (thick + dawn + 1e-4);

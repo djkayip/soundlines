@@ -26,6 +26,7 @@ export const FLIGHT = {
 
 const LINGER = { stop: 12, gain: 0.7, turn: 1.1, over: 2.5 }; // coming to look at what one has sown: metres before it at which one hangs still, and how briskly one comes there; how briskly one turns to it; metres above its middle
 /** Taking off from where one stood on foot, in seconds: it floats up first, and the way ahead comes by and by. `up`: metres a second at most. */
+const GATHER = 6.5; // seconds from standing still, hovering or before a sown plant, to full speed: it gathers way like something heavy, without a jolt
 const RISE = { up: 3.2, lifts: 2.2, rests: [5, 9], goes: [1, 9.5], nose: 0.04 };
 
 /** Metres before the edge of the map: where it begins to turn one back, how far past it that is complete, and where outward speed runs out. */
@@ -58,6 +59,7 @@ export class FlightController {
   reset() {
     this.yaw = this.pitch = this.roll = this.rollVel = 0;
     this.pitchVel = this.pitchAcc = this.flex = this.flexVel = this.yawVel = this.speed = this.lift = this.boost = 0;
+    this.gather = 1; this.from = 0; // how far it has got in gathering way, 0 to 1, and the speed it did so from
     this.linger = null;          // { x, y, z, left }: a place to hang before and look at, for so many seconds; turbo ends it
     this.rise = Infinity;        // seconds since one took off from the ground; Infinity when under way
   }
@@ -143,7 +145,9 @@ export class FlightController {
     this.yaw += this.yawVel * h;
 
     const cruise = (slow ? F.slow : F.cruise) * this.throttle, want = cruise + (F.turbo * Math.max(this.throttle, 0.35) - cruise) * this.boost;
-    this.speed += (Math.min(want * gone, near) - this.speed) * damp(this.linger ? 2.8 : 1.8, h);
+    if (this.linger || want < 1) { this.gather = 0; this.from = this.speed; } else this.gather = Math.min(1, this.gather + (h / GATHER) * (1 + 1.6 * this.boost));
+    const g = this.gather, goal = this.linger || want <= this.from ? want : this.from + (want - this.from) * g * g * (3 - 2 * g);
+    this.speed += (Math.min(goal * gone, near) - this.speed) * damp(this.linger ? 2.8 : 1.8, h);
 
     // Outward speed runs out just before the boundary, so it is never a wall.
     const spare = (at, v, limit) => (at * v > 0 ? v * (1 - smoothstep(limit - EDGE.brake, limit, Math.abs(at))) : v);

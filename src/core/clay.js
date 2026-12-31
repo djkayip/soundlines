@@ -31,11 +31,13 @@ const ROUGH = '#include <roughnessmap_fragment>\nroughnessFactor = clamp(roughne
  * velvet or plaster dust, by as much light as there is, so that nothing shines in the dark.
  */
 const nap = (wrap, sheen) => /* glsl */`{
+  // In the golden hour a sun behind things draws their edges with light.
   vec3 pigment = max(diffuseColor.rgb, 0.); float away = 1. - abs(dot(normal, normalize(vViewPosition)));
   vec3 round = irradiance * RECIPROCAL_PI;
   #if NUM_DIR_LIGHTS > 0
     float facing = dot(normal, directionalLights[0].direction); vec3 beam = directionalLights[0].color * RECIPROCAL_PI;
     outgoingLight += pigment * beam * ${wrap.toFixed(3)} * smoothstep(-.6, 0., facing) * (1. - smoothstep(0., .6, facing));
+    if (uRimmed > .003) outgoingLight += (pigment + .12) * beam * uRimmed * 1.5 * away * away * smoothstep(.1, 1., dot(normalize(-vViewPosition), directionalLights[0].direction));
     round += beam * .35 * smoothstep(-.5, .9, facing);
   #endif
   outgoingLight += (pigment * .8 + .1 * dot(pigment, vec3(.3, .55, .15)) + .02) * round * away * away * away * ${sheen.toFixed(3)};
@@ -52,8 +54,9 @@ vec3 facet(vec3 p){ vec3 f = cross(dFdx(p), dFdy(p)); float l = dot(f, f); retur
  */
 export function matt(sh, { wrap = 0.14, sheen = 0.5, grit = false, out = false } = {}) {
   if (out) { sh.uniforms.uLain = shared.uWhite; sh.uniforms.uDamp = shared.uWet; sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nlyingOn(normal, vViewPosition, diffuseColor.rgb);').replace('#include <common>', `#include <common>\n${GLSL_SNOWED}`); }
+  sh.uniforms.uRimmed = shared.uGold;
   sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', `${nap(wrap, sheen)}\n#include <opaque_fragment>`);
-  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\n${FACET}`).replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
+  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nuniform float uRimmed;${FACET}`).replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
     #ifdef FLAT_SHADED
       normal = facet(vViewPosition);
     #else

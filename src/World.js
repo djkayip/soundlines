@@ -268,7 +268,7 @@ export class World {
 
     // Thin the haze with altitude so the valley stays saturated from the air.
     const height = camera.position.y - this.field.heightAt(camera.position.x, camera.position.z);
-    shared.uFogDensity.value = this.scene.fog.density = FOG_DENSITY * (1 - 0.4 * smoothstep(60, 700, height)) * (1 + 0.9 * Math.min(shared.uMist.value, 1.2)) * this.weather.thick;
+    shared.uFogDensity.value = this.scene.fog.density = FOG_DENSITY * (1 - 0.4 * smoothstep(60, 700, height)) * (1 + 0.3 * Math.min(shared.uMist.value, 1.2)) * this.weather.thick;
 
     // The shadow box grows as the view opens up from the air.
     const half = SHADOW_HALF * (1 + 2.2 * smoothstep(30, 220, height)), box = this.sun.shadow.camera;

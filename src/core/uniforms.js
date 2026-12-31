@@ -20,6 +20,8 @@ export const shared = {
   uExposure: { value: 1 },
   uGround: { value: new Color(1, 1, 1) }, uShade: { value: new Color() }, uLine: { value: new Color(1, 1, 1) },
   uVeil: { value: new Color() },                                   // haze as a display colour
+  uGold: { value: 0 },                                             // the golden hour, 0 to 1
+  uAirNear: { value: new Color() }, uAirSun: { value: new Color() }, // the air some hundred metres off, and the air towards the sun: see atmosphere/mist.js
   uFill: { value: 1 }, uStars: { value: 0 },
   uGlow: { value: 0 },                                             // bioluminescence, 0 by day
   uGlowMap: { value: null },                                       // light cast by the trees, see atmosphere/GlowField.js
