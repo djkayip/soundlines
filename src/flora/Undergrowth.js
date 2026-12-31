@@ -24,7 +24,7 @@ export class Undergrowth extends Strewn {
     const { variants, small } = shards(seed); this.variants = variants; this.small = small;
     this.material = clay({ roughness: 0.84, flatShading: true, side: THREE.DoubleSide });
     this.material.onBeforeCompile = (sh) => {
-      pickForm(sh); matt(sh, { wrap: 0.18, sheen: 0.5, out: true });
+      pickForm(sh); matt(sh, { wrap: 0.18, sheen: 0.4, out: true, round: 0.8 });
       for (const k of ['uFill', 'uGlow', 'uGlowMap', 'uGlowAt']) sh.uniforms[k] = shared[k];
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vPlace; varying float vSeed;').replace('#include <project_vertex>', 'vColor.rgb *= mix(vec3(.78, .6, .62), vec3(1.12, 1.3, 1.35), min(1., shardForm.y / 1.1));\nvPlace = (instanceMatrix * vec4(transformed, 1.)).xyz; vSeed = shardSeed;\n#include <project_vertex>');
       // Same pigment bounce as the trees.

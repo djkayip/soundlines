@@ -22,7 +22,8 @@ const SAY = {                      // what the visitor is told, in Korean as the
   reach: '씨앗이 바로 앞에 있어요. 화면에서 씨앗을 눌러 보세요.',
   far: (m) => `씨앗까지 ${m} m예요. 조금 더 가까이 걸어가서 눌러 주세요.`,
   met: (m) => `${m} m쯤 떨어진 곳에 다른 사람이 걷고 있어요. 화면으로 둘러보세요.`,
-  leap: '제자리에서 폴짝 뛰어 보세요. 높이 솟아올랐다가 천천히 내려와요. 뛰기 전에 주변을 살피고 휴대폰을 꼭 쥐어 주세요.',
+  leap: '제자리에서 폴짝 뛰어 보세요. 높이 솟아올라요. 그대로 걸으면 하늘을 떠서 나아가고, 멈추면 천천히 내려와요. 뛰기 전에 주변을 살피고 휴대폰을 꼭 쥐어 주세요.',
+  aloft: '걷는 동안 하늘에 뜬 채로 나아가요. 멈춰 서면 천천히 내려와요. 화면보다 발밑과 주변을 먼저 살펴 주세요.',
   still: '이 기기에는 방향 센서가 없거나 꺼져 있어요. 화면을 밀어 둘러보세요.',
 };
 
@@ -33,11 +34,12 @@ const SAY = {                      // what the visitor is told, in Korean as the
 export class OnSite {
   /**
    * @param {(x:number, z:number) => number} ground
-   * @param {(x:number, z:number, near:{x:number, z:number}) => {x:number, z:number}} open  the nearest place that is not inside a trunk or a wall
+   * @param {(x:number, z:number, near:{x:number, z:number}, y?:number) => {x:number, z:number}} open  the nearest place that is not inside a trunk or a wall; `y`: for eyes at this height, who may pass over walls
    * @param {(x:number, z:number, y:number) => number} roof  underside of whatever masonry hangs above
+   * @param {(x:number, z:number, y:number) => number} top  top of what lies below, ground or masonry
    */
-  constructor(dom, ground, open, roof = () => Infinity) {
-    this.roof = roof; this.leap = new Leap(); this.apple = /iphone|ipad/.test(deviceOf(navigator).phone ?? '');
+  constructor(dom, ground, open, roof = () => Infinity, top = ground) {
+    this.roof = roof; this.top = top; this.leap = new Leap(); this.apple = /iphone|ipad/.test(deviceOf(navigator).phone ?? '');
     this.ground = ground; this.open = open; this.on = false; this.footing = new Footing(); this.heading = new Heading();
     this.position = new THREE.Vector3(); this.aside = { x: 0, z: 0 }; this.want = { x: 0, z: 0 }; this.asked = { x: Infinity, z: 0 };
     this.home = { x: 0, z: 0 }; // where one begins who is not in the valley
@@ -184,13 +186,17 @@ export class OnSite {
     }
     if (!footing.known) return false;
     // The true place may be inside a trunk or a wall of this world: then one is led round it.
-    if (Math.hypot(x - this.asked.x, z - this.asked.z) > 0.4) { this.asked = { x, z }; const o = this.open(x, z, { x: x + this.aside.x, z: z + this.aside.z }); this.want.x = o.x - x; this.want.z = o.z - z; }
+    // In the air one passes over walls, but not through trunks. Who stands still over masonry is led off it, to come down.
+    const { leap } = this, walks = leap.aloft && footing.going(now), below = leap.aloft ? this.top(p.x, p.z, p.y) : 0, over = leap.aloft && below > this.ground(p.x, p.z) + 1.5 ? Math.max(0, below + EYE + 0.4 - this.level) : 0;
+    if (!leap.aloft || walks) this.leaves = false; else if (over && leap.height < over + 3) this.leaves = true; // until one is down, or it would lead to and fro at the edge
+    if (walks && leap.held > 0.6 && !this.flown && !this.note?.press) { this.flown = true; this.#say('aloft'); }
+    if (Math.hypot(x - this.asked.x, z - this.asked.z) > 0.4 || (leap.aloft || this.flew) && !(now - this.askedAt < 400)) { this.askedAt = now; this.flew = leap.aloft && !this.leaves; /* led off masonry, one stays where one came down until one walks */ this.asked = { x, z }; const o = this.open(x, z, { x: x + this.aside.x, z: z + this.aside.z }, leap.aloft ? (this.leaves ? Infinity : p.y) : undefined); this.want.x = o.x - x; this.want.z = o.z - z; }
     const cut = footing.cut || !this.placed; footing.cut = false; this.placed = true;
-    const ease = cut ? 1 : 1 - Math.exp(-1.6 * dt);
+    const ease = cut ? 1 : 1 - Math.exp((leap.aloft ? -0.8 : -1.6) * dt);
     this.aside.x += (this.want.x - this.aside.x) * ease; this.aside.z += (this.want.z - this.aside.z) * ease;
     p.x = clamp(x + this.aside.x, FLY.cx - FLY.x, FLY.cx + FLY.x); p.z = clamp(z + this.aside.z, FLY.cz - FLY.z, FLY.cz + FLY.z);
-    const y = this.ground(p.x, p.z) + EYE, foot = this.level ?? y; this.level = cut ? y : Math.max(foot + (y - foot) * (1 - Math.exp(-5 * dt)), y - 0.4);
-    p.y = this.level + this.leap.update(dt, this.leap.aloft ? this.roof(p.x, p.z, p.y) - this.level - 1.5 : Infinity);
+    const y = this.ground(p.x, p.z) + EYE, foot = this.level ?? y; this.level = cut ? y : Math.max(foot + (y - foot) * (1 - Math.exp((leap.height > 5 ? -1.2 : -5) * dt)), leap.height > 5 ? -Infinity : y - 0.4);
+    p.y = this.level + leap.update(dt, leap.aloft ? this.roof(p.x, p.z, p.y) - this.level - 1.5 : Infinity, walks, over);
     return cut;
   }
 }

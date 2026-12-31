@@ -18,7 +18,7 @@ npm run dev
 | W / S or Up / Down | Nose down / up (inverted, like a stick; switch it in the panel) |
 | Drag, second finger | On phones and tablets: fly the way the finger moves; turbo |
 | A / D or Left / Right | Bank and turn |
-| Jump, phone in hand (Walk; or Space) | Shoot up some 50 m and float down |
+| Jump, phone in hand (Walk; or Space) | Shoot up some 50 m; walk on and you travel through the air, stand still and you float down |
 | − / + | Slower, down to hovering / faster (touch: the round button 호버) |
 | Space (hold) | Turbo |
 | Q / E, Shift | Sink / rise, slow down |

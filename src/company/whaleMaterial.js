@@ -21,7 +21,7 @@ export function whaleMaterial() {
   const mat = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide });
   mat.onBeforeCompile = (sh) => {
     for (const k of ['uTime', 'uGlow', 'uFill']) sh.uniforms[k] = shared[k];
-    matt(sh, { wrap: 0.14, sheen: 0.35 }); sh.vertexShader = beat(sh.vertexShader);
+    matt(sh, { wrap: 0.14, sheen: 0.35, round: 0.8 }); sh.vertexShader = beat(sh.vertexShader);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
         uniform float uGlow, uFill, uTime; varying vec3 vHull, vLight, vGift, vPart, vLocal; varying vec4 vLife;

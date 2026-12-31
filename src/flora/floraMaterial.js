@@ -170,7 +170,7 @@ export function createFloraMaterial(trees, clock) {
   const mat = clay({ roughness: 0.83, side: THREE.DoubleSide, shadowSide: THREE.DoubleSide });
   if (clock) mat.defines = { ...mat.defines, SOWN: 1 };
   mat.onBeforeCompile = (sh) => {
-    animate(sh, trees, clock); matt(sh, { wrap: 0.18, sheen: 0.55, grit: true, out: true });
+    animate(sh, trees, clock); matt(sh, { wrap: 0.18, sheen: 0.4, grit: true, out: true, round: 1 });
     for (const k of ['uFill', 'uLit', 'uGlow', 'uGlowMap', 'uGlowAt']) sh.uniforms[k] = shared[k];
     const face = clock ? 'sownNormal(normal, position - aHinge.xyz, sownOpen(aHinge.y / sownTall))' : 'normal';
     sh.vertexShader = sh.vertexShader

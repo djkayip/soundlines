@@ -205,11 +205,12 @@ export class World {
 
   /**
    * The nearest place to (x, z) where one can stand: not in a trunk, not in masonry. Of two much alike it takes the one
-   * nearer to `near`, so that one is not led to and fro.
+   * nearer to `near`, so that one is not led to and fro. `y`: height of the eyes of someone in the air, who may be over masonry; Infinity: where nothing at all lies under the sky, not even a wing one could walk beneath.
    */
-  openAt(x, z, near = { x, z }) {
+  openAt(x, z, near = { x, z }, y = null) {
     const trees = this.trees.filter((t) => Math.hypot(t.position.x - x, t.position.z - z) < t.foot + 90 && t.stem?.length);
-    const shut = (px, pz) => trees.some((t) => Math.hypot(t.position.x - px, t.position.z - pz) < t.foot + 3 && within(t.stem, px, pz, 2, t.species.arcade)) || (this.placeAt(px, pz)?.ruins?.occupied.blocked(px, pz, 2) ?? false);
+    const walled = (px, pz) => { const s = this.placeAt(px, pz)?.solidAt(px, pz, Math.min(y, 1e4), solid); return !!s && (y === Infinity ? s.over > -Infinity : s.over > y - 1 || s.under < y + 1); };
+    const shut = (px, pz) => trees.some((t) => Math.hypot(t.position.x - px, t.position.z - pz) < t.foot + 3 && within(t.stem, px, pz, 2, t.species.arcade)) || (y === null ? this.placeAt(px, pz)?.ruins?.occupied.blocked(px, pz, 2) ?? false : walled(px, pz));
     if (!shut(x, z)) return { x, z };
     let best = { x, z }, least = Infinity;
     for (let r = 2; r < 260 && r < least; r *= r < 20 ? 1.25 : 1.12) for (let i = 0, n = r < 20 ? 24 : 48; i < n; i++) { // out of the widest trunk too

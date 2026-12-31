@@ -121,7 +121,7 @@ function gliderGeometry() {
 function gliderMaterial() {
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
   mat.onBeforeCompile = (sh) => {
-    mist(sh); matt(sh, { wrap: 0.12, sheen: 0.4 });
+    mist(sh); matt(sh, { wrap: 0.12, sheen: 0.4, round: 0.8 });
     sh.uniforms.uTime = shared.uTime;
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec2 aFlex; attribute float aPhase; uniform float uTime;')

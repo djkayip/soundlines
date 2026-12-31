@@ -31,7 +31,7 @@ export class CameraRig {
     this.motion = { boost: 0, speed: 0, roll: 0, turn: 0 }; // drives the turbo visuals
     this.shakeTime = 0;
 
-    this.walk = new OnSite(dom, (x, z) => field.heightAt(x, z), (x, z, near) => world.openAt(x, z, near), soffitAt); this.walk.leap.calm = this.calm;
+    this.walk = new OnSite(dom, (x, z) => field.heightAt(x, z), (x, z, near, y) => world.openAt(x, z, near, y), soffitAt, (x, z, y) => world.surfaceAt(x, z, y)); this.walk.leap.calm = this.calm;
     addEventListener('keydown', (e) => { if (e.code !== 'Space' || this.mode !== 'walk' || e.repeat || (e.target instanceof Element && e.target.closest('input, button, select, textarea'))) return; e.preventDefault(); this.walk.jump(); });
     this.walk.onTouch = (x, y) => { if (!this.hop && world.seeds.visible) this.walk.touched(world.seeds.touch(x, y, this.camera, 80 / innerHeight)); }; // 40 points round it: a fingertip
     this.zoom = 1; this.recoil = 0; // follows walk.zoom, and springs back when the fingers let go

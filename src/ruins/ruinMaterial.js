@@ -16,7 +16,7 @@ import { GLSL_GROUND, GLSL_LIT, GROUND_UNIFORMS } from '../terrain/groundShade.j
 export function createRuinMaterial({ erosion, overgrowth }) {
   const mat = clay({ roughness: 0.94 });
   mat.onBeforeCompile = (sh) => {
-    matt(sh, { wrap: 0.16, sheen: 0.42, grit: true, out: true });
+    matt(sh, { wrap: 0.16, sheen: 0.5, grit: true, out: true, relief: 'vRuin' });
     for (const k of GROUND_UNIFORMS) sh.uniforms[k] = shared[k];
     sh.uniforms.uWorn = { value: erosion }; sh.uniforms.uMoss = { value: overgrowth };
     sh.vertexShader = sh.vertexShader
@@ -46,8 +46,8 @@ export function createRuinMaterial({ erosion, overgrowth }) {
         // Packed rubble on one plane: x = how dark the gaps are, y = how much each piece varies.
         vec2 rubble(vec2 q, float px) {
           vec2 heap = vec2(0.); // sizes too small to be seen from here are not worked out at all
-          if (px < 1.32) { vec2 big = stones(q / 2.2); heap += vec2(.2 * (1. - smoothstep(.0, .22, big.x)) * seen(1.1, px), (big.y - .5) * .42 * seen(2.2, px)); }
-          if (px < .33) { vec2 small = stones(q / .55 + 7.); heap += vec2(.26 * (1. - smoothstep(.0, .3, small.x)) * seen(.32, px), (small.y - .5) * .34 * seen(.55, px)); }
+          if (px < 1.32) { vec2 big = stones(q / 2.2); heap += vec2(.09 * (1. - smoothstep(.0, .4, big.x)) * seen(1.1, px), (big.y - .5) * .42 * seen(2.2, px)); }
+          if (px < .33) { vec2 small = stones(q / .55 + 7.); heap += vec2(.13 * (1. - smoothstep(.0, .45, small.x)) * seen(.32, px), (small.y - .5) * .34 * seen(.55, px)); }
           return heap;
         }`)
       .replace('#include <color_fragment>', /* glsl */`#include <color_fragment>
@@ -61,12 +61,19 @@ export function createRuinMaterial({ erosion, overgrowth }) {
           vary = ((slHash(vec2(row, floor(run / .38 + .5))) - .5) * .24 * seen(.3, px) + (slHash(vec2(bed, floor(u / 2.6 + slHash(vec2(bed, 1.))))) - .5) * .13 * seen(1.12, px)) * wall + (slHash(vec2(floor(v / 7.7), 3.)) - .5) * .1 * wall;
           vec2 hole = abs(vec2(fract(u / 2.6) - .5, fract(v / 3.36 + .3) - .5)) * vec2(2.6, 3.36);
           mark += wall * .6 * (1. - smoothstep(.05, .07 + px, hole.x)) * (1. - smoothstep(.12, .14 + px, hole.y)) * seen(.25, px) * (1. - core);
-        } else if (vKind < 1.5) { // cast panels: long clean joints, a faint vertical grain
+        } else if (vKind < 1.5) { // concrete cast between rough boards: they stand upright, each lift of 2.8 m has its own, and nothing but the seam between two lifts runs across
           float a = wall > .01 ? atan(n.x, n.z + 1e-4) : 0.; a = floor(a / .1309 + .5) * .1309; u = p.x * cos(a) - p.z * sin(a);
-          float row = floor(v / 2.8);
-          mark = max(.36 * max(seam(v, 2.8, .045, px), wall * seam(u + row * .9, 3.6, .035, px)), .3 * seam(v, 8.4, .12, px)) + (1. - wall) * .25 * max(seam(p.x, 3., .04, px), seam(p.z, 3., .04, px));
-          mark += wall * .1 * seam(v, .35, .012, px); // the pour, layer by layer
-          vary = (slHash(vec2(row, floor((u + row * .9) / 3.6 + .5) + floor(a * 9.))) - .5) * .15 * seen(2.8, px) + wall * (slNoise(vec2(u * 2.1, v * .07)) - .5) * .1 * seen(.5, px);
+          float along = mix(p.z, v, wall), over = mix(p.x, u, wall), lift = floor(along / 2.8), down = 1. - fract(along / 2.8), shift = slHash(vec2(lift, 11.)) * 5.;
+          mark = .4 * seam(along, 2.8, .05, px); vary = .16 * seam(along + .07, 2.8, .06, px);
+          // Rain and cement have run down with the grain: broad streaks that are read from afar, narrower ones inside them.
+          vary += (slNoise(vec2(over * .75, along * .05)) - .5) * .36 * seen(1.3, px);
+          if (px < .4) vary += (slNoise(vec2(over * 2.6, along * .11)) - .5) * .34 * seen(.4, px) - .26 * down * down * smoothstep(.56, .86, slNoise(vec2(over * 3.4 - shift, lift * 5.3))) * seen(.3, px);
+          if (px < .09) { // the boards themselves, 14 cm wide, no two set quite alike, with a fin of cement pressed out between them
+            float board = over / .14 + shift * 7., which = slHash(vec2(floor(board), lift)), k = seen(.14, px), edge = abs(fract(board) - .5) * 2.;
+            vary += (which - .5) * .26 * k; mark += .2 * k * smoothstep(1. - max(.12, px * 9.), 1., edge) * step(.35, fract(which * 7.7));
+            pressed = (1. - smoothstep(.003, .012, px)) * .005 * smoothstep(.72, 1., edge);
+            if (px < .02) { float fibre = slNoise(vec2(over * 60., along * 1.6 + which * 40.)) - .5; vary += fibre * .2 * seen(.03, px); pressed += fibre * .0022 * seen(.03, px); }
+          }
         } else if (vKind < 2.5) { // a skin of tiles between flowing lines
           float a = p.x * .82 + p.z * .57 + p.y * .3, b = p.y * 1.04 - p.x * .18 + p.z * .16, row = floor(b / .6);
           mark = max(.22 * max(seam(b, .6, .02, px), seam(a + row * .43, 1.2, .02, px)), .15 * seam(b, 4.8, .08, px));

@@ -66,7 +66,7 @@ export class PostFX {
         #include <colorspace_pars_fragment>
         vec3 seen(vec2 p){
           vec3 c = texture(tScene, p).rgb;
-          if (uContact > 0.) { float open = 1. - (1. - texture(tContact, p).r) * uContact * (1. - smoothstep(.9, 2.2, dot(c, vec3(.3, .55, .15)))); c *= mix(vec3(.16, .13, .26), vec3(1.), open); } // what shines is not shaded; shade keeps some colour
+          if (uContact > 0.) { float found = texture(tContact, p).r * 2., dull = uContact * (1. - smoothstep(.9, 2.2, dot(c, vec3(.3, .55, .15)))), open = 1. - (1. - min(found, 1.)) * dull; c *= mix(vec3(.16, .13, .26), vec3(1.), open) * (1. + .45 * max(found - 1., 0.) * dull); } // what shines is not shaded; shade keeps some colour
           return sRGBTransferOETF(vec4(tone((c + texture(tBloom, p).rgb) * uExposure), 1.)).rgb;
         }
         uniform float uTime, uFade, uAspect, uBoost, uFill; uniform vec3 uVeil; uniform vec4 uRipple;

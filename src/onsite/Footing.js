@@ -56,8 +56,11 @@ export class Footing {
     this.#pace(e * pace, s2 * pace, known ? 0.6 : 0.3); this.walked = now;
   }
 
-  /** No steps are felt. Where there is no sensor for them, or in a car or a train, one never knows. */
-  standing(now) { return this.feels && now - (this.walked ?? -Infinity) > PAUSE && !(this.speed > 2.6); }
+  /** No steps are felt. Where there is no sensor for them, or in a car or a train, one never knows; and whom the satellites see moving at a walk does walk, however quietly. */
+  standing(now) { return this.feels && now - (this.walked ?? -Infinity) > PAUSE && !(this.speed > 1.2); }
+
+  /** Whether one is on one's way, by steps or by satellite. */
+  going(now) { return this.known && ((!this.standing(now) && Math.hypot(this.vx, this.vz) > 0.45) || (this.speed > 0.8 && now - this.fixed < 3000)); }
 
   #to(now) {
     const dt = clamp((now - this.when) / 1000, 0, 1); this.when = Math.max(now, this.when);

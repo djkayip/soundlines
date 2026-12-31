@@ -266,7 +266,7 @@ function podMaterial() {
   const mat = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide });
   mat.onBeforeCompile = (sh) => {
     for (const k of ['uTime', 'uGlow', 'uFill']) sh.uniforms[k] = shared[k];
-    matt(sh, { wrap: 0.16, sheen: 0.4 }); sh.vertexShader = stir(sh.vertexShader);
+    matt(sh, { wrap: 0.16, sheen: 0.4, round: 0.8 }); sh.vertexShader = stir(sh.vertexShader);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\nuniform float uGlow, uFill; varying vec3 vTone, vPart, vLocal;')
       .replace('#include <color_fragment>', `
