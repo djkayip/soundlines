@@ -1,6 +1,7 @@
 import { SOWABLE } from '../seeds/sowing.js';
 import { worldToLonLat } from '../data/projection.js';
-import { DATUM_M, METERS_PER_UNIT, RUINS, VERTICAL } from '../config.js';
+import { snapshot } from './snapshot.js';
+import { DATUM_M, EDITION, METERS_PER_UNIT, RUINS, VERTICAL } from '../config.js';
 import { touch } from '../core/quality.js';
 import { FLIGHT } from '../camera/FlightController.js';
 import { DECAY, DECAY_PRESETS } from '../ruins/decay.js';
@@ -19,11 +20,12 @@ const HINTS = {
   orbit: 'Drag to orbit, scroll to zoom, right-drag to pan',
   fly: 'Drag to steer, - and + or scroll for speed down to hovering, Q and E to sink and rise, Shift to slow down',
 };
+const SHOT = { done: '화면을 사진으로 저장했어요.', failed: '화면을 저장하지 못했어요.' };
 const SOWING = { // what is said on sowing
   other: '이 씨앗은 아직 심을 수 없어요.',
   mode: '날거나 걸을 때 심을 수 있어요.', high: '조금 더 낮게 날면 심을 수 있어요.',
   aside: ({ aside: a, off }) => `앞에는 자리가 없어서 ${Math.abs(a) > 2.4 ? '뒤쪽' : a > 0 ? '오른쪽' : '왼쪽'} ${Math.round(off)} m 거리에 심었어요.`,
-  grown: ({ most, days }) => `여기에 뿌리를 내렸어요. 이 땅에서는 ${Math.round(most)} m쯤까지 자라고 ${days}일쯤 살아요.`,
+  grown: '여기에 뿌리를 내렸어요.',
 };
 const SKIES = { live: ['Live', 'As it is over the real valley now'], clear: ['Clear'], cloudy: ['Cloudy'], fog: ['Fog'], rain: ['Rain'], snow: ['Snow'] };
 const FORCE_NAMES = { pull: ['Attraction', 'How strongly your craft draws the seeds'], swirl: ['Swirl', 'How far its field bends their way'], drag: ['Air drag', 'How firmly the air holds and turns them'] };
@@ -54,7 +56,7 @@ export class HUD {
         <label class="row">Wind<input type="range" name="wind" min="0" max="2.5" step="0.05" value="1"></label>
         <label class="row">Speed<input type="range" name="speed" min="0" max="3" step="0.05" value="1"></label>
         <label class="check"><input type="checkbox" name="invert">Inverted pitch (${touch ? 'drag up' : 'W'} noses down)</label>
-        <form class="row seed"><label for="seed">Seed</label><input id="seed" inputmode="numeric" autocomplete="off"><button type="button" data-new title="Key R">New</button></form>
+        <form class="row seed"><label for="seed">Seed</label><input id="seed" inputmode="numeric" autocomplete="off"><button type="button" data-new>New</button></form>
         ${fixed ? '<p class="note">Everyone here shares one world, so its seed and ruins are fixed.</p>' : ''}
         <fieldset class="ruins"><legend>Ruins</legend>
           <label class="row">Building size<input type="range" name="size" min="${RUINS.thresholdRange[0] * 100}" max="${RUINS.thresholdRange[1] * 100}" step="1"><output class="size"></output></label>
@@ -77,7 +79,7 @@ export class HUD {
     this.place.innerHTML = '<strong></strong><span></span><span class="sky"></span>';
     this.keys = document.createElement('div');
     this.keys.id = 'keys';
-    this.keys.innerHTML = touch ? '<span>Drag to steer, second finger for <kbd class="space">Turbo<i></i></kbd></span>' : '<span><kbd>WASD</kbd> or <kbd>Arrows</kbd> to fly</span><span><kbd class="space">Space<i></i></kbd> Turbo</span><span><kbd>−</kbd><kbd>+</kbd> <b class="pace"></b></span>';
+    this.keys.innerHTML = touch ? '<span>Drag to steer, second finger for <kbd class="space">Turbo<i></i></kbd></span>' : '<span><kbd>WASD</kbd> or <kbd>Arrows</kbd> to fly</span><span><kbd class="space">Space<i></i></kbd> Turbo</span><span><kbd>−</kbd><kbd>+</kbd> <b class="pace"></b></span><span><kbd>O</kbd> Sow</span><span><kbd>R</kbd> Screenshot</span>';
     this.note = document.createElement('div');
     this.note.id = 'note'; this.note.lang = 'ko'; this.note.setAttribute('role', 'status'); this.note.hidden = true;
     this.note.onclick = (e) => { const does = e.target.dataset?.does; if (does) this.#answer(does, e.target); };
@@ -92,7 +94,7 @@ export class HUD {
       this.seeds.show(Math.max(0, world.harvest)); sowable(); this.map.mark(plant, plant.color);
       if (rig.mode === 'walk' && Math.abs(plant.aside) > 0.3) this.word = { text: SOWING.aside(plant), until: performance.now() + 6000 };
     };
-    garden.onGrown = (p) => { this.word = { text: SOWING.grown(p), until: performance.now() + 7000 }; };
+    garden.onGrown = () => { this.word = { text: SOWING.grown, until: performance.now() + 7000 }; };
     this.map.plants = () => garden.plants;
     const { company } = world;
     this.company = new CompanyList(); this.map.others = () => (company.visible ? company.crowd : []);
@@ -132,7 +134,7 @@ export class HUD {
       this.hover = Object.assign(document.createElement('button'), { id: 'hover', type: 'button', lang: 'ko' });
       this.hover.onclick = () => { this.hover.blur(); rig.hover(); }; document.body.append(this.hover);
     }
-    const paced = (v) => { $('[name=speed]').value = v; if (this.pace) this.pace.textContent = v ? `${Math.round(FLIGHT.cruise * v * 3.6)} km/h` : 'Hover'; if (this.hover) { this.hover.textContent = v ? '호버' : '출발'; this.hover.setAttribute('aria-label', v ? '공중에 멈추기' : '다시 날기'); this.hover.classList.toggle('still', !v); } };
+    const paced = (v) => { $('[name=speed]').value = v; if (this.hover) { this.hover.textContent = v ? '호버' : '출발'; this.hover.setAttribute('aria-label', v ? '공중에 멈추기' : '다시 날기'); this.hover.classList.toggle('still', !v); } };
     rig.onSpeed = paced; paced(rig.speed);
     const invert = $('[name=invert]');
     // Keys and mouse work like a stick; a finger leads the way it moves. Each remembers its own choice.
@@ -184,8 +186,8 @@ export class HUD {
       if (mode) this.setMode(mode);
       else if (e.code === 'KeyH') toggle();
       else if (e.code === 'KeyM') this.map.el.click();
-      else if (e.code === 'KeyF') this.seeds.onSow();
-      else if (e.code === 'KeyR') random();
+      else if (e.code === 'KeyO' || e.code === 'KeyF') this.seeds.onSow();
+      else if (e.code === 'KeyR') this.shoot = true; // main.js takes it as soon as the next picture is drawn
       else if (e.code === 'KeyT') newRuins();
       else if (e.code === 'KeyP') this.play.click();
     });
@@ -237,6 +239,24 @@ export class HUD {
     }
   }
 
+  /** Keeps the picture just drawn, with what one needs to find the place again. */
+  async keep(canvas, camera) {
+    this.shoot = false;
+    const { world, rig } = this, { x, y, z } = camera.position, e = camera.matrixWorld.elements, turn = (v) => Math.round((v * 180) / Math.PI), now = new Date(), [title, sub] = this.place.children;
+    const lines = [
+      ['소리숲길', now.toLocaleString('ko-KR'), title.textContent, sub.textContent.trim().replace(/ {2,}/g, ' · ')],
+      [MODES[rig.mode] ?? rig.mode, `방향 ${(turn(Math.atan2(-e[8], e[10])) + 360) % 360}°`, `위아래 ${turn(Math.asin(Math.max(-1, Math.min(1, -e[9]))))}°`, `땅에서 ${(y - world.field.heightAt(x, z)).toFixed(1)} m`, `x ${x.toFixed(1)}, y ${y.toFixed(1)}, z ${z.toFixed(1)}`, `세계 시각 ${world.cycle.clock}`, world.weather.kind === 'live' ? world.weather.words : world.weather.kind, `seed ${world.seed}/${world.plan.seed}, edition ${EDITION}`, this.fps.textContent],
+    ].map((l) => l.filter(Boolean).join('  ·  '));
+    let text = SHOT.done; try { await snapshot(canvas, lines, now); } catch (err) { console.error(err); text = SHOT.failed; }
+    this.word = { text, until: performance.now() + 2500 };
+  }
+
+  /** The speed one really has, turbo and gathering way included; steady, the one that was set. */
+  #paceNow() {
+    const { rig } = this, now = rig.motion.speed * 3.6, set = FLIGHT.cruise * rig.speed * 3.6, steady = rig.motion.boost < 0.02 && Math.abs(now - set) < Math.max(3, set * 0.04), v = Math.round(steady ? set : now);
+    if (v !== this.shownPace) { this.shownPace = v; this.pace.textContent = v < 3 ? 'Hover' : `${v} km/h`; }
+  }
+
   update(camera) {
     this.frames++;
     const e = camera.matrixWorld.elements; this.map.update(camera.position, Math.atan2(-e[8], e[10])); // it looks along its own -z
@@ -245,6 +265,7 @@ export class HUD {
     if (say !== this.said) { this.said = say; this.note.hidden = !say; this.note.classList.toggle('high', !!say && say === this.word); if (say) this.#tell(say); }
     const { boost } = this.rig.motion;
     if (boost !== this.shownBoost) { this.shownBoost = boost; this.keys.style.setProperty('--boost', boost.toFixed(3)); }
+    if (this.pace && performance.now() - (this.paced ?? 0) > 100) { this.paced = performance.now(); this.#paceNow(); }
     const { cycle } = this;
     if (cycle.clock !== this.shownClock) this.clock.textContent = this.shownClock = cycle.clock;
     if (!this.scrubbing) this.hour.value = cycle.hour;

@@ -264,7 +264,7 @@ export class World {
     this.company.lead(dt);
     this.seeds.afoot = this.company.afoot; this.seeds.update(dt, this.time, camera);
     this.company.update(dt, camera, boost);
-    this.garden.update(dt);
+    this.garden.update(dt, camera.position);
 
     // Thin the haze with altitude so the valley stays saturated from the air.
     const height = camera.position.y - this.field.heightAt(camera.position.x, camera.position.z);

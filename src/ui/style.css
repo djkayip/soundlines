@@ -104,8 +104,8 @@ dt { color: var(--dim); } dd { margin: 0; text-align: right; overflow-wrap: anyw
 body:has(#perf) #company { top: calc(102px + env(safe-area-inset-top)); }
 body:has(#perf) #seeds { top: calc(58px + env(safe-area-inset-top)); }
 body.bare #hover, body.bare #seeds, body.bare #company, body.bare #keys, body.bare #note, body.bare #hud, body.bare #place, body.bare #map { display: none; }
-@media (max-width: 1180px) { #keys { left: 22px; bottom: 276px; translate: 0 0; } body:has(#map.wide) #keys { bottom: 392px; } }
-@media (max-width: 700px) { #hud { top: 10px; right: 10px; } #seeds { top: calc(10px + env(safe-area-inset-top)); } #keys { left: 14px; bottom: 228px; } #note { bottom: 230px; } body:has(#map.wide) #note { bottom: 346px; } #place { left: 14px; bottom: 14px; right: 14px; } #map { left: 14px; bottom: 92px; width: 164px; height: 122px; } #map.wide { width: 240px; height: 240px; } body:has(#map.wide) #keys { bottom: 344px; } }
+@media (max-width: 1400px) { #keys { left: 22px; bottom: 276px; translate: 0 0; flex-wrap: wrap; row-gap: 6px; max-width: min(330px, 100vw - 320px); } body:has(#map.wide) #keys { bottom: 392px; } }
+@media (max-width: 700px) { #hud { top: 10px; right: 10px; } #seeds { top: calc(10px + env(safe-area-inset-top)); } #keys { left: 14px; bottom: 228px; max-width: calc(100vw - 28px); } #note { bottom: 230px; } body:has(#map.wide) #note { bottom: 346px; } #place { left: 14px; bottom: 14px; right: 14px; } #map { left: 14px; bottom: 92px; width: 164px; height: 122px; } #map.wide { width: 240px; height: 240px; } body:has(#map.wide) #keys { bottom: 344px; } }
 @media (max-width: 700px) { #note.help, body:has(#map.wide) #note.help { bottom: calc(14px + env(safe-area-inset-bottom)); z-index: 5; } }
 /* Phones blur what lies behind a panel anew on every frame, so there the panels are simply deeper. */
 @media (pointer: coarse) { :root { --deep: rgb(8 44 104 / .74); } #hud .toggle, #panel, #map, #seeds, #note { backdrop-filter: none; } }

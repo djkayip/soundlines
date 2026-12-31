@@ -8,6 +8,7 @@ import { shared } from '../core/uniforms.js';
 import { lonLatToWorld, worldToLonLat } from '../data/projection.js';
 import { poolColor, signature, treeRow } from '../flora/ForestPlan.js';
 import { createFloraDepthMaterial, createFloraMaterial } from '../flora/floraMaterial.js';
+import { OwnMark } from './OwnMark.js';
 import { TreeGenome } from '../flora/TreeGenome.js';
 import { BROAD, FIRST, GROWTH, SOWABLE, fadeAt, gone, landAt, read, spotNear, tallAt, write } from './sowing.js';
 
@@ -23,7 +24,7 @@ const STORE = 'soundlines.sown';
 /**
  * What the visitor has sown. A seed in the hand is thrown before them, lands, and a plant unfolds there at once; then it goes on
  * growing by the clock, whether anyone is there or not. For now all of it is the visitor's own: it is remembered on this device
- * and nobody else hears of it. One draw call, and one for the shadows; none before anything has been sown.
+ * and nobody else hears of it. One draw call, one for the shadows and one for the hoops by which they are known; none before anything has been sown.
  */
 export class Garden extends THREE.Group {
   /** @param {{world:import('../World.js').World, species:object[]}} o */
@@ -34,6 +35,7 @@ export class Garden extends THREE.Group {
     this.hand = [];              // seeds gathered and not yet sown, of kinds that can be sown
     this.plants = recall().map((p) => { const [x, z] = lonLatToWorld(p.lon, p.lat); return this.#raise({ ...p, x, z }); }).filter((p) => !gone(p, p.age(this.clock.value)));
     this.waiting = new Map(); this.asked = 0; this.greeting = null;
+    this.add(this.own = new OwnMark(KEPT));
     this.#lay();
     for (const p of this.plants) this.#cut(p);
   }
@@ -115,7 +117,7 @@ export class Garden extends THREE.Group {
 
   /** Puts all plants up as one batch. Small, and only when something was sown or land was opened. */
   #lay() {
-    const { material, world } = this, stand = this.plants.filter((p) => p.form), data = new Float32Array((stand.length + 1) * ROW * 4), forms = [...stand.map((p) => p.form), NOTHING];
+    const { material, world } = this, stand = this.plants.filter((p) => p.form), hoops = [], data = new Float32Array((stand.length + 1) * ROW * 4), forms = [...stand.map((p) => p.form), NOTHING];
     if (this.mesh) { this.mesh.removeFromParent(); this.mesh.dispose(); this.trees.value.dispose(); }
     const mesh = this.mesh = new THREE.BatchedMesh(forms.length, forms.reduce((n, f) => n + f.attributes[0].array.length / 3, 0), forms.reduce((n, f) => n + f.index.length, 0), material);
     this.items = forms.map((form, id) => {
@@ -127,6 +129,7 @@ export class Garden extends THREE.Group {
       p.y = y; p.wide = Math.max(1, (p.first * form.radius) / form.height);
       turn.setFromUnitVectors(UP, low.set(-slope[0], 1, -slope[1]).normalize()).multiply(spin.setFromAxisAngle(UP, p.yaw));
       mesh.setMatrixAt(id, matrix.compose(flat.set(p.x, y - 0.02, p.z), turn, scale.setScalar(Math.max(1e-3, fadeAt(p, p.age(this.clock.value))))));
+      hoops.push({ matrix: matrix.clone(), plant: p });
       data.set([...treeRow({ species: sp, genome: p, gene: [e.torsion ?? 0, (e.lean ?? 0) * form.height, p.gene, sp.shading.sway], tint: [1, 1 + 0.13 * w, 1 - 0.08 * w, e.pallor ?? 0], height: 1, size: 1, tempo: 1.7, phase: p.phase, period: p.period }), p.birth, p.first, p.most, form.height, UNFOLDS[p.species] ?? FURLED, p.species === 'drop' ? buds(form) : 0, 0, 0], id * ROW * 4);
       return { id, levels, sphere, plant: p, height: 0 };
     });
@@ -135,7 +138,7 @@ export class Garden extends THREE.Group {
     const skip = (t, away) => t.sphere.radius * 2 < away * LEAST;
     mesh.onBeforeRender = (renderer, scene, camera) => { drawList(mesh, this.items, renderer, camera, { skip }); };
     mesh.onBeforeShadow = (renderer, object, camera, light) => { const texel = (light.right - light.left) / quality.shadowMap; drawList(mesh, this.items, renderer, camera, { skip: (t, away) => t.height < texel * 3 || skip(t, away), through: light, texel }); };
-    this.add(mesh); this.visible = stand.length > 0; this.#measure(); this.onChange?.();
+    this.own.set(hoops); this.add(mesh); this.visible = stand.length > 0; this.#measure(); this.onChange?.();
   }
 
   /** How large each is now. */
@@ -153,10 +156,10 @@ export class Garden extends THREE.Group {
   /** Top of a plant at a place, for whoever flies over it. */
   over(x, z) { let top = -Infinity; for (const p of this.plants) if (p.top > 2 && Math.abs(p.x - x) < p.wide && Math.abs(p.z - z) < p.wide) top = Math.max(top, p.y + p.top); return top; }
 
-  update(dt) {
+  update(dt, eye) {
     const now = (this.clock.value += dt), g = this.greeting, u = shared.uGreet.value;
     if (g) { const t = now - g.from - 0.5; u.set(g.x, g.z, Math.max(0, t) * 26, t < 0 ? 0 : 0.95 * smoothstep(0, 0.6, t) * (1 - smoothstep(2.5, 7.5, t))); if (t > 7.6) this.greeting = null; }
-    if (this.visible) this.#measure();
+    if (this.visible) { this.#measure(); this.own.update(now, eye); }
     for (const p of this.plants) if (!p.told && p.form && p.age(now) > GROWTH.wakes + GROWTH.unfolds) { p.told = true; if (p.age(now) < 30) this.onGrown?.(p); }
   }
 

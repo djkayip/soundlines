@@ -85,7 +85,7 @@ async function start() {
     renderer.info.reset();
     rig.update(dt); world.company.go(rig.mode === 'walk', rig.walk.share); world.update(dt, camera, elapsed, rig.motion.boost); streaks.update(dt, rig.motion, camera.aspect);
     world.castLight(renderer);
-    post.contact = world.contact; post.render(world.time, rig.fade, rig.motion.boost); hud.update(camera);
+    post.contact = world.contact; post.render(world.time, rig.fade, rig.motion.boost); if (hud.shoot) hud.keep(renderer.domElement, camera); hud.update(camera);
   };
   if (params.get('perf') === 'test') { // ?perf=test: what this device spends its time on
     veil.classList.add('gone');
