@@ -50,7 +50,7 @@ export class BandedLattice extends TreeSpecies {
   }
 
   build(g, rng, detail, mb) {
-    const N = 10, storey = 1 / (g.bands + 0.9), wire = 0.06, rims = [], still = new Vector3();
+    const N = 10, storey = 1 / (g.bands + 0.9), wire = mb.young ? 0.24 : 0.06, /* of a tower; a sown one is a few metres tall */ rims = [], still = new Vector3();
     // Each rim knows the way to the middle of its band, where it meets the other when the band draws shut.
     const rim = (t, k, mid = t) => rims.push({ k, at: Array.from({ length: N }, (_, i) => { const p = this.#corner(g, t, i); return { p, shut: mid === t ? still : this.#corner(g, mid, i).sub(p) }; }) }) - 1;
     const put = (r, i, p, n, front, back, s, t) => { mb.hinge = [...r.at[i].shut.toArray(), -(1 + r.k + (i === 3 || i === 8 ? 0.8 : 0))]; return mb.vertex(p, n, front, back, s, t); };

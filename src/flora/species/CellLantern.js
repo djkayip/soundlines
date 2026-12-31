@@ -151,4 +151,10 @@ export class CellLantern extends TreeSpecies {
 export const GLSL_CELL = /* glsl */`
 bool isCell(){ return aHinge.w < -3e6; }
 /** 0 = the cell stands open, 1 = shut. The beat winds up the body, cell after cell. */
-float cellShut(){ return smoothstep(.36, .96, .5 - .5 * sin(now() * 1.15 + aGene.z - (-aHinge.w - ${CELL}.) * .0981748)); }`;
+float cellShut(){
+  float shut = smoothstep(.36, .96, .5 - .5 * sin(now() * 1.15 + aGene.z - (-aHinge.w - ${CELL}.) * .0981748));
+  #ifdef SOWN
+    shut = max(shut, sownShut());
+  #endif
+  return shut;
+}`;

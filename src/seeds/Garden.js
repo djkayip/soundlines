@@ -9,10 +9,12 @@ import { lonLatToWorld, worldToLonLat } from '../data/projection.js';
 import { poolColor, signature, treeRow } from '../flora/ForestPlan.js';
 import { createFloraDepthMaterial, createFloraMaterial } from '../flora/floraMaterial.js';
 import { TreeGenome } from '../flora/TreeGenome.js';
-import { FIRST, GROWTH, SOWABLE, fadeAt, gone, landAt, read, spotNear, tallAt, write } from './sowing.js';
+import { BROAD, FIRST, GROWTH, SOWABLE, fadeAt, gone, landAt, read, spotNear, tallAt, write } from './sowing.js';
 
 const KEPT = 60;                 // plants remembered on a device; beyond that the oldest makes room
-const ROW = 7;                   // texels to a plant: those of any tree, and one that tells how it grows
+const ROW = 8;                   // texels to a plant: those of any tree, one that tells how it grows, one that tells how it unfolds
+const UNFOLDS = { disc: 0, cap: 1, drop: 3 }, FURLED = 2; // dishes open like umbrellas, caps lift their rims from the stem, drops bud from drops, everything else unwinds
+const buds = ({ attributes }) => { const w = attributes.find((a) => a.name === 'aHinge').array; let most = 0; for (let i = 3; i < w.length; i += 4) most = Math.max(most, Math.floor(-w[i]) - 99); return most; }; // how many drops follow one another: see swell.js
 const LEAST = 0.004;             // share of its distance below which one is not drawn
 const DETAIL = lerp(0.36, 0.62, quality.detail);
 const NEED = { afoot: 1.6, aloft: 5 }, LOOK = { afoot: 26, aloft: 60 }; // metres of free ground it wants round its foot, and within how many metres of where it was thrown a place is looked for
@@ -45,8 +47,13 @@ export class Garden extends THREE.Group {
   /** A gathered seed comes to the hand, if its kind can be sown. */
   take(seed) { if (SOWABLE.includes(seed.speciesId) && seed.genes) this.hand.push({ species: seed.speciesId, seed: hashSeed(seed.dna, this.hand.length, Date.now()), genes: seed.genes, tone: seed.tone, color: seed.color }); }
 
-  /** Seeds for trials, as if they had been gathered (?sow=3). */
-  fill(count) { const sp = this.species.disc; for (let i = 0; i < count; i++) { const genome = new TreeGenome(sp, hashSeed('hand', i)); genome.genes.tint = i % 3; this.take({ speciesId: 'disc', dna: genome.seed, genes: genome.genes, color: signature({ species: sp, genome }), tone: C(signature({ species: sp, genome }), 0.8) }); } }
+  /** Seeds for trials, as if they had been gathered, one of each kind in turn (?sow=9). */
+  fill(count) {
+    for (let i = 0; i < count; i++) {
+      const id = SOWABLE[i % SOWABLE.length], species = this.species[id], genome = new TreeGenome(species, hashSeed('hand', i)); if (id === 'disc') genome.genes.tint = i % 3;
+      const color = signature({ species, genome }); this.take({ speciesId: id, dna: genome.seed, genes: genome.genes, color, tone: C(color, 0.8) });
+    }
+  }
 
   /** Metres that a place is free: from tracks, water, trunks, ruins and other plants. */
   #free(x, z, eye, clear) {
@@ -75,9 +82,9 @@ export class Garden extends THREE.Group {
     const aside = (x, z) => Math.atan2(way.x * (z - eye.z) - way.z * (x - eye.x), way.x * (x - eye.x) + way.z * (z - eye.z)); // to the right of where one looks, in radians
     let spot = spotNear(goal, (x, z) => (Math.abs(aside(x, z)) < 0.27 ? free(x, z) : -1), NEED[kind], LOOK[kind] / 2); // before one's eyes if there is room, else wherever there is
     if (spot.room < NEED[kind]) spot = spotNear(goal, free, NEED[kind], LOOK[kind]);
-    const site = this.#site(spot.x, spot.z), land = landAt(site), [lon, lat] = worldToLonLat(spot.x, spot.z);
+    const site = this.#site(spot.x, spot.z), sp = this.species[s.species], land = landAt(site, sp.id === 'disc' ? null : sp.late ? smoothstep(6, 60, site.track) * (1 - site.slope) * (site.mountain ? 0.4 : 1) /* these take what ground is free */ : sp.suitability({ ...site, grove: 0.4 })), [lon, lat] = worldToLonLat(spot.x, spot.z);
     const flight = afoot ? Math.max(0.6, (eye.y - f.heightAt(spot.x, spot.z)) / 34) : clamp(far / 72, 0.75, 1.5), plant = this.#raise({ species: s.species, seed: s.seed, genes: s.genes, site, lon, lat, x: spot.x, z: spot.z, first: FIRST[kind], most: land.most, days: land.days, born: Date.now() + flight * 1000 }, this.clock.value + flight);
-    plant.room = spot.room; plant.wide = 1; plant.aside = aside(spot.x, spot.z); plant.off = Math.hypot(spot.x - eye.x, spot.z - eye.z);
+    plant.room = spot.room; plant.broad = BROAD[kind]; plant.wide = 1; plant.aside = aside(spot.x, spot.z); plant.off = Math.hypot(spot.x - eye.x, spot.z - eye.z);
     if (this.plants.length >= KEPT) this.plants.splice(this.plants.indexOf(this.plants.reduce((a, b) => (a.born < b.born ? a : b))), 1);
     this.plants.push(plant); this.#cut(plant);
     this.world.seeds.cast({ from: eye.clone().addScaledVector(ahead, afoot ? 0.9 : 8).add(low.set(0, afoot ? -0.2 : -0.6, 0)) /* straight out of the middle of the view */, to: new THREE.Vector3(spot.x, f.heightAt(spot.x, spot.z), spot.z), time: flight, tone: s.tone, size: afoot ? 0.55 : 3.4, reach: afoot ? 3.2 : 17 });
@@ -99,7 +106,8 @@ export class Garden extends THREE.Group {
     if (error) { console.error(error); return; }
     plant.form = form;
     if (plant.room !== undefined) { // it was sown just now: it grows no larger than the room it stands in
-      plant.most = clamp((plant.room * form.height) / form.radius, plant.first * 1.4, plant.most); delete plant.room;
+      plant.first = Math.min(plant.first, (plant.broad * form.height) / form.radius);
+      plant.most = clamp((plant.room * form.height) / form.radius, plant.first * 1.4, plant.most); delete plant.room; delete plant.broad;
       plant.birth = Math.max(plant.birth, this.clock.value - GROWTH.wakes); this.#keep();
     }
     if (!this.waiting.size) this.#lay();
@@ -119,7 +127,7 @@ export class Garden extends THREE.Group {
       p.y = y; p.wide = Math.max(1, (p.first * form.radius) / form.height);
       turn.setFromUnitVectors(UP, low.set(-slope[0], 1, -slope[1]).normalize()).multiply(spin.setFromAxisAngle(UP, p.yaw));
       mesh.setMatrixAt(id, matrix.compose(flat.set(p.x, y - 0.02, p.z), turn, scale.setScalar(Math.max(1e-3, fadeAt(p, p.age(this.clock.value))))));
-      data.set([...treeRow({ species: sp, genome: p, gene: [e.torsion ?? 0, (e.lean ?? 0) * form.height, p.gene, sp.shading.sway], tint: [1, 1 + 0.13 * w, 1 - 0.08 * w, e.pallor ?? 0], height: 1, size: 1, tempo: 1.7, phase: p.phase, period: p.period }), p.birth, p.first, p.most, form.height], id * ROW * 4);
+      data.set([...treeRow({ species: sp, genome: p, gene: [e.torsion ?? 0, (e.lean ?? 0) * form.height, p.gene, sp.shading.sway], tint: [1, 1 + 0.13 * w, 1 - 0.08 * w, e.pallor ?? 0], height: 1, size: 1, tempo: 1.7, phase: p.phase, period: p.period }), p.birth, p.first, p.most, form.height, UNFOLDS[p.species] ?? FURLED, p.species === 'drop' ? buds(form) : 0, 0, 0], id * ROW * 4);
       return { id, levels, sphere, plant: p, height: 0 };
     });
     this.trees.value = new THREE.DataTexture(data, ROW, forms.length, THREE.RGBAFormat, THREE.FloatType); this.trees.value.needsUpdate = true;

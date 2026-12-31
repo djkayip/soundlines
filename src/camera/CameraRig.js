@@ -195,8 +195,10 @@ export class CameraRig {
 
   #fly(dt) {
     const f = this.flight, cam = this.camera;
+    const stick = this.input.read();
+    if (stick.turbo && this.speed === 0 && !(f.linger && f.linger.left > f.linger.for - 1)) this.setSpeed(Math.max(1, this.before ?? 1)); // turbo ends hovering, and one flies on afterwards
     f.throttle = this.speed;
-    f.update(dt, this.input.read());
+    f.update(dt, stick);
     cam.position.copy(f.position); cam.quaternion.copy(f.quaternion);
     // Aerodynamic shiver: a few hundredths of a degree, added after the physics.
     const k = this.calm ? 0 : f.boost * f.boost * 0.0011, t = (this.shakeTime += dt);

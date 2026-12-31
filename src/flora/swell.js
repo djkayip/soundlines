@@ -39,5 +39,9 @@ vec3 dropTurn(vec3 v, bool isNormal){
 }
 vec3 dropPlace(vec3 p){
   vec3 s = floor(aBack / 4096.), c = aBack - s * 4096.; float t = now() + aGene.z;
-  return aHinge.xyz + ((s - 2048.) * sin(t) + (c - 2048.) * cos(t)) / ${f(STEP)} + dropTurn(p - aHinge.xyz, false);
+  return aHinge.xyz + ((s - 2048.) * sin(t) + (c - 2048.) * cos(t)) / ${f(STEP)} + dropTurn(p - aHinge.xyz, false)
+  #ifdef SOWN
+    * sownBud(floor(-aHinge.w) - ${f(DROP)})
+  #endif
+  ;
 }`;

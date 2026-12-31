@@ -20,7 +20,7 @@ const HINTS = {
   fly: 'Drag to steer, - and + or scroll for speed down to hovering, Q and E to sink and rise, Shift to slow down',
 };
 const SOWING = { // what is said on sowing
-  other: '이 씨앗은 아직 심을 수 없어요. 지금은 쌓인 원반의 씨앗만 심을 수 있어요.',
+  other: '이 씨앗은 아직 심을 수 없어요.',
   mode: '날거나 걸을 때 심을 수 있어요.', high: '조금 더 낮게 날면 심을 수 있어요.',
   aside: ({ aside: a, off }) => `앞에는 자리가 없어서 ${Math.abs(a) > 2.4 ? '뒤쪽' : a > 0 ? '오른쪽' : '왼쪽'} ${Math.round(off)} m 거리에 심었어요.`,
   grown: ({ most, days }) => `여기에 뿌리를 내렸어요. 이 땅에서는 ${Math.round(most)} m쯤까지 자라고 ${days}일쯤 살아요.`,

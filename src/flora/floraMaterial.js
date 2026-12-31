@@ -30,6 +30,9 @@ mat3 rocked; float torsion, high; // worked out once for a vertex and its normal
 vec4 treeData(float batch, int k){ return texelFetch(uTrees, ivec2(k, int(batch)), 0); }
 float squeeze, sunk; // how far a pressed body has sunk here, 0 to 1, and what is left of its height
 bool isLattice(){ return aHinge.w < -.5 && aHinge.w > -50.; }
+#ifdef SOWN
+float sownShut(); float sownBud(float k); // how far a part is still shut; how far bud number k has swollen: see below
+#endif
 float now(){ return uTime * aTempo * (isLattice() ? 1.7 : 1.); }
 /** Drops: a breath climbs the chain. */${GLSL_SWELL}
 /** Rings: their shape runs round them. */${GLSL_RUNNING}
@@ -37,22 +40,27 @@ float now(){ return uTime * aTempo * (isLattice() ? 1.7 : 1.); }
 #ifdef SOWN
 /*
  * A plant that was sown (src/seeds/): a shoot rises, its dishes still folded up round the stem like shut umbrellas, and they
- * open from the lowest to the uppermost. From then on it only grows, by the sum of tallAt() in sowing.js.
+ * open from the lowest to the uppermost. A cap's rim hangs down along the stem at first and lifts. Everything else (rings, ribbons,
+ * fronds, threads, bands, cells) comes up as a tight, wound bundle that unwinds and spreads from the foot to the crown. Drops bud one out of another. From then on it only grows, by the sum of tallAt() in sowing.js.
  */
-uniform float uSown; float sownAge, sownPart, sownRise, sownScale, sownTall; // seconds since it was sown; how far it has unfolded; what there is of its height; metres to a unit of its mesh, and its height there
-void sownLoad(vec4 row){ // born, first height, last height, height of the mesh
+uniform float uSown; float sownAge, sownPart, sownRise, sownScale, sownTall, sownKind, sownCount; // seconds since it was sown; how far it has unfolded; what there is of its height; metres to a unit of its mesh, and its height there
+void sownLoad(vec4 row, vec4 way){ // born, first height, last height, height of the mesh; 0 = dishes, 1 = a cap, 2 = furled, 3 = buds, and how many follow one another
+  sownKind = way.x; sownCount = way.y;
   sownTall = row.w; sownAge = uSown - row.x; sownPart = clamp((sownAge - .7) / 8.5, 0., 1.);
-  float up = min(1., sownPart / .7); sownRise = 1. - (1. - up) * (1. - up) * (1. - up);
+  float up = min(1., sownPart / .7); sownRise = sownKind > 2.5 ? 1. : 1. - (1. - up) * (1. - up) * (1. - up);
   sownScale = mix(row.y, row.z, clamp(log(1. + max(0., sownAge - 12.) / 60.) / 9.2184, 0., 1.)) / row.w * smoothstep(0., .1, sownPart);
 }
 float sownOpen(float h){ float x = clamp((sownPart - .2 - .5 * h) / .3, 0., 1.); return x * x * (3. - 2. * x); }
+float sownShut(){ return 1. - sownOpen(aFlex.x); }
+/** Drop after drop swells out of its point, the next as soon as the one below is nearly full, a little beyond its size at first. */
+float sownBud(float k){ float x = clamp(sownPart * (1.2 + .8 * (sownCount - 1.)) - .8 * k, 0., 1.2), t = min(1., x); return t * t * (3. - 2. * t) + .09 * sin(clamp((x - .7) * 2., 0., 1.) * 3.14159); }
 vec3 sownDish(vec3 d, float open){
-  float r = length(d.xz), lift = (1. - open) * 1.25, wide = mix(.2, 1., open) + .1 * sin(open * 3.14159) * open; vec2 way = d.xz / max(r, 1e-4);
+  float r = length(d.xz), lift = (1. - open) * (sownKind > .5 ? -1.05 : 1.25), wide = mix(.2, 1., open) + .1 * sin(open * 3.14159) * open; vec2 way = d.xz / max(r, 1e-4);
   return vec3(way.x * r * wide * cos(lift), d.y * sownRise + r * wide * sin(lift), way.y * r * wide * cos(lift));
 }
 vec3 sownNormal(vec3 n, vec3 d, float open){
   if (open > .999) return n;
-  float lift = (1. - open) * 1.25, c = cos(lift), s = sin(lift); vec2 way = d.xz / max(length(d.xz), 1e-4); float out1 = dot(n.xz, way);
+  float lift = (1. - open) * (sownKind > .5 ? -1.05 : 1.25), c = cos(lift), s = sin(lift); vec2 way = d.xz / max(length(d.xz), 1e-4); float out1 = dot(n.xz, way);
   n.xz += way * (out1 * c - n.y * s - out1); n.y = out1 * s + n.y * c; return n;
 }
 #endif
@@ -68,6 +76,9 @@ vec2 floraPress(float h){ float a = now() * .95 + aGene.z; return vec2(.5 + .5 *
 /** Lattice: every band draws shut to two wires, or opens wide, out of step with its neighbours. */
 vec3 latticeSlide(vec3 p){
   float s = sin(now() * .55 - floor(-aHinge.w - .99) * 1.9 + aGene.z);
+  #ifdef SOWN
+    s = mix(s, 1., sownShut()); // it comes up as a frame of wire, and its bands draw open from the lowest up
+  #endif
   return p + aHinge.xyz * (.97 * smoothstep(.1, .85, s) - .42 * smoothstep(.1, .85, -s));
 }
 /** Then a swelling and a waist climb it, its breadth and depth trade places, and the long sides fold in: box, star, box. */
@@ -98,6 +109,8 @@ vec3 floraDeform(vec3 p){
     p.y += h * 1.5 * sin(now() * .55 - h * 3.2 + ph * 1.7); // the stack breathes
   }
   #ifdef SOWN
+    else if (sownKind > 2.5) ;
+    else if (sownKind > 1.5) { float open = sownOpen(aFlex.x); p.xz *= mix(.07, 1., open) + .12 * sin(open * 3.14159) * open; p.y *= sownRise; }
     else p *= vec3(1., sownRise, 1.) * (.1 + .9 * smoothstep(0., .4, sownPart)); // the plate it stands on
   #endif
   // Pulse: swells and gathers like a jellyfish, the crown a beat behind the root.
@@ -130,13 +143,20 @@ const LOAD = /* glsl */`#include <batching_vertex>
   aGene = treeData(treeId, 0); aMotion = treeData(treeId, 4); aTempo = treeData(treeId, 5).z;
   high = aFlex.x;
   if (aHinge.w > .5) { rocked = floraRock(); high *= max(0., (aHinge.y + (rocked * (position - aHinge.xyz)).y) / max(position.y, .01)); }
+  #ifdef SOWN
+    sownLoad(treeData(treeId, 6), treeData(treeId, 7));
+  #endif
   if (isLattice()) high *= latticeSlide(position).y / max(position.y, .01);
   if (isRing()) high *= max(0., ringPlace(position).y / max(position.y, .01));
   if (isDrop()) high *= max(0., dropPlace(position).y / max(position.y, .01));
   #ifdef SOWN
-    sownLoad(treeData(treeId, 6)); high *= sownRise;
+    high *= sownRise;
   #endif
-  torsion = floraTorsion(); squeeze = 0.; sunk = 1.;
+  torsion = floraTorsion();
+  #ifdef SOWN
+    if (sownKind > 1.5 && sownKind < 2.5) torsion += (1. - sownOpen(aFlex.x)) * 3.4;
+  #endif
+  squeeze = 0.; sunk = 1.;
   if (isPressed()) { vec2 pressed = floraPress(high); squeeze = pressed.x; torsion += aHinge.z * pressed.y; sunk = 1. - aHinge.y * (high > .001 ? pressed.y / high : squeeze); }`;
 
 const animate = (sh, trees, clock) => {

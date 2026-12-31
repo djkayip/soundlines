@@ -144,8 +144,8 @@ export class FlightController {
     this.yawVel += (this.roll * F.turnGain * (1 - 0.3 * this.boost) - this.yawVel) * damp(20, h);
     this.yaw += this.yawVel * h;
 
-    const cruise = (slow ? F.slow : F.cruise) * this.throttle, want = cruise + (F.turbo * Math.max(this.throttle, 0.35) - cruise) * this.boost;
-    if (this.linger || want < 1) { this.gather = 0; this.from = this.speed; } else this.gather = Math.min(1, this.gather + (h / GATHER) * (1 + 1.6 * this.boost));
+    const cruise = (slow ? F.slow : F.cruise) * this.throttle, want = cruise + (F.turbo * Math.max(this.throttle, 1) - cruise) * this.boost;
+    if (this.linger || want < 1) { this.gather = 0; this.from = this.speed; } else this.gather = Math.min(1, this.gather + (h / GATHER) * (1 + 2.4 * this.boost));
     const g = this.gather, goal = this.linger || want <= this.from ? want : this.from + (want - this.from) * g * g * (3 - 2 * g);
     this.speed += (Math.min(goal * gone, near) - this.speed) * damp(this.linger ? 2.8 : 1.8, h);
 

@@ -35,7 +35,7 @@ export class StringSpindle extends TreeSpecies {
    * swelling. Half of them wind one way and half the other.
    */
   build(g, rng, detail, mb) {
-    const n = Math.round(g.strings * lerp(0.5, 1, Math.min(1, detail))), wide = Math.max(0.12, lerp(0.5, 0.26, detail)), R = g.radius, knots = [];
+    const n = Math.round(g.strings * lerp(0.5, 1, Math.min(1, detail)) * (mb.young ? 0.6 : 1)), wide = Math.max(0.12, lerp(0.5, 0.26, detail)) * (mb.young ? 2.6 : 1), /* a sown one is a few metres tall: with the threads of a tower it could not be seen */ R = g.radius, knots = [];
     for (let i = 0; i <= g.cells; i++) {
       const t = i / g.cells, r = i === g.cells ? 0.03 : i === 0 ? 0.4 : (i % 2 ? 1 : 0.24) * (1 + g.swell * Math.sin(t * 5 + 1) * 0.5) * (1 - t * 0.35);
       knots.push({ r: r * R, y: g.height * Math.pow(t, 0.9), gain: 0 });

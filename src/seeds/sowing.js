@@ -6,14 +6,16 @@ import { clamp, lerp, smoothstep } from '../core/math.js';
  * It always sprouts, at once, before the eyes of whoever sowed it. The ground decides only how tall it grows and how long it lives.
  */
 
-/** Species whose seeds can be sown so far. */
-export const SOWABLE = ['disc'];
+/** Species whose seeds can be sown: all there are. */
+export const SOWABLE = ['disc', 'helical', 'brush', 'frond', 'cap', 'spindle', 'lattice', 'drop', 'cell'];
 
 export const DAY = 86400;
 /** Seconds from landing: when the shoot comes out of the ground, and how long it takes to unfold; its later growth, quick at first (`quick`) and slow in the end (`grown`). */
 export const GROWTH = { wakes: 0.7, unfolds: 8.5, on: 12, quick: 60, grown: 7 * DAY, fades: DAY };
 /** Height of the shoot once it has unfolded: a seed sown on foot is small (see AFOOT in SeedSystem.js), one let fall from the air is five times as large. */
 export const FIRST = { afoot: 1.1, aloft: 5.2 };
+/** And at most so far from its middle to its rim: rings lie broad, and one hangs only 12 m before it. */
+export const BROAD = { afoot: 0.9, aloft: 5 };
 
 /** The DNA of a seed: of every gene one copy came from each parent. Counted ones and colours show one of the two, the others lie somewhere between. */
 export function merge(a, b, seed) {
@@ -22,9 +24,12 @@ export function merge(a, b, seed) {
   return out;
 }
 
-/** What a place gives a disc tree: its height in the end, in metres, and its days. Level ground by water, or near a station, is best. */
-export function landAt({ slope, water, hub, mountain }) {
-  const good = clamp((0.3 + 0.4 * Math.exp(-water / 110) + 0.35 * hub) * lerp(1, 0.35, clamp(slope * 1.6)) * (mountain ? 0.6 : 1));
+/**
+ * What a place gives a plant: its height in the end, in metres, and its days. For a disc tree level ground by water, or near a
+ * station, is best; for the others `likes`, 0 to 1, tells how gladly their kind grows there (TreeSpecies.suitability).
+ */
+export function landAt({ slope, water, hub, mountain }, likes = null) {
+  const good = likes !== null ? clamp(0.25 + 0.75 * likes) : clamp((0.3 + 0.4 * Math.exp(-water / 110) + 0.35 * hub) * lerp(1, 0.35, clamp(slope * 1.6)) * (mountain ? 0.6 : 1));
   return { most: lerp(6, 17, good), days: Math.round(lerp(14, 60, good)) };
 }
 

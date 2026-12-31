@@ -23,13 +23,37 @@ export function scatterSeeds(seed, trees, field, ruins) {
   for (const gap of [520, 420, 320, 200]) sow(hosts, rest, gap);
   found.length = Math.min(found.length, rest);
   for (const f of fixed) found.push(...standing(f, trees, field, ruins, found, rng));
-  // Each seed is the second generation: the tree beside it and the nearest other one of its kind have each given a copy of their genes.
+  const descend = lineage(seed, trees);
+  return found.map(({ tree: t, at, always = false }, i) => ({
+    slot: first + i, id: `${seed}-${first + i}`, always, ...descend(t, first + i),
+    at: [at.x, at.y, at.z], ground: field.heightAt(at.x, at.z), phase: rng.next() * 6.283, size: rng.range(5, 6.4), spin: rng.range(0.25, 0.5) * rng.sign(), breath: t.period,
+  }));
+}
+
+/** What a seed has from its parents. Each is the second generation: the tree beside it and the nearest other one of its kind have each given a copy of their genes. */
+function lineage(seed, trees) {
   const adults = trees.filter((t) => !t.inRuin && t.height > 14), mate = (t) => adults.reduce((a, b) => (b !== t && b.species === t.species && (!a || Math.hypot(b.site.x - t.site.x, b.site.z - t.site.z) < Math.hypot(a.site.x - t.site.x, a.site.z - t.site.z)) ? b : a), null) ?? t;
   const kin = (t) => ({ seed: t.genome.seed, genes: { ...t.genome.genes }, x: t.site.x, z: t.site.z });
-  return found.map(({ tree: t, at, always = false }, i) => { const other = mate(t), dna = hashSeed(seed, 'seed', first + i), genes = merge(t.genome.genes, other.genome.genes, dna); return {
-    slot: first + i, id: `${seed}-${first + i}`, always, speciesId: t.species.id, color: signature({ species: t.species, genome: { genes } }), dna, genes, parent: kin(t), other: kin(other),
-    at: [at.x, at.y, at.z], ground: field.heightAt(at.x, at.z), phase: rng.next() * 6.283, size: rng.range(5, 6.4), spin: rng.range(0.25, 0.5) * rng.sign(), breath: t.period,
-  }; });
+  return (t, slot) => { const other = mate(t), dna = hashSeed(seed, 'seed', slot), genes = merge(t.genome.genes, other.genome.genes, dna); return { speciesId: t.species.id, color: signature({ species: t.species, genome: { genes } }), dna, genes, parent: kin(t), other: kin(other) }; };
+}
+
+/**
+ * Species that came later are planted when the seeds have their places, and all numbers are used up. So some seeds, those that
+ * hover nearest to trees of these kinds, become theirs. None is moved, and enough are left to every other kind.
+ */
+export function lateSeeds(seed, seeds, trees, { region }) {
+  const { count, home } = region.seeds, kinds = [...new Set(trees.filter((t) => t.species.late).map((t) => t.species))], each = Math.round(count / 12), least = count > 30 ? 4 : 1, descend = lineage(seed, trees), taken = new Map();
+  for (let n = 0; n < each; n++) for (const kind of kinds) {
+    const hosts = trees.filter((t) => t.species === kind && !t.inRuin && t.height > 14 && t.height < 220), left = seeds.reduce((m, s) => m.set(s.speciesId, (m.get(s.speciesId) ?? 0) + 1), new Map());
+    let best = null, near = Infinity;
+    for (const [i, s] of seeds.entries()) {
+      if (taken.has(s) || left.get(s.speciesId) <= least || (n === 0 && !s.always && i >= home) || (n > 0 && s.always !== (n % 2 === 1) && count > 30)) continue; // the first of each where a visit begins, then in turn on the streets and over the land
+      if ([...taken].some(([o, k]) => k === kind && Math.hypot(o.at[0] - s.at[0], o.at[2] - s.at[2]) < 140)) continue;
+      for (const t of hosts) { const d = Math.hypot(t.site.x - s.at[0], t.site.z - s.at[2]) + (n === 0 && s.always ? 1e4 : 0); if (d < near) { near = d; best = { s, t }; } }
+    }
+    if (best) { taken.set(best.s, kind); Object.assign(best.s, descend(best.t, best.s.slot), { breath: best.t.period }); }
+  }
+  return seeds;
 }
 
 /** Seeds that are to stand on certain streets, wherever the forest leaves room on them: real places one can walk to. */
