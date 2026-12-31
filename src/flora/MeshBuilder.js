@@ -196,13 +196,6 @@ export class MeshBuilder {
     return this;
   }
 
-  /** How far point `p` lies from the straight run between `u` and `v`, and how far along it. */
-  #aside(P, p, u, v) {
-    const dx = P[v] - P[u], dy = P[v + 1] - P[u + 1], dz = P[v + 2] - P[u + 2], ex = P[p] - P[u], ey = P[p + 1] - P[u + 1], ez = P[p + 2] - P[u + 2];
-    const t = Math.min(1, Math.max(0, (ex * dx + ey * dy + ez * dz) / (dx * dx + dy * dy + dz * dz + 1e-12)));
-    return [Math.hypot(ex - dx * t, ey - dy * t, ez - dz * t), t];
-  }
-
   /** Where every point is once a pressed body has sunk and wound up as far as it goes: lines straight at rest are bent by then. */
   #sink(top) {
     const { pos: P, hinges: K } = this;
@@ -215,32 +208,45 @@ export class MeshBuilder {
     return out;
   }
 
-  /** The farthest any point between lines `a` and `b` of a sheet lies from the straight run between them, in shape or in paint. */
-  #bulge(at, a, b, across) {
+  /**
+   * The farthest any point between lines `a` and `b` of a sheet lies from the straight run between them, in shape or in paint.
+   * `step`: from line to line, `side`: from point to point along one. Asked for tens of thousands of times at the start, so
+   * without arrays of its own, and `known` keeps every answer: all lighter drawings of a sheet are found by the same steps.
+   */
+  #bulge(start, step, side, a, b, along, known) {
+    const key = a * 65536 + b, before = known.get(key); if (before) return before;
     const { pos: P, front: F, sunk: D } = this;
     let worst = 0, where = -1;
-    for (let i = a + 1; i < b; i++) for (const k of across) {
-      const p = at(i, k) * 3, u = at(a, k) * 3, v = at(b, k) * 3;
-      const [gap, t] = this.#aside(P, p, u, v), off = D ? Math.max(gap, this.#aside(D, p, u, v)[0]) : gap;
+    for (let i = a + 1; i < b; i++) for (let k = 0; k < along; k++) {
+      const p = (start + i * step + k * side) * 3, u = (start + a * step + k * side) * 3, v = (start + b * step + k * side) * 3;
+      let dx = P[v] - P[u], dy = P[v + 1] - P[u + 1], dz = P[v + 2] - P[u + 2], ex = P[p] - P[u], ey = P[p + 1] - P[u + 1], ez = P[p + 2] - P[u + 2];
+      const t = Math.min(1, Math.max(0, (ex * dx + ey * dy + ez * dz) / (dx * dx + dy * dy + dz * dz + 1e-12)));
+      ex -= dx * t; ey -= dy * t; ez -= dz * t; let off = ex * ex + ey * ey + ez * ez;
+      if (D) {
+        dx = D[v] - D[u]; dy = D[v + 1] - D[u + 1]; dz = D[v + 2] - D[u + 2]; ex = D[p] - D[u]; ey = D[p + 1] - D[u + 1]; ez = D[p + 2] - D[u + 2];
+        const w = Math.min(1, Math.max(0, (ex * dx + ey * dy + ez * dz) / (dx * dx + dy * dy + dz * dz + 1e-12)));
+        ex -= dx * w; ey -= dy * w; ez -= dz * w; off = Math.max(off, ex * ex + ey * ey + ez * ez);
+      }
       // Paint goes wrong as far as the next line on either side: a stripe is lost with either of its edges.
-      const o = at(i - 1, k) * 3, q = at(i + 1, k) * 3, reach = Math.max(Math.hypot(P[p] - P[o], P[p + 1] - P[o + 1], P[p + 2] - P[o + 2]), Math.hypot(P[p] - P[q], P[p + 1] - P[q + 1], P[p + 2] - P[q + 2]));
-      let tone = 0;
-      for (let c = 0; c < 3; c++) tone = Math.max(tone, Math.abs(F[p + c] - F[u + c] - (F[v + c] - F[u + c]) * t));
-      const e = Math.max(off, tone * reach * 0.9);
-      if (e > worst) { worst = e; where = i; }
+      const f0 = F[u], f1 = F[u + 1], f2 = F[u + 2], tone = Math.max(Math.abs(F[p] - f0 - (F[v] - f0) * t), Math.abs(F[p + 1] - f1 - (F[v + 1] - f1) * t), Math.abs(F[p + 2] - f2 - (F[v + 2] - f2) * t));
+      if (tone > 0) {
+        const o = p - step * 3, q = p + step * 3; dx = P[p] - P[o]; dy = P[p + 1] - P[o + 1]; dz = P[p + 2] - P[o + 2]; ex = P[p] - P[q]; ey = P[p + 1] - P[q + 1]; ez = P[p + 2] - P[q + 2];
+        off = Math.max(off, tone * tone * 0.81 * Math.max(dx * dx + dy * dy + dz * dz, ex * ex + ey * ey + ez * ez));
+      }
+      if (off > worst) { worst = off; where = i; }
     }
-    return [worst, where];
+    const found = [Math.sqrt(worst), where]; known.set(key, found); return found;
   }
 
   /** The lines of a sheet that must stay so that it strays no more than `stray`. */
-  #lines(at, count, across, stray, least = 1) {
-    const keep = [0, count - 1], spans = [[0, count - 1]].map(([a, b]) => [a, b, ...this.#bulge(at, a, b, across)]);
+  #lines({ start, step, side, count, along, known }, stray, least = 1) {
+    const bulge = (a, b) => [a, b, ...this.#bulge(start, step, side, a, b, along, known)], keep = [0, count - 1], spans = [bulge(0, count - 1)];
     while (spans.length) {
       let k = 0;
       for (let i = 1; i < spans.length; i++) if (spans[i][2] > spans[k][2]) k = i;
       const [a, b, worst, i] = spans[k];
       if (i < 0 || (worst <= stray && keep.length > least)) break;
-      keep.push(i); spans.splice(k, 1, [a, i, ...this.#bulge(at, a, i, across)], [i, b, ...this.#bulge(at, i, b, across)]);
+      keep.push(i); spans.splice(k, 1, bulge(a, i), bulge(i, b));
     }
     return keep.sort((a, b) => a - b);
   }
@@ -262,7 +268,8 @@ export class MeshBuilder {
    */
   #lighter(stray) {
     const idx = [], kept = [];
-    for (const [g, { start, rows, row, round, hoop, skin, flip, lead, far }] of this.grids.entries()) {
+    for (const [g, grid] of this.grids.entries()) {
+      const { start, rows, row, round, hoop, skin, flip, lead, far } = grid;
       if (skin < stray * 1.3 || far >= stray * 1.3) continue; // a thickness nobody could see
       const at = (i, k) => start + i * row + k, all = (n) => Array.from({ length: n }, (_, i) => i), R = all(rows), K = all(row);
       if (lead !== undefined && kept[lead]) { // the other faces of a band leave out what its outer one does
@@ -270,9 +277,9 @@ export class MeshBuilder {
         for (let i = 1; i < r.length; i++) for (let j = 1; j < own.length; j++) this.#quad(idx, at(r[i - 1], own[j - 1]), at(r[i - 1], own[j]), at(r[i], own[j - 1]), at(r[i], own[j]), flip);
         continue;
       }
-      const whole = this.#area(at, R, K);
+      const whole = grid.area ??= this.#area(at, R, K), down = grid.down ??= { start, step: row, side: 1, count: rows, along: row, known: new Map() }, over = grid.over ??= { start, step: 1, side: row, count: row, along: rows, known: new Map() };
       for (let e = stray, tries = 0; ; e *= 0.5, tries++) {
-        const last = tries > 5, r = last ? R : this.#lines(at, rows, K, hoop ? e * HOOP : round ? e * PROFILE : e, hoop ? 8 : 1), k = last ? K : this.#lines((i, j) => at(j, i), row, R, round ? e * ROUND : e, round ? 8 : 1);
+        const last = tries > 5, r = last ? R : this.#lines(down, hoop ? e * HOOP : round ? e * PROFILE : e, hoop ? 8 : 1), k = last ? K : this.#lines(over, round ? e * ROUND : e, round ? 8 : 1);
         if (!last && this.#area(at, r, k) < whole * SOLID) continue;
         for (let i = 1; i < r.length; i++) for (let j = 1; j < k.length; j++) {
           this.#quad(idx, at(r[i - 1], k[j - 1]), at(r[i - 1], k[j]), at(r[i], k[j - 1]), at(r[i], k[j]), flip);

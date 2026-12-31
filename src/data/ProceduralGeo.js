@@ -76,6 +76,8 @@ export class ProceduralGeo {
     for (const ridge of RIDGES) {
       for (let i = 0; i < ridge.length - 1; i++) {
         const a = ridge[i], b = ridge[i + 1];
+        const most = (Math.max(a[2], b[2]) - base) * 2.5 + 130, far = most / STEP_M + 1; // nothing of this piece reaches farther
+        if (most <= 0 || wx < Math.min(a[0], b[0]) - far || wx > Math.max(a[0], b[0]) + far || wz < Math.min(a[1], b[1]) - far || wz > Math.max(a[1], b[1]) + far) continue;
         const [d, t] = distToSegment(wx, wz, a, b);
         const h = lerp(a[2], b[2], t) - base;
         const reach = (h * 2.5 + 130) / STEP_M;

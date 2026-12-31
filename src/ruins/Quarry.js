@@ -34,11 +34,12 @@ export class Quarry {
   /**
    * Light forms, in two goes: `points` resolves as soon as all have been cut roughly, which is all that trees need to know to
    * find their places, and `meshes` when they are finished, each by the hands that began it. Both null if dropped.
+   * `more`: { jobs, onMesh, enough } to go on with at once, by the same hands: new ones would have to learn the work first, and hold memory while the old ones still do.
    */
-  outline(jobs, onProgress = () => {}) {
+  outline(jobs, onProgress = () => {}, more = null) {
     const points = new Array(jobs.length), meshes = new Array(jobs.length), bulk = ({ genome: g }) => g.L * g.H, order = jobs.map((_, i) => i).sort((a, b) => bulk(jobs[b]) - bulk(jobs[a]));
-    let next = 0, done = 0, dropped = false, ready; const all = new Promise((r) => { ready = r; }), crew = this.#hire(Math.min(this.size, jobs.length));
-    if (!jobs.length) ready(points);
+    let next = 0, done = 0, dropped = false, ready, made = 0, finish, onward = 0; const all = new Promise((r) => { ready = r; }), finished = new Promise((r) => { finish = r; }), crew = this.#hire(Math.min(this.size, jobs.length));
+    if (!jobs.length) { ready(points); finish(meshes); }
     const work = async (worker) => {
       const mine = [];
       while (next < jobs.length && !dropped) {
@@ -51,13 +52,20 @@ export class Quarry {
         if (dropped) break;
         const again = () => { const { points: _, ...mesh } = sculpt(jobs[i]); return mesh; };
         meshes[i] = rest ? rest() : worker ? await ask(worker, i, null, 'rest').catch(() => { worker = null; return again(); }) : again();
+        if (++made === jobs.length) finish(dropped ? null : meshes);
+        if (!worker) await new Promise((r) => setTimeout(r));
+      }
+      while (more && onward < more.jobs.length && !dropped && !more.enough()) {
+        const i = onward++, job = more.jobs[i];
+        more.onMesh(i, worker ? await ask(worker, i, job).catch(() => { worker = null; return sculpt(job); }) : sculpt(job));
         if (!worker) await new Promise((r) => setTimeout(r));
       }
       worker?.terminate();
     };
-    const finished = Promise.all(crew.length ? crew.map(work) : [work(null)]).then(() => { crew.forEach((w) => w.terminate()); return dropped ? null : meshes; });
-    finished.catch((err) => ready(Promise.reject(err)));
-    return { points: all, meshes: finished, drop: () => { dropped = true; ready(null); crew.forEach((w) => w.terminate()); } };
+    const gone = Promise.all(crew.length ? crew.map(work) : [work(null)]);
+    gone.then(() => { crew.forEach((w) => w.terminate()); finish(dropped ? null : meshes); }, (err) => { const no = Promise.reject(err); ready(no); finish(no); });
+    finished.catch(() => {});
+    return { points: all, meshes: finished, gone, drop: () => { dropped = true; ready(null); finish(null); crew.forEach((w) => w.terminate()); } };
   }
 
   #hire(n) {

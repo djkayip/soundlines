@@ -47,6 +47,7 @@ export class HeightField extends Patch {
     }, (x, z) => {
       let rise = -40;
       for (const k of knolls) {
+        if (Math.abs(x - k.x) > k.r * 1.5 || Math.abs(z - k.z) > k.r * 1.5) continue; // out of its reach, as most are
         const u = ((x - k.x) * k.c + (z - k.z) * k.s) / k.r, v = ((z - k.z) * k.c - (x - k.x) * k.s) / (k.r * 0.72), d = Math.hypot(u, v);
         if (d < 1.5) rise = Math.max(rise, k.h * (1 - d ** 1.3) + crag.at(x / 26, z / 26) * k.h * 0.22);
       }

@@ -14,10 +14,11 @@ import { Pace } from './core/Pace.js';
 import { softenShadows } from './core/softShadows.js';
 import { drawOnce } from './core/drawOnce.js';
 import { regionOf, regions } from './open/Region.js';
+import { Progress } from './ui/Progress.js';
 import { Readout } from './ui/Readout.js';
 
 const params = new URLSearchParams(location.search);
-const veil = document.getElementById('veil'), stage = document.getElementById('stage');
+const veil = document.getElementById('veil'), stage = document.getElementById('stage'), progress = new Progress(document.getElementById('progress'));
 /** Update the loading line and let it paint before heavy synchronous work. */
 const step = (text) => { stage.textContent = text; return new Promise((r) => setTimeout(r, 30)); };
 
@@ -44,10 +45,10 @@ async function start() {
     ruins: fixed ? { threshold: RUINS.threshold, seed: 1, style: 'mixed', decay } : { threshold: num('size', RUINS.threshold * 100) / 100, seed: num('ruins', 1) >>> 0, style: STYLES.includes(params.get('style')) ? params.get('style') : 'mixed', decay },
   });
   if (params.has('time')) { world.cycle.seek(num('time', 11)); world.cycle.playing = false; } // a fixed hour for captures
-  let map; // the map in the corner reads the same files, once the worker has brought them: not twice over the line
-  await world.open(start, (text) => { map ??= new GeoDataLoader().load(); stage.textContent = text; });
-  const dataset = await (map ?? new GeoDataLoader().load());
-  await step('Tuning the lines');
+  const tell = (text, part, share) => { stage.textContent = text; progress.part(part, share); };
+  await world.open(start, tell);
+  const dataset = await new GeoDataLoader().load(); // the map in the corner reads the same files as the worker did, from the browser's store; sooner, they only fill the memory
+  progress.part('near'); await step('Tuning the lines');
   await news;
 
   const rig = new CameraRig(camera, renderer.domElement, world);
@@ -88,7 +89,7 @@ async function start() {
     post.contact = world.contact; post.render(world.time, rig.fade, rig.motion.boost); if (hud.shoot) hud.keep(renderer.domElement, camera); hud.update(camera);
   };
   if (params.get('perf') === 'test') { // ?perf=test: what this device spends its time on
-    veil.classList.add('gone');
+    progress.done(); veil.classList.add('gone');
     const { selfTest } = await import('./ui/SelfTest.js');
     rig.update(0); await world.arrive(camera); frame(0); await selfTest({ renderer, world, post, camera, quality, setRatio: (share) => setRatio(share, 0) });
     return;
@@ -96,7 +97,7 @@ async function start() {
   const gl = renderer.getContext(), pixel = new Uint8Array(4);
   // The first picture sends the whole world to the graphics chip. Anything new drawn before that has settled made it keep 400 MB twice.
   const settle = () => { gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel); return new Promise((r) => setTimeout(r, 300)); };
-  rig.update(0); await world.arrive(camera, (text) => { stage.textContent = text; });
+  rig.update(0); await world.arrive(camera, tell); progress.part('picture');
   frame(0); await settle();
   drawOnce(world.scene, () => { world.castLight(renderer); post.render(world.time, 0, 1); }); await settle();
   await pace.measure(() => { frame(0); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel); });
@@ -124,11 +125,11 @@ async function start() {
     if (fresh > 0) { fresh--; sync(); }
     readout?.note(ms, performance.now() - from, { pace, canvas: renderer.domElement, render: renderer.info.render, drawn: world.drawn });
   });
-  veil.classList.add('gone');
+  progress.done(); veil.classList.add('gone');
   if (import.meta.env.DEV) window.soundlines = { renderer, world, rig, post, camera, dataset, frame, quality, THREE };
 }
 
 start().catch((err) => {
-  console.error(err);
+  console.error(err); progress.over = true;
   stage.textContent = `Could not start: ${err.message}`;
 });

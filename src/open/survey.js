@@ -25,6 +25,7 @@ export async function survey({ id, seed, ruins: wish, detail, land, far }, tell,
   const field = new HeightField(dataset, region, new FarLand(far));
   const ruins = new RuinPlan(dataset.buildings, field, wish), cuts = cut(ruins.jobs()); // the longest part goes to other hands first, and the ground is made ready meanwhile
   if (land) tell('land', { patch: field.pack(), ground: groundTiles(field), hills: hillTiles(field), lines: lineParts(field) });
+  dataset.buildings = null; // large, and not asked for again
   ruins.settle(await cuts);
   const forest = new ForestPlan(field, seed, ruins, detail), seeds = scatterSeeds(seed, forest.trees, field, ruins), grown = forest.join(seed, seeds) /* species that came later stand clear of the seeds */;
   lateSeeds(seed, seeds, forest.trees, field);

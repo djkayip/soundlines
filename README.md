@@ -22,7 +22,7 @@ npm run dev
 | − / + | Slower, down to hovering / faster (touch: the round button 호버) |
 | Space (hold) | Turbo |
 | Q / E, Shift | Sink / rise, slow down |
-| O (or F), or the button at the top | Sow a gathered seed (each kind unfolds in its own way); it sprouts at once, is remembered on this device and keeps the seed's two hoops round its foot |
+| O (or F), or the button at the top | Sow a gathered seed (each kind unfolds in its own way); it sprouts at once, on foot right where you look, is remembered on this device and keeps the seed's two hoops round its foot |
 | R | Screenshot, saved as a file with place, heading, hour and weather written under it |
 | T | New seed for the ruins |
 | P | Play or pause the day |

@@ -26,7 +26,7 @@ import { regionAt, regions } from './open/Region.js';
 import { Surveyor } from './open/Surveyor.js';
 
 const SHADOW_HALF = 200;
-const SOW = { afoot: 5, aloft: 26, on: 1.6, most: 150, high: 60, stay: 16 }; // metres before one's feet at which a seed is sown, and before a craft that hovers; so many more for each metre a second it makes, and at most; how high one may fly; seconds for which the craft lingers
+const SOW = { least: 2, afoot: 3.6, aloft: 26, on: 1.6, most: 150, high: 60, stay: 16 }; // metres before one's feet at which a seed is sown, there where one looks, or this far if one looks ahead (at eye height any nearer would lie under the edge of the view); and before a craft that hovers; so many more for each metre a second it makes, and at most; how high one may fly; seconds for which the craft lingers
 const OPEN = 4000, CLOSE = 5200; // metres from its planted land at which a region is opened: the haze still hides it then; and closed again
 
 /**
@@ -73,17 +73,17 @@ export class World {
 
   /**
    * Opens a region: has it worked out, and puts it up. Before the first picture that is done in one go, later a step a
-   * frame. @param {(text:string) => void} [say]  what is being done
+   * frame. @param {(text:string, part?:string, share?:number) => void} [say]  what is being done, see ui/Progress.js
    */
   async open(region, say = () => {}) {
     const place = new Place(region), { turn } = this; let life;
     const cuts = await this.surveyor.run(this.#job(region, true), {
       onPart: (name, part) => {
         if (turn !== this.turn) return false;
-        if (name === 'far') { const { tiles, ...data } = part; this.far = data; this.field = new Land(new FarLand(data)); this.horizon = still(new Horizon(this.field.far, tiles)); this.scene.add(this.horizon); } else if (name === 'land') { say('Uncovering ruins'); this.#later(() => { place.settle(part); this.places.set(region.id, place); this.#lay(); this.#show(place); }); } else life = part;
+        if (name === 'far') { const { tiles, ...data } = part; this.far = data; this.field = new Land(new FarLand(data)); this.horizon = still(new Horizon(this.field.far, tiles)); this.scene.add(this.horizon); } else if (name === 'land') { say('Uncovering ruins', 'ruins'); this.#later(() => { place.settle(part); this.places.set(region.id, place); this.#lay(); this.#show(place); }); } else life = part;
       },
       from: this.running ? null : region.start,
-      onProgress: (n, of) => { say(n < of ? `Uncovering ruins, ${n} of ${of}` : 'Growing trees'); return turn === this.turn; },
+      onProgress: (n, of) => { say(n < of ? `Uncovering ruins, ${n} of ${of}` : 'Growing trees', n < of ? 'ruins' : 'trees', n < of ? n / of : null); return turn === this.turn; },
     });
     if (!cuts || turn !== this.turn) { this.#later(() => this.#close(place)); return false; } // the world was grown anew meanwhile
     await this.#furnish(place, life, cuts);
@@ -159,7 +159,8 @@ export class World {
     if (!this.garden.hand.length) return { why: 'none' };
     if (mode !== 'fly' && !afoot) return { why: 'mode' };
     if (!afoot && at.y - this.field.heightAt(at.x, at.z) > SOW.high) return { why: 'high' };
-    const plant = this.garden.sow({ position: at, ahead: camera.getWorldDirection(new THREE.Vector3()), afoot, far: afoot ? SOW.afoot : Math.min(SOW.most, SOW.aloft + flight.speed * SOW.on) });
+    const ahead = camera.getWorldDirection(new THREE.Vector3()), down = -ahead.y / Math.max(1e-3, Math.hypot(ahead.x, ahead.z)), eye = at.y - this.field.heightAt(at.x, at.z);
+    const plant = this.garden.sow({ position: at, ahead, afoot, far: afoot ? Math.min(SOW.afoot, Math.max(SOW.least, down > 0 ? eye / down : SOW.afoot)) : Math.min(SOW.most, SOW.aloft + flight.speed * SOW.on) });
     this.harvest--; if (!afoot) flight.linger = { x: plant.x, y: this.field.heightAt(plant.x, plant.z) + plant.first * 0.55, z: plant.z, left: SOW.stay, for: SOW.stay };
     return { plant };
   }
@@ -183,7 +184,7 @@ export class World {
 
   /** Everything seen near by is put in place at once, for the first picture. */
   async arrive({ position }, say) {
-    await Promise.all([...this.places.values()].map((p) => p.ruins?.approach(position, (n, of) => { say?.(`Uncovering ruins near by, ${n} of ${of}`); })));
+    await Promise.all([...this.places.values()].map((p) => p.ruins?.approach(position, (n, of) => { say?.(`Uncovering ruins near by, ${n} of ${of}`, 'near', n / of); }, quality.whole * 0.55)));
     for (const p of this.places.values()) { p.undergrowth?.update({ position }, Infinity); p.rocks?.update({ position }, Infinity); }
   }
 

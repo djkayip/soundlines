@@ -1,5 +1,5 @@
 import { quality } from '../core/quality.js';
-import { whole } from '../ruins/Ruins.js';
+import { AT_ONCE, whole } from '../ruins/Ruins.js';
 
 /**
  * Has a region worked out in a worker of its own, which is gone afterwards and gives its memory back. Where there are no
@@ -20,11 +20,13 @@ export class Surveyor {
     const cut = async (jobs) => {
       cuts.jobs = jobs; cuts.points = known;
       if (known) return known;
-      const work = this.quarry.outline(jobs.map((j) => ({ ...j, light: true })), onProgress); cuts.light = work.meshes; drop = work.drop;
-      if (from) {
-        const near = jobs.map((_, i) => i).filter((i) => Math.hypot(jobs[i].x - from.x, jobs[i].z - from.z) - jobs[i].reach < quality.whole), given = new Map(); cuts.early = new Map(near.map((i) => [i, new Promise((r) => given.set(i, r))]));
-        work.meshes.then((done) => done && this.quarry.cut(near.map((i) => whole(jobs[i])), undefined, (k, mesh) => given.get(near[k])(mesh))).catch(() => {}).then(() => { for (const r of given.values()) r(null); }); // whatever is missing is cut when it is wanted
+      let more = null, given;
+      if (from) { // whatever is missing of these is cut when it is wanted
+        const away = (i) => Math.hypot(jobs[i].x - from.x, jobs[i].z - from.z) - jobs[i].reach, near = jobs.map((_, i) => i).filter((i) => away(i) < quality.whole * AT_ONCE).sort((a, b) => away(a) - away(b));
+        given = new Map(); cuts.early = new Map(near.map((i) => [i, new Promise((r) => given.set(i, r))])); more = { jobs: near.map((i) => whole(jobs[i])), enough: () => !!cuts.early.enough, onMesh: (k, mesh) => given.get(near[k])(mesh) };
       }
+      const work = this.quarry.outline(jobs.map((j) => ({ ...j, light: true })), onProgress, more); cuts.light = work.meshes; drop = work.drop;
+      if (more) work.gone.catch(() => {}).then(() => { for (const r of given.values()) r(null); });
       return (cuts.points = await work.points);
     };
     const all = async () => { if (!cuts.jobs) return cuts.jobs === undefined ? cuts : null; if (cuts.light) { cuts.light = await cuts.light; if (!cuts.light) return null; } return cuts; };

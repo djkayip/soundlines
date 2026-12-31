@@ -53,17 +53,18 @@ export class Ruins extends THREE.Group {
   }
 
   /** Has those cut in full that the visitor comes near to, nearest first, and gives up those left behind. Resolves once all that were wanted stand. */
-  async approach({ x, z }, onProgress) {
+  async approach({ x, z }, onProgress, within = quality.whole) {
     for (const r of this.list) r.away = Math.hypot(r.x - x, r.z - z) - r.reach;
     this.list.forEach((r, i) => { if (r.near && r.away > quality.whole * 1.3) { this.#swap(r, i, null); } });
     if (this.busy) return;
     const { early } = this; this.early = null;
-    const wanted = this.list.map((r, i) => i).filter((i) => !this.list[i].near && this.list[i].away < quality.whole).sort((a, b) => this.list[a].away - this.list[b].away);
+    const wanted = this.list.map((r, i) => i).filter((i) => !this.list[i].near && this.list[i].away < (early?.has(i) ? quality.whole : within)).sort((a, b) => this.list[a].away - this.list[b].away);
     if (!wanted.length) return;
     this.busy = true;
     try {
       if (early) {
         await Promise.all(wanted.filter((i) => early.has(i)).map(async (i) => { const mesh = await early.get(i); if (mesh && !this.gone) this.#swap(this.list[i], i, mesh); }));
+        early.enough = true; // the others lie too far from where the visit really begins: their workers may go, for what they hold is wanted by the first picture
         for (let k = wanted.length; k--;) if (this.list[wanted[k]].near) wanted.splice(k, 1);
         if (!wanted.length) return;
       }
@@ -79,6 +80,13 @@ export class Ruins extends THREE.Group {
 
   dispose() { this.gone = true; for (const mesh of [...this.children]) mesh.dispose(); this.material.dispose(); }
 }
+
+/**
+ * Share of `quality.whole` round the start within which ruins are cut in full before the first picture. The few between follow
+ * in flight, unless they are close to the visitor (`within` of approach): waiting for all took a second, and their workers' memory
+ * was still held when the first picture took its own.
+ */
+export const AT_ONCE = 0.8;
 
 /** The same ruin as fine as this device draws it. The largest are cut a little coarser, or they alone would fill the memory. */
 export const whole = ({ ...job }) => {

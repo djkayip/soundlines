@@ -42,12 +42,23 @@ export const fadeAt = ({ days }, age) => 1 - smoothstep(days * DAY - GROWTH.fade
 export const gone = ({ days }, age) => age >= days * DAY;
 
 /**
- * The nearest place to (x, z) where it can stand, and the room it has there: never on a track or in water, not in a trunk,
- * a ruin or another's foot. `ask` tells of a place how many metres it is free; `far`: how far off one may look.
+ * Another grew up beside it: it will not grow beyond `limit` metres, nor shrink. From its present height it goes on smoothly
+ * to its new one, as the sum in tallAt() (and in the shader) allows.
  */
-export function spotNear({ x, z }, ask, need, far) {
+export function restrain(plant, limit, age) {
+  if (limit >= plant.most) return;
+  const { on, quick, grown } = GROWTH, k = Math.min(0.98, clamp(Math.log1p(Math.max(0, age - on) / quick) / Math.log1p(grown / quick))), now = plant.first + (plant.most - plant.first) * k, most = Math.max(limit, now * 1.05);
+  if (most >= plant.most) return;
+  plant.first = (now - most * k) / (1 - k); plant.most = most;
+}
+
+/**
+ * The nearest place to (x, z) where it can stand, and the room it has there: never on a track or in water, not in a trunk,
+ * a ruin or another's foot. `ask` tells of a place how many metres it is free; `far`: how far off one may look; `step`: how closely.
+ */
+export function spotNear({ x, z }, ask, need, far, step = 1) {
   let best = { x, z, room: ask(x, z) }; if (best.room >= need) return best;
-  for (let r = 1; r < far; r += Math.max(1, r * 0.18)) {
+  for (let r = step; r < far; r += Math.max(step, r * 0.18)) {
     let here = null;
     for (let i = 0, n = Math.max(8, Math.round(r * 2)); i < n; i++) { const a = (i / n) * 6.28319, px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r, room = ask(px, pz); if (!here || room > here.room) here = { x: px, z: pz, room }; }
     if (here.room >= need) return here;
