@@ -17,7 +17,7 @@ mat3 floraRock(){
 }`;
 
 /** Wind at its strongest, as windy() in floraMaterial.js. */
-const GALE = 0.45 + 0.55 * 1.8;
+export const GALE = 0.45 + 0.55 * 1.8;
 
 /** Moments spread evenly over everything the four beats can do together. */
 const MOMENTS = Array.from({ length: 220 }, (_, i) => [0.8566749, 0.7338919, 0.6287068, 0.5385973].map((k) => ((i + 0.5) * k % 1) * Math.PI * 2));

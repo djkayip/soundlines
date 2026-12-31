@@ -38,6 +38,8 @@ const DISC_COURTS = 74;       // stacked-disc trees placed around the stations b
 const WAIST = 1.2;            // metres above the ground at which someone on foot meets a tree
 /** Species that joined later (`late`) stand only where the others left room, so that nothing that stood before has to move. Numbers as above. */
 const LATE = [['giant', 4, 150], ['great', 17, 26], ['grown', 105, 15], ['sapling', 125, 4]], LATE_TALL = [215, 330];
+/** Into how many ways of growing the trees of one archetype may part, if their species knows several (`ways`); the rest is a matter of memory. */
+const PARTED = { sapling: 6, grown: 3, great: 3, giant: 2, colossus: 2 };
 const HEADROOM = 24;          // a crown may reach over a track only above this height
 const INSET = 110;            // metres that trees keep from the rim of the planted land
 const WIND_YAW = Math.atan2(-WIND_DIR[1], WIND_DIR[0]);
@@ -230,9 +232,10 @@ export class ForestPlan {
    * Cut one tree's mesh, as fine as its stature needs. How much room it takes is measured on the same
    * plain cut everywhere: where one fits decides where all others stand, and everyone must share one valley.
    */
-  #grow({ species, genome, stage }) {
-    const cut = (detail, planning = false) => { const mb = new MeshBuilder(); mb.planning = planning; species.build(genome.genes, genome.rng(1), Math.max(0.1, detail), mb); return mb; };
+  #grow({ species, genome, stage }, way) {
+    const cut = (detail, planning = false) => { const mb = new MeshBuilder(); mb.planning = planning; mb.way = way; species.build(genome.genes, genome.rng(1), Math.max(0.1, detail), mb); return mb; };
     const full = STATURE[stage].detail, plain = stage === 'sapling' ? 1 : PLAIN, drawn = stage === 'sapling' || (full > 1 && SWEEPING.includes(species.id)) ? 1 : this.detail, geometry = cut(full * drawn).build();
+    if (way) return geometry; // it takes the room of the plain form, which has been measured
     geometry.userData.form = drawn !== plain || species.replanned ? cut(full * plain, true).measure() : { points: geometry.attributes.position.array, hinges: geometry.attributes.aHinge.array, stands: geometry.userData.stands, radius: geometry.userData.radius };
     return geometry;
   }
@@ -242,6 +245,7 @@ export class ForestPlan {
    * one for good. Trees of different stature never share one: a giant is not a sapling enlarged.
    */
   #realise(sp, all, forms) {
+    if (sp.ways) for (const cut of new Set(all.map((t) => t.cut).filter(Boolean))) { const mine = all.filter((t) => t.cut === cut); this.#dress(sp, mine, cut.genome, cut.geometry, forms); for (const t of mine) delete t.cut; }
     for (const t of all.filter((t) => t.cut)) { t.form = t.cut.form ??= forms.push(t.cut.geometry) - 1; t.layer = sp.layer ?? sp.id; delete t.cut; }
     for (const [stage, { archetypes }] of Object.entries(STATURE)) this.#cast(sp, all.filter((t) => t.stage === stage && t.form === undefined), Math.max(3, Math.round((sp.sizes ? sp.archetypes : archetypes ?? sp.archetypes) * Math.min(1, this.field.region.share * 2))), forms);
   }
@@ -262,9 +266,29 @@ export class ForestPlan {
       const mine = trees.filter((t, i) => owner[i] === c && this.#settle(t, genome, geometry));
       delete geometry.userData.form; // needed no more, and large
       if (!mine.length) { geometry.dispose(); return; }
+      if (sp.ways) { this.#dress(sp, mine, genome, geometry, forms); return; }
       for (const t of mine) { if (sp.tints) t.genome.genes.tint = genome.genes.tint; t.form = forms.length; t.layer = sp.layer ?? sp.id; }
       forms.push(geometry);
     });
+  }
+
+  /**
+   * Trees of one archetype, planted by its plain form `geometry`, part into the ways their species can grow in: each
+   * as its place and its own chance would have it, among the few that most of them wish for.
+   */
+  #dress(sp, trees, genome, geometry, forms) {
+    const { stage } = trees[0], { stands: height, radius } = geometry.userData.form ?? geometry.userData, votes = sp.ways.map(() => 0);
+    const wish = trees.map((t) => { const rng = t.genome.rng(5), w = sp.wishes(t.site).map((v) => v / -Math.log(rng.range(1e-6, 1 - 1e-6))); votes[w.indexOf(Math.max(...w))]++; return w; });
+    const offered = votes.map((v, i) => [v, i]).filter(([v]) => v).sort((a, b) => b[0] - a[0] || a[1] - b[1]).slice(0, PARTED[stage]).map(([, i]) => i), made = new Map();
+    trees.forEach((t, n) => {
+      const way = offered.reduce((a, b) => (wish[n][b] > wish[n][a] ? b : a));
+      if (!made.has(way)) { const cut = way ? this.#grow({ species: sp, genome, stage }, { name: sp.ways[way], seed: () => genome.rng(4), height, radius }) : geometry; made.set(way, { cut, form: forms.push(cut) - 1 }); }
+      const { cut, form } = made.get(way);
+      t.form = form; t.layer = sp.layer ?? sp.id; t.way = sp.ways[way];
+      if (way) t.stem = t.foot > 1.5 ? slice(cut, ...t.waist, t) : null;
+    });
+    delete geometry.userData.form;
+    if (!made.has(0)) geometry.dispose();
   }
 
   /** Fit a tree onto the terrain; false if it would block a track. */
@@ -301,7 +325,8 @@ export class ForestPlan {
     tree.tempo = clamp((60 / tree.height) ** 0.45, 0.3, 2.2);
     tree.position = new THREE.Vector3(site.x, ground - (0.4 + site.slope * 3) * Math.min(1.5, size), site.z);
     tree.matrix = new THREE.Matrix4().compose(tree.position, q, new THREE.Vector3(size, sy, size));
-    tree.stem = tree.foot > 1.5 ? slice(geometry, (site.y + WAIST - tree.position.y) / sy, size, tree) : null;
+    tree.waist = [(site.y + WAIST - tree.position.y) / sy, size];
+    tree.stem = tree.foot > 1.5 ? slice(geometry, ...tree.waist, tree) : null;
     tree.gene = [g.torsion, g.lean * height, rng.range(0, 6.28), sp.shading.sway];
     const w = clamp(g.warmth, -1, 1), v = rng.range(0.93, 1.07);
     tree.tint = [v, v * (1 + 0.13 * w), v * (1 - 0.08 * w), g.pallor];

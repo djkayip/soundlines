@@ -3,6 +3,7 @@ import { TreeSpecies } from '../TreeSpecies.js';
 import { C } from '../../core/color.js';
 import { TAU, smoothstep, lerp, grade } from '../../core/math.js';
 import { slopes } from '../rock.js';
+import { WAYS, bent, grow, lower, upper, wishes } from '../discWays.js';
 
 const pal = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, C(v, 0.76)]));
 const PALETTES = [
@@ -11,10 +12,13 @@ const PALETTES = [
   pal({ body: '#9fdde6', band: '#eefaf8', deep: '#58bccd', under: '#93c9e0', rim: '#d5f4f2' }), // pale cyan
 ];
 
-/** Spinning-top towers: dishes joined by hourglass stems, each rocking on its own joint. */
+/**
+ * Spinning-top towers: dishes joined by hourglass stems, each rocking on its own joint. Beside the tower they
+ * grow in five other ways (discWays.js). All are planted by the room the tower takes, so that none has moved.
+ */
 export class StackedDisc extends TreeSpecies {
   id = 'disc'; label = 'Stacked-disc canopy'; swatch = '#ffa8b8'; share = 1.25; archetypes = 16;
-  motion = { twist: 0.04 };
+  ways = WAYS; motion = { twist: 0.04 };
   shading = { marks: 4, sway: 0.4, streak: 0.03, glow: 0.12, fill: 0.1, night: 0.62 };
 
   constructor() {
@@ -46,16 +50,20 @@ export class StackedDisc extends TreeSpecies {
     g.tint = site.water < 70 && r < 0.45 ? 2 : r < 0.24 + Math.max(0, site.elevation) * 0.0014 ? 1 : r > 0.93 ? 2 : 0;
   }
 
+  /** How much a place asks for each of the ways. */
+  wishes(site) { return wishes(site); }
+
   build(g, rng, detail, mb) {
     const p = PALETTES[g.tint], seg = detail < 0.3 ? 12 : grade(16, 40, detail);
+    const other = mb.way && grow(mb.way.name, g, mb.way.seed);
+    if (other) { this.#other(other, p, seg, detail, mb); return; }
     const tiers = Math.max(2, Math.min(g.tiers, Math.floor(g.height / (g.radius * 0.36)))), gap = g.height / tiers; // room to lean between broad dishes
     const q = new Quaternion(), S = new Vector3(), M = new Matrix4();
     const heading = rng.next() * TAU;
 
     // Wide striped plate resting on the ground.
     const base = g.radius * rng.range(0.75, 1.05);
-    M.compose(new Vector3(0, 0.2, 0), q.identity(), S.set(base, base * 0.6, base));
-    mb.lathe([[1, -0.12, p.under], [1, 0.02, p.rim], [0.86, 0.045, p.body], [0.85, 0.045, p.deep], [0.72, 0.06, p.deep], [0.71, 0.06, p.band], [0.5, 0.085, p.body], [0.3, 0.16, p.deep], [0.16, 0.3, p.body], [0.1, 0.5, p.body]], seg, M);
+    this.#plate(base, p, seg, mb);
 
     // First every joint and dish, then how far each may lean, then the mesh.
     const dishes = [];
@@ -80,16 +88,8 @@ export class StackedDisc extends TreeSpecies {
     if (top.R < broad) { top.thick *= broad / top.R; top.R = broad; thin(); this.#part(dishes, base); }
 
     dishes.forEach(({ at, R, thick, tier, amp, turn, b1, db, b3 }, i) => {
-      // Hourglass stem from the previous tier. Its ends lean with the dishes they join.
-      const below = dishes[i - 1], from = below?.at ?? new Vector3(), stem = at.clone().sub(from), len = stem.length(), w = g.waist * g.radius, still = new Quaternion();
-      const rise = new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), stem.normalize()), level = rise.clone().invert(), under = below ? Math.min(w * 1.9, below.R * 0.36) : w * 1.9, over = Math.min(w * 2.4, R * 0.4);
-      const rootward = (below?.turn ?? still).clone().multiply(level), crownward = turn.clone().multiply(level);
-      M.compose(from, rise, S.set(1, len, 1));
-      const foot = [1, 0.45], neck = [0, 0, 0, 0.12, 0.5, 1];
-      mb.lathe([[under, 0, p.deep], [Math.min(under, w * 1.25), 0.16, p.body], [w * 0.72, 0.42, p.band], [w * 0.8, 0.6, p.body], [Math.min(over, w * 1.5), 0.82, p.deep], [over, 1 - (0.02 * thick) / len, p.under]], grade(8, 16, detail), M, {
-        joint: (ring) => (ring < 2 ? [from, below?.tier ?? 1, (below?.amp ?? 0) * foot[ring], still.clone().slerp(rootward, foot[ring])] : [at, tier, amp * neck[ring], still.clone().slerp(crownward, neck[ring])]),
-      });
-
+      const below = dishes[i - 1];
+      this.#stem(below, { at, R, thick, tier, amp, turn }, below?.at ?? new Vector3(), g.waist * g.radius, p, detail, mb);
       M.compose(at, turn, S.set(R, thick, R));
       mb.rock(at, tier, amp);
       const b2 = b1 - db, last = i === dishes.length - 1;
@@ -100,6 +100,50 @@ export class StackedDisc extends TreeSpecies {
         ...(last ? BUTTON.map(([r, y, tone]) => [r, y, p[tone]]) : [[0.17, 0.15, p.band], [0.13, 0.2, p.deep], [0.09, 0.215, p.body], [0, 0.22, p.band]]),
       ], seg, M);
     });
+  }
+
+  /** Wide striped plate resting on the ground. */
+  #plate(size, p, seg, mb) {
+    mb.lathe([[1, -0.12, p.under], [1, 0.02, p.rim], [0.86, 0.045, p.body], [0.85, 0.045, p.deep], [0.72, 0.06, p.deep], [0.71, 0.06, p.band], [0.5, 0.085, p.body], [0.3, 0.16, p.deep], [0.16, 0.3, p.body], [0.1, 0.5, p.body]], seg, new Matrix4().compose(new Vector3(0, 0.2, 0), new Quaternion(), new Vector3(size, size * 0.6, size)));
+  }
+
+  /** Hourglass stem, `w` wide, from the dish below, or the ground, up to dish `d`. Its ends lean with the dishes they join. */
+  #stem(below, { at, R, thick, tier, amp, turn }, from, w, p, detail, mb) {
+    const stem = at.clone().sub(from), len = stem.length(), still = new Quaternion();
+    const rise = new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), stem.normalize()), level = rise.clone().invert(), under = below ? Math.min(w * 1.9, below.R * 0.36) : w * 1.9, over = Math.min(w * 2.4, R * 0.4);
+    const rootward = (below?.turn ?? still).clone().multiply(level), crownward = turn.clone().multiply(level), hinge = below?.at ?? from;
+    const foot = [1, 0.45], neck = [0, 0, 0, 0.12, 0.5, 1];
+    mb.lathe([[under, 0, p.deep], [Math.min(under, w * 1.25), 0.16, p.body], [w * 0.72, 0.42, p.band], [w * 0.8, 0.6, p.body], [Math.min(over, w * 1.5), 0.82, p.deep], [over, 1 - (0.02 * thick) / len, p.under]], grade(8, 16, detail), new Matrix4().compose(from, rise, new Vector3(1, len, 1)), {
+      joint: (ring) => (ring < 2 ? [hinge, below?.tier ?? 1, (below?.amp ?? 0) * foot[ring], still.clone().slerp(rootward, foot[ring])] : [at, tier, amp * neck[ring], still.clone().slerp(crownward, neck[ring])]),
+    });
+  }
+
+  /** The mesh of a tree that grew in another way than the tower's, made to fit into the room of the tower it is planted by. */
+  #other({ foot, dishes, stems }, p, seg, detail, mb) {
+    const { height, radius } = mb.way, up = new Vector3(0, 1, 0), v = new Vector3(), M = new Matrix4();
+    let top = 0, reach = foot;
+    for (const d of dishes) {
+      const tilt = Math.hypot(...d.lean), lift = Math.max(bent(d, 1), 0.22 * d.thick + d.body); d.at = new Vector3(...d.at);
+      d.turn = new Quaternion().setFromAxisAngle(v.set(d.lean[0] / (tilt || 1), 0, d.lean[1] / (tilt || 1)), tilt);
+      top = Math.max(top, d.at.y + lift + d.R * Math.sin(tilt)); reach = Math.max(reach, Math.hypot(d.at.x, d.at.z) + d.R);
+    }
+    const k = Math.min(1.1, height / top, radius / reach);
+    for (const d of dishes) { d.at.multiplyScalar(k); d.R *= k; d.thick *= k; d.body *= k; }
+    this.#plate(foot * k, p, seg, mb);
+    for (const { from, to, root, w } of stems) {
+      const lo = dishes[from], start = root ? new Vector3(...root).multiplyScalar(k) : lo.at.clone();
+      if (lo?.body) start.addScaledVector(v.copy(up).applyQuaternion(lo.turn), lo.body * 0.8);
+      this.#stem(lo, dishes[to], start, w * k, p, detail, mb);
+    }
+    const few = detail < 0.3, widest = Math.max(...dishes.map((d) => d.R));
+    for (const d of dishes) {
+      const round = d.knot ? grade(8, 16, detail) : Math.max(12, Math.round((seg * Math.sqrt(d.R / widest)) / 2) * 2); // small dishes need fewer corners
+      mb.rock(d.at, d.tier, d.amp); M.compose(d.at, d.turn, v.set(d.R, d.R, d.R));
+      const rings = d.knot ? KNOT : d.body ? (few ? GROWN.filter((q) => q[3]) : GROWN) : [...(few && !d.curve ? UNDER.filter((q) => q[3]) : UNDER), ...(few ? OVER.filter((q) => q[3]) : OVER), ...(d.top && !few ? BUTTON : HEART)];
+      // Rings are given in thicknesses. A cup bends them up, a grown body draws them out to its middle.
+      mb.lathe(rings.map(([r, y, tone]) => [r, (y * d.thick + bent(d, r) + (y > 0.05 ? d.body * (1 - r) : 0)) / d.R, p[tone]]), round, M);
+    }
+    mb.rock();
   }
 
   /**
@@ -146,6 +190,10 @@ const BUTTON = [[0.185, 0.126, 'body'], [0.18, 0.127, 'deep'], [0.165, 0.16, 'bo
 const STEEP = 0.62; // radians: the most a dish leans at rest
 const SPOTS = [0.12, 0.3, 0.5, 0.7, 0.85, 1]; // where between axis and rim two dishes are compared, as shares of the narrower one
 
-/** Outline of a dish above and below its joint, in thicknesses, at a share `r` of its radius. */
-const upper = (r) => (r > 1 ? 0 : r > 0.86 ? lerp(0.05, 0.01, (r - 0.86) / 0.14) : r > 0.45 ? lerp(0.105, 0.05, (r - 0.45) / 0.41) : r > 0.13 ? lerp(0.2, 0.105, (r - 0.13) / 0.32) : 0.22);
-const lower = (r) => (r > 1 ? 0 : r > 0.69 ? lerp(0.07, 0, (r - 0.69) / 0.31) : r > 0.3 ? lerp(0.15, 0.07, (r - 0.3) / 0.39) : 0.24);
+
+/** Rings of a dish that grew in another way: below, above, its heart; of a body grown from two; of a knot. Those marked are enough for small trees. */
+const UNDER = [[0.1, -0.24, 'deep', 1], [0.3, -0.15, 'under'], [0.42, -0.12, 'body'], [0.55, -0.095, 'body'], [0.56, -0.094, 'band'], [0.68, -0.07, 'band'], [0.69, -0.069, 'under', 1], [0.84, -0.045, 'under'], [0.97, -0.025, 'under']];
+const OVER = [[1, 0, 'rim', 1], [0.975, 0.022, 'rim'], [0.9, 0.034, 'body'], [0.8, 0.05, 'body', 1], [0.79, 0.05, 'band'], [0.66, 0.066, 'band', 1], [0.65, 0.066, 'body'], [0.52, 0.085, 'body'], [0.38, 0.1, 'deep', 1], [0.3, 0.112, 'body']];
+const HEART = [[0.17, 0.15, 'band'], [0.13, 0.2, 'deep'], [0.09, 0.215, 'body'], [0, 0.22, 'band']];
+const GROWN = [[0.1, -0.24, 'deep', 1], [0.3, -0.16, 'under'], [0.55, -0.1, 'body'], [0.56, -0.098, 'band'], [0.69, -0.07, 'band'], [0.7, -0.068, 'under', 1], [0.97, -0.02, 'under'], [1, 0, 'rim', 1], [0.985, 0.052, 'rim', 1], [0.95, 0.06, 'deep', 1], [0.94, 0.06, 'rim'], [0.8, 0.06, 'body', 1], [0.79, 0.06, 'band'], [0.62, 0.06, 'band', 1], [0.61, 0.06, 'body'], [0.4, 0.06, 'deep', 1], [0.39, 0.06, 'body'], [0.16, 0.1, 'deep'], [0, 0.12, 'band', 1]];
+const KNOT = [[0.1, -0.24, 'deep'], [0.7, -0.16, 'under'], [1, 0, 'rim'], [0.7, 0.14, 'body'], [0, 0.2, 'band']];
