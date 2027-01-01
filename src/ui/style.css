@@ -72,7 +72,7 @@ dt { color: var(--dim); } dd { margin: 0; text-align: right; overflow-wrap: anyw
 #place strong { display: block; font-size: 22px; font-weight: 500; letter-spacing: -.01em; }
 #place span { display: block; white-space: pre-wrap; font-variant-numeric: tabular-nums; }
 #keys span { display: flex; align-items: center; gap: 4px; }
-#keys { position: fixed; left: 50%; bottom: 22px; z-index: 2; translate: -50% 0; display: flex; gap: 20px; white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity .6s ease; text-shadow: 0 1px 10px rgb(4 30 80 / .6); }
+#keys { position: fixed; left: 50%; bottom: 16px; z-index: 2; translate: -50% 0; display: flex; gap: 20px; white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity .6s ease; text-shadow: 0 1px 10px rgb(4 30 80 / .6); }
 #keys.on { opacity: .88; }
 #keys kbd { position: relative; display: inline-block; overflow: hidden; padding: 2px 8px; font: inherit; font-weight: 600; border-radius: 5px; background: var(--deep); text-shadow: none; }
 #keys .space { padding: 2px 20px; }
@@ -105,7 +105,7 @@ body > #note { position: fixed; left: 50%; bottom: 96px; z-index: 3; translate: 
 #company .own svg { stroke: #fff6f0; }
 #company .drop { fill: rgb(8 44 104 / .85); stroke: none; }
 body.bare #hover, body.bare #seeds, body.bare #top, body.bare #keys, body.bare #note, body.bare #hud, body.bare #place, body.bare #map { display: none; }
-@media (max-width: 1400px) { #keys { left: 22px; bottom: 276px; translate: 0 0; flex-wrap: wrap; row-gap: 6px; max-width: min(330px, 100vw - 320px); } body:has(#map.wide) #keys { bottom: 392px; } }
+@media (max-width: 1280px) { #keys { left: 22px; bottom: 276px; translate: 0 0; flex-wrap: wrap; row-gap: 6px; max-width: min(330px, 100vw - 320px); } body:has(#map.wide) #keys { bottom: 392px; } }
 @media (max-width: 700px) { #hud { top: 10px; right: 10px; } #top { top: calc(10px + env(safe-area-inset-top)); } #company { max-width: 62vw; min-height: 38px; } #company[hidden] + #note { margin-top: 48px; } /* beside the panel's button */ #keys { left: 14px; bottom: 228px; max-width: calc(100vw - 28px); } body > #note { bottom: 230px; } body:has(#map.wide) > #note { bottom: 346px; } #place { left: 14px; bottom: 14px; right: 14px; } #map { left: 14px; bottom: 92px; width: 164px; height: 122px; } #map.wide { width: 240px; height: 240px; } body:has(#map.wide) #keys { bottom: 344px; } }
 @media (max-width: 700px) { body > #note.help, body:has(#map.wide) > #note.help { bottom: calc(14px + env(safe-area-inset-bottom)); z-index: 5; } }
 /* Phones blur what lies behind a panel anew on every frame, so there the panels are simply deeper. */
@@ -113,23 +113,30 @@ body.bare #hover, body.bare #seeds, body.bare #top, body.bare #keys, body.bare #
 #perf { position: fixed; left: 50%; top: calc(8px + env(safe-area-inset-top)); translate: -50% 0; z-index: 4; padding: 4px 10px; border-radius: 6px; background: rgb(0 20 50 / .72); font-size: 12px; font-variant-numeric: tabular-nums; white-space: pre; text-align: center; pointer-events: none; }
 #perf.test { top: 50%; translate: -50% -50%; padding: 10px 14px; background: rgb(0 20 50 / .9); font: min(11px, 2.7vw, 2.7vh)/1.35 ui-monospace, Menlo, monospace; text-align: left; }
 #keys .pace { min-width: 72px; font-weight: 600; font-variant-numeric: tabular-nums; }
-#hover { position: fixed; right: calc(19px + env(safe-area-inset-right)); bottom: calc(226px + env(safe-area-inset-bottom)); z-index: 3; width: 64px; height: 64px; padding: 0; border: 2px solid var(--line); border-radius: 50%; background: var(--deep); color: var(--ink); font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; touch-action: manipulation; }
+#hover { position: fixed; right: calc(19px + env(safe-area-inset-right)); bottom: calc(224px + env(safe-area-inset-bottom)); z-index: 3; width: 64px; height: 64px; padding: 0; border: 2px solid var(--line); border-radius: 50%; background: var(--deep); color: var(--ink); font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; touch-action: manipulation; }
 #hover.still { background: var(--coral); border-color: transparent; color: #1b0b2e; }
 #hover[hidden] { display: none; }
-/* The seeds in the hand and the button that sows them. At the right, for the thumb, and out of the middle, where plants sprout. */
-#seeds { --tone: #ff9a72; --gift: #ff9a72; position: fixed; right: calc(18px + env(safe-area-inset-right)); bottom: calc(22px + env(safe-area-inset-bottom)); z-index: 3; width: 62px; height: 96px; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+/* The seeds in the hand and the button that sows them. At the right for a thumb; with a mouse in the middle, the keys named below it. */
+#seeds { --gift: #ff9a72; position: fixed; right: calc(18px + env(safe-area-inset-right)); bottom: calc(22px + env(safe-area-inset-bottom)); z-index: 3; width: 70px; height: 98px; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
 #seeds::before { content: ''; position: absolute; inset: -8px -10px; } /* a thumb is wider than a seed */
 #seeds .pod { position: absolute; inset: 0; transform-origin: 50% 60%; will-change: scale; }
 #seeds svg { width: 100%; height: 100%; display: block; overflow: visible; }
-#seeds path { fill: var(--tone); stroke: rgb(8 44 104 / .55); stroke-width: 3; paint-order: stroke; transition: fill .5s ease; }
-#seeds .count { position: absolute; left: 0; right: 0; top: 60%; translate: 0 -50%; color: var(--figure, #0d2a5c); text-align: center; font-size: 25px; line-height: 1.1; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+#seeds .coat { fill: rgb(255 255 255 / .28); stroke-width: 1.5; filter: drop-shadow(0 4px 8px rgb(6 20 60 / .3)); }
+#seeds .kernel { position: absolute; inset: 0; transform-origin: 50% 54%; will-change: scale; }
+#seeds stop { transition: stop-color .4s ease; }
+#seeds .lit { stop-color: var(--lit, #ffb79d); }
+#seeds .full { stop-color: var(--full, #ff9a72); }
+#seeds .count { position: absolute; left: 0; right: 0; top: 58%; translate: 0 -50%; color: var(--figure, #fff); text-align: center; font-size: 28px; line-height: 1.1; font-weight: 400; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
 #seeds b { display: block; font-weight: inherit; }
 #seeds .old { position: absolute; inset: 0; }
-#seeds.none path { fill: rgb(8 44 104 / .5); stroke: var(--ink); stroke-width: 6; }
-#seeds.none .count { color: var(--ink); }
-#seeds.none .pod { opacity: .75; }
+#seeds.none .kernel svg { opacity: 0; }
+#seeds.none .coat { fill: rgb(8 44 104 / .3); }
+#seeds.none .count { color: #fff; opacity: .85; }
 #seeds .halo { position: absolute; z-index: -1; inset: -40px; border-radius: 50%; opacity: 0; background: radial-gradient(closest-side, var(--gift), transparent); mix-blend-mode: screen; pointer-events: none; }
-@media (pointer: coarse), (max-width: 700px) { #seeds { right: calc(12px + env(safe-area-inset-right)); bottom: calc(92px + env(safe-area-inset-bottom)); width: 78px; height: 121px; } #seeds .count { font-size: 33px; } }
+@media (pointer: coarse), (max-width: 700px) { #seeds { right: calc(12px + env(safe-area-inset-right)); bottom: calc(92px + env(safe-area-inset-bottom)); width: 86px; height: 120px; } #seeds .count { font-size: 35px; } }
 /* The open panel takes the right side: on a wide screen they stand beside it, on a narrow one they give way to it. */
-@media (min-width: 701px) { body:has(#hud:not(.closed)) #seeds { right: 284px; } body:has(#hud:not(.closed)) #hover { right: 291px; } }
+@media (pointer: fine) and (min-width: 701px) { #seeds { right: auto; left: 50%; translate: -50% 0; bottom: 54px; } body > #note { bottom: 176px; } }
+@media (pointer: fine) and (min-width: 701px) and (max-width: 1280px) { #seeds { bottom: 22px; } }
+@media (pointer: fine) and (min-width: 701px) and (max-width: 860px) { #seeds { bottom: 92px; } }
+@media (pointer: coarse) and (min-width: 701px) { body:has(#hud:not(.closed)) #seeds { right: 284px; } body:has(#hud:not(.closed)) #hover { right: 291px; } }
 @media (max-width: 700px) { body:has(#hud:not(.closed)) :is(#seeds, #hover) { display: none; } }

@@ -83,7 +83,7 @@ export class HUD {
     this.place.innerHTML = '<strong></strong><span></span><span class="sky"></span>';
     this.keys = document.createElement('div');
     this.keys.id = 'keys';
-    this.keys.innerHTML = touch ? '' : '<span><kbd>WASD</kbd> or <kbd>Arrows</kbd> to fly</span><span><kbd class="space">Space<i></i></kbd> Turbo</span><span><kbd>−</kbd><kbd>+</kbd> <b class="pace"></b></span><span><kbd>O</kbd> Sow</span><span><kbd>R</kbd> Screenshot</span>';
+    this.keys.innerHTML = touch ? '' : '<span><kbd class="space">Space<i></i></kbd> Turbo</span><span><kbd>−</kbd><kbd>+</kbd> <b class="pace"></b></span><span><kbd>O</kbd> Sow</span><span><kbd>R</kbd> Screenshot</span>';
     this.note = document.createElement('div');
     this.note.id = 'note'; this.note.lang = 'ko'; this.note.setAttribute('role', 'status'); this.note.hidden = true;
     this.note.onclick = (e) => { const does = e.target.dataset?.does; if (does) this.#answer(does, e.target); };

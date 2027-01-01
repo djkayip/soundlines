@@ -1,9 +1,5 @@
 import { Spring, knock } from './press.js';
-
-/** A seed as anyone draws one: full below, a soft point above. Filled while there are any, an empty outline while there are none. */
-const SEED = '<svg viewBox="0 0 80 124" aria-hidden="true"><path d="M40 4C51 4 76 40 76 73 76 100 61 120 40 120S4 100 4 73C4 40 29 4 40 4z"/></svg>';
-/** Dark figures on a pale seed, pale ones on a deep one. */
-const inkOn = (hex) => { const n = parseInt(hex.slice(1), 16), [r, g, b] = [n >> 16, (n >> 8) & 255, n & 255].map((v) => (v / 255) ** 2.2); return 0.21 * r + 0.72 * g + 0.07 * b > 0.3 ? '#0d2a5c' : '#fff6f0'; };
+import { COAT, KERNEL, tones } from './seedIcon.js';
 
 /**
  * The seeds in the hand, and the button that sows them, as one thing: a seed under the thumb with their number in it, in the
@@ -12,12 +8,13 @@ const inkOn = (hex) => { const n = parseInt(hex.slice(1), 16), [r, g, b] = [n >>
 export class SeedCounter {
   constructor() {
     this.el = Object.assign(document.createElement('button'), { id: 'seeds', type: 'button', lang: 'ko', title: 'Key O' });
-    this.el.innerHTML = `<i class="halo"></i><span class="pod">${SEED}<span class="count"></span></span>`;
+    this.el.innerHTML = `<i class="halo"></i><span class="pod">${COAT}<span class="kernel">${KERNEL}<span class="count"></span></span></span>`;
     this.pod = this.el.querySelector('.pod'); this.row = this.el.querySelector('.count');
     this.still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    this.el.dataset.press = 'own'; this.spring = new Spring(this.pod, 0.76); this.lifted = -Infinity;
-    const up = () => { if (!this.held) return; this.held = false; this.lifted = performance.now(); this.spring.release(); setTimeout(() => this.el.blur()); };
-    this.el.addEventListener('pointerdown', (e) => { if (e.button) return; this.held = true; this.spring.press(); this.#sow(); });
+    this.el.dataset.press = 'own'; this.springs = [new Spring(this.pod, 0.88), new Spring(this.el.querySelector('.kernel'), 0.82)]; // the kernel gives way within its coat
+    this.lifted = -Infinity;
+    const up = () => { if (!this.held) return; this.held = false; this.lifted = performance.now(); for (const s of this.springs) s.release(); setTimeout(() => this.el.blur()); };
+    this.el.addEventListener('pointerdown', (e) => { if (e.button) return; this.held = true; for (const s of this.springs) s.press(); this.#sow(); });
     for (const end of ['pointerup', 'pointercancel', 'lostpointercapture']) this.el.addEventListener(end, up);
     this.el.addEventListener('click', () => { if (!this.held && performance.now() - this.lifted > 500) this.press(); }); // from a keyboard or a screen reader, where no finger came first
     this.el.addEventListener('contextmenu', (e) => e.preventDefault()); // a thumb that rests
@@ -25,12 +22,12 @@ export class SeedCounter {
   }
 
   /** Sown by a key: the button moves as if it had been pressed. */
-  press() { this.spring.tap(); this.#sow(); }
+  press() { for (const s of this.springs) s.tap(); this.#sow(); }
   #sow() { knock(12); this.onSow?.(); }
 
   /** @param {string} [tone]  colour of the seed that goes next */
   show(count, tone) {
-    this.count = count; this.el.classList.toggle('none', !count); if (tone) { this.el.style.setProperty('--tone', tone); this.el.style.setProperty('--figure', inkOn(tone)); }
+    this.count = count; this.el.classList.toggle('none', !count); if (tone) { const { full, lit, ink } = tones(tone), { style } = this.el; style.setProperty('--full', full); style.setProperty('--lit', lit); style.setProperty('--figure', ink); }
     this.el.setAttribute('aria-label', count ? `씨앗 심기, ${count}개 있음` : '씨앗 없음');
     this.row.replaceChildren(Object.assign(document.createElement('b'), { textContent: count }));
   }
@@ -44,6 +41,6 @@ export class SeedCounter {
     const [now] = this.row.children, old = Object.assign(document.createElement('b'), { textContent: before, className: 'old' }); this.row.append(old);
     old.animate([{ translate: '0 0', opacity: 1 }, { translate: '0 -70%', opacity: 0 }], { duration: 420, easing: soft, fill: 'forwards' }).onfinish = () => old.remove();
     now.animate([{ translate: '0 70%', opacity: 0 }, { translate: '0 0', opacity: 1 }], { duration: 520, easing: soft });
-    this.spring.swell(3.4);
+    this.springs[1].swell(4.5); this.springs[0].swell(1.5);
   }
 }
