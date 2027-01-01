@@ -50,7 +50,7 @@ export function selectSites(buildings, field, { threshold, seed }) {
     const named = places.some((h) => Math.hypot(x - h.x, z - h.z) < 110) ? 1.6 : 1; // what a region is named after stands first
     return { merit: merit * named * (0.55 + 0.75 * hub), site: fromBuilding(b, x, z, near) };
   }).sort((a, b) => b.merit - a.merit).map((s) => s.site);
-  const landmarks = local.filter((c) => c.b.id in RUINS.landmarks).map(({ b, x, z }) => fromBuilding(b, x, z, 0));
+  const landmarks = local.filter((c) => c.b.id in RUINS.landmarks).map((c) => fromBuilding(...campus(c, local), 0));
   return { sites, limit, landmarks, stats: { source: 'footprints', footprints: local.length, major: major.length, minArea, minHeight } };
 }
 
@@ -67,12 +67,21 @@ function inValley(field, x, z) {
   return field.heightAt(x, z) < FACET_LINE + 31 && Math.hypot(gx, gz) < 0.34;
 }
 
+/** A landmark of several buildings as one: a box round them all, in its middle. */
+function campus({ b, x, z }, local) {
+  const { wings } = RUINS.landmarks[b.id];
+  if (!wings) return [b, x, z];
+  const box = orientedBox([{ b, x, z }, ...local.filter((c) => wings.includes(c.b.id))].flatMap((c) => c.b.outline.map(([u, v]) => [c.x - x + u / METERS_PER_UNIT, z - c.z + v / METERS_PER_UNIT]))), { yaw, long, short, middle: [u, v] } = box, c = Math.cos(yaw), s = Math.sin(yaw);
+  const corner = (p, q) => [(p * long * c - q * short * s) * METERS_PER_UNIT, (p * long * s + q * short * c) * METERS_PER_UNIT];
+  return [{ ...b, outline: [corner(-0.5, -0.5), corner(0.5, -0.5), corner(0.5, 0.5), corner(-0.5, 0.5)] }, x + u, z - v];
+}
+
 function fromBuilding(b, x, z, near) {
   const box = orientedBox(b.outline), long = box.long / METERS_PER_UNIT, short = box.short / METERS_PER_UNIT;
   // Close to life size: a lone building keeps its bulk, an estate that fell in on itself makes a larger one.
   const length = clamp(30 + long * 0.85 + Math.min(near, 14) * 3, 66, 178), width = clamp(18 + short * 0.9 + Math.min(near, 14) * 1.7, 36, length * 0.8);
   // A ruin of common size would be lost in the middle of a large building's place.
-  const full = b.id in RUINS.landmarks ? { length: long * 0.95, width: short, rise: 1.18 } : null;
+  const full = b.id in RUINS.landmarks ? { length: long * 0.95, width: Math.max(short, long * 0.2), rise: 1.18 } : null;
   const tall = b.height || 9 + Math.sqrt(b.area) * 0.16;
   return {
     id: b.id, name: b.name, x, z, yaw: box.yaw, length, width, full,
@@ -97,7 +106,7 @@ function orientedBox(outline) {
   if (v1 - v0 > u1 - u0) [c, s, u0, u1, v0, v1] = [-s, c, v0, v1, -u1, -u0]; // turn 90 degrees
   // North is -z, so the local z axis is minus the box's v axis; yaw is a rotation about +y.
   return {
-    yaw: Math.atan2(s, c), long: u1 - u0, short: v1 - v0,
+    yaw: Math.atan2(s, c), long: u1 - u0, short: v1 - v0, middle: [((u0 + u1) * c - (v0 + v1) * s) / 2, ((u0 + u1) * s + (v0 + v1) * c) / 2],
     outline: outline.map(([x, y]) => [((x * c + y * s) - u0) / (u1 - u0) - 0.5, 0.5 - ((-x * s + y * c) - v0) / (v1 - v0)]),
   };
 }

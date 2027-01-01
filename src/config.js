@@ -59,7 +59,7 @@ export const REGIONS = [
   ], places: [{ name: 'Seobuk Hospital', nameKo: '서북병원', lon: 126.9045, lat: 37.6041 }] },
 ];
 /** Goes up whenever the same seeds would grow another world: only visitors with the same one share seeds. */
-export const EDITION = 23;
+export const EDITION = 24;
 
 /** World height where smooth valley floor hands over to faceted hill: 49 m above the sea, so the low hills around Wonheung count too. */
 export const FACET_LINE = 44;
@@ -97,10 +97,13 @@ export const RUINS = {
   thresholdRange: [0.02, 0.25],
   perPercent: 3,                   // ruins allowed per percent of threshold
   maxCount: 72,
-  /** Landmarks: known buildings whose ruins are as large as they are. All others are planned first and keep their places. `style`, `age` (-1 fresh to 1 remnant) and `high` (metres): for one that had no ruin of its own. */
+  /** Landmarks: known buildings whose ruins are as large as they are. All others are planned first and keep their places. `style`, `age` (-1 fresh to 1 remnant) and `high` (metres): for one that had no ruin of its own; `wings`: what belongs to it, so that all of it makes one ruin; `hill`: it is built into a slope, and may be. */
   landmarks: {
     'way/469663378': { name: '스타필드 고양' },
     'way/468684439': { name: '삼송테크노밸리' },
+    'way/628246202': { name: '지축역' },
+    'way/896706031': { name: '은평성모병원', style: 'cluster', age: -0.5, high: 108 },
+    'way/1104019059': { name: '서북병원', style: 'cluster', age: 0, high: 76, hill: true, wings: ['way/1104019058', 'way/1104019060'] },
     'relation/6908169': { name: '롯데몰 은평점', style: 'sweep', age: -0.5, high: 64 },
   },
   gap: 105,                        // clear ground between neighbouring ruins, metres

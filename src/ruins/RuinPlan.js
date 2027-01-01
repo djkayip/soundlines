@@ -204,9 +204,9 @@ export class RuinPlan extends Occupied {
 
   /** A landmark that got no ruin when they were dealt out. */
   #late(site) {
-    const { style, age, high } = RUINS.landmarks[site.id], { full, x, z, yaw } = site, reach = Math.hypot(site.length, site.width) * 0.42, decay = aged(this.decay, age);
+    const { style, age, high, hill } = RUINS.landmarks[site.id], { full, x, z, yaw } = site, reach = Math.hypot(site.length, site.width) * 0.42, decay = { ...aged(this.decay, age), ...(hill && { burial: 0 }) }; // the valley's earth does not drift up a hill
     for (let salt = 0; salt < 3; salt++) for (const turn of [0, Math.PI]) {
-      const found = this.#fit(site, (k) => ({ ...ruinGenome(site, this.seed, salt, style), L: full.length * k, W: full.width * k, H: high }), decay, x, z, yaw + turn, reach);
+      const found = this.#fit(site, (k) => ({ ...ruinGenome(site, this.seed, salt, style), sun: Math.atan2(SUN_DIR[2], SUN_DIR[0]) + yaw + turn, L: full.length * k, W: full.width * k, H: high }), decay, x, z, yaw + turn, reach);
       if (found) return found;
     }
     return null;
@@ -214,11 +214,12 @@ export class RuinPlan extends Occupied {
 
   /** True size at the true place if possible, else a little smaller or a few steps aside. */
   #fit(site, drawn, decay, x0, z0, yaw, reach) {
+    const { hill } = RUINS.landmarks[site.id];
     for (const k of [1, 0.95, 0.9, 0.85, 0.8]) {
       const genome = drawn(k), half = Math.max(0, genome.L - site.length) / 2, arm = [Math.cos(yaw) * half, -Math.sin(yaw) * half], feet = stance(assemble(genome), [3, 11, 19]);
       for (const [dx, dz] of ASIDE) {
-        const x = x0 + dx, z = z0 + dz, ground = this.#level({ length: genome.L, width: genome.W, yaw }, x, z);
-        if (this.list.some((o) => o.site !== site && aside({ x, z, arm }, o.x, o.z) < reach + o.reach) || !this.#clear(feet, x, ground, z, yaw)) continue;
+        const x = x0 + dx, z = z0 + dz, ground = this.#level({ length: genome.L, width: genome.W, yaw }, x, z, hill);
+        if (this.list.some((o) => o.site !== site && aside({ x, z, arm }, o.x, o.z) < reach + o.reach) || !this.#clear(feet, x, ground, z, yaw, hill ? 0.55 : undefined)) continue;
         return this.#set(site, { genome, yaw }, decay, x, z, reach, ground, arm);
       }
     }
@@ -239,11 +240,11 @@ export class RuinPlan extends Occupied {
     return { genome, x, z, reach, arm, decay, ground: grid(ground), room: grid(room), voxel: 2.2 * (genome.style === 'shell' ? 0.86 : 1), tolerance: 0.2, steps: [1.5, 2.2, 4.5, 9] };
   }
 
-  /** Level to build at: the mean of the ground below. */
-  #level({ yaw, length, width }, x, z) {
-    const c = Math.cos(yaw), s = Math.sin(yaw); let sum = 0;
-    for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) { const u = (i / 5) * length, v = (j / 5) * width; sum += this.field.heightAt(x + u * c + v * s, z - u * s + v * c); }
-    return sum / 25;
+  /** Level to build at: the mean of the ground below; on a `hill` low enough for the side towards the valley to stand on it. */
+  #level({ yaw, length, width }, x, z, hill = false) {
+    const c = Math.cos(yaw), s = Math.sin(yaw), all = []; let sum = 0;
+    for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) { const u = (i / 5) * length, v = (j / 5) * width, h = this.field.heightAt(x + u * c + v * s, z - u * s + v * c); sum += h; all.push(h); }
+    return hill ? all.sort((a, b) => a - b)[4] : sum / 25;
   }
 
   /** The building's own position first, then nearby spots, nearest first. */
@@ -263,14 +264,14 @@ export class RuinPlan extends Occupied {
     }
   }
 
-  #clear(pts, x, y, z, yaw) {
+  #clear(pts, x, y, z, yaw, into = 0.04) {
     const c = Math.cos(yaw), s = Math.sin(yaw), f = this.field; let buried = 0;
     for (let i = 0; i < pts.length; i += 3) {
       const px = x + pts[i] * c + pts[i + 2] * s, pz = z - pts[i] * s + pts[i + 2] * c, d = Math.min(f.distToTrack(px, pz), f.distToWater(px, pz));
       if (d < LINE_MARGIN) { const h = y + pts[i + 1] - f.heightAt(px, pz); if (h > -1 && h < OVERHEAD) return false; }
       if (f.heightAt(px, pz) > y + 7) buried++; // a ridge standing in the way of the stairs or the mouth
     }
-    return buried * 3 < pts.length * 0.04;
+    return buried * 3 < pts.length * into;
   }
 
   /**
