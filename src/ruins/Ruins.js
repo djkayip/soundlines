@@ -7,6 +7,7 @@ import { createRuinMaterial } from './ruinMaterial.js';
 
 const STONE = {             // ash-grey stone, cool cast mineral, pearl
   inverted: ['#ccc9c6', '#c1bfbf', '#d0cdc7'], cluster: ['#ccd2dc', '#c3cad6', '#d6d3d6'], shell: ['#f3ece6', '#e9edf1', '#f1e4dc'],
+  sweep: ['#ebe3da', '#e6dfd9', '#ece1d6'], // pale warm slabs
 };
 
 /**
@@ -91,5 +92,6 @@ export const AT_ONCE = 0.8;
 /** The same ruin as fine as this device draws it. The largest are cut a little coarser, or they alone would fill the memory. */
 export const whole = ({ ...job }) => {
   const { L, H, style } = job.genome;
+  if (style === 'sweep') return { ...job, steps: undefined, voxel: quality.detail < 1 ? 1.6 : 1.1 * Math.min(1.1, Math.max(1, (L / 130) ** 0.5)), tolerance: quality.detail < 1 ? 0.16 : 0.1 }; // its edges are laid up of thin strips
   return quality.detail < 1 ? job : { ...job, steps: undefined, voxel: 1.5 * Math.min(1.28, Math.max(1, ((L * H) / 6000) ** 0.25)) * (style === 'shell' ? 0.86 : 1), tolerance: 0.12 };
 };

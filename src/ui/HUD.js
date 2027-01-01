@@ -12,7 +12,7 @@ import { CompanyList } from './CompanyList.js';
 import { DAY_SECONDS, PRESETS } from '../atmosphere/DayCycle.js';
 
 const MODES = { fly: 'Flight', cinematic: 'Cinematic', walk: 'Walk' }; // menu order, and keys 1 to 3
-const STYLE_NAMES = { mixed: 'Mixed', inverted: 'Inverted', cluster: 'Cluster', shell: 'Shell' };
+const STYLE_NAMES = { mixed: 'Mixed', inverted: 'Inverted', cluster: 'Cluster', shell: 'Shell', sweep: 'Sweep' };
 const DECAY_NAMES = { collapse: ['Collapse', 'How much has come down'], erosion: ['Erosion', 'Worn edges and fallen facing stone'], burial: ['Burial', 'Sunk and drifted over'], overgrowth: ['Overgrowth', 'Lichen, and trees rooted in the stone'] };
 const HINTS = {
   cinematic: 'Gliding along the soundlines',

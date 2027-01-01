@@ -33,6 +33,7 @@ export function createRuinMaterial({ erosion, overgrowth }) {
           float d = abs(fract(x / period + .5) - .5) * period, s = max(w, px);
           return (1. - smoothstep(s * .5, s * 1.3, d)) * (w / s) * (1. - smoothstep(.2, .5, px / period));
         }
+        float strand(float x, float w, float px) { float s = max(w, px * .7); return (1. - smoothstep(s * .6, s * 1.4, abs(x))) * w / s; }
         float seen(float size, float px) { return 1. - smoothstep(.2, .6, px / size); }
         // Broken stone: x = distance to the gap between two pieces, y = which piece.
         vec2 stones(vec2 p) {
@@ -52,7 +53,7 @@ export function createRuinMaterial({ erosion, overgrowth }) {
         }`)
       .replace('#include <color_fragment>', /* glsl */`#include <color_fragment>
         vec3 n = normalize(vFace), p = vRuin; vec3 dp = fwidth(p); float px = max(dp.x, max(dp.y, dp.z)), wall = 1. - smoothstep(.6, .86, abs(n.y));
-        float ao = vStone.x, core = smoothstep(.12, .8, vStone.y), tone = vStone.z, mark = 0., vary = 0.;
+        float ao = vStone.x, core = smoothstep(.12, .8, vStone.y), tone = vStone.z, mark = 0., vary = 0., louvre = 0., rosy = 0.;
         float side = step(abs(n.x), abs(n.z)), u = mix(p.z, p.x, side), v = p.y;
         if (vKind < .5) { // brick: courses of 16 cm, a bed of matting every seventh, a building lift every 7.7 m, weep holes
           float row = floor(v / .16), run = u + .19 * mod(row, 2.), bed = floor(v / 1.12);
@@ -81,7 +82,36 @@ export function createRuinMaterial({ erosion, overgrowth }) {
         } else if (vKind < 3.5) { // stair: treads catch the light, risers do not
           float s = fract(v / .2), w = clamp(dp.y / .2, .02, 1.); // steps a person could climb, a deeper one every 2.4 m
           vary = mix(.0, .32 * (smoothstep(.0, w, s) * (1. - smoothstep(.55 - w * .5, .55 + w * .5, s)) - .5), 1. - smoothstep(.35, .9, w)); mark = .06 + .22 * seam(v, 2.4, .09, px);
-        } else if (vKind > 5.5) mark = .1;
+        } else if (vKind < 6.5 && tone < .7) mark = .1;
+        else if (vKind < 6.5) { // the shaded band under a deck: long level slats before a deep ground, held by leaning fins
+          float a = floor(atan(n.x, n.z + 1e-4) / .1309 + .5) * .1309; u = p.x * cos(a) - p.z * sin(a) + v * .34;
+          float slat = abs(fract(v / .62) - .5) * 2.; louvre = max(wall, 1. - step(-.2, n.y));
+          vary = (mix(.42, smoothstep(.3 - px, .55 + px, slat), seen(.62, px)) - .42) * 1.1 + (slHash(vec2(floor(v / .62), floor(u / 7.2))) - .5) * .4 * seen(.62, px);
+          vary += .55 * (1. - smoothstep(.09, .13 + px, abs(fract(u / 2.4) - .5) * 2.4)) * seen(1.2, px); mark = .45 * seam(u, 7.2, .16, px);
+        } else { // pale slabs. Level: laid in fields, each running another way; edges: long level lines, close joints and what rain drew down them
+          float a = wall > .01 ? floor(atan(n.x, n.z + 1e-4) / .1309 + .5) * .1309 : 0.; u = mix(u, p.x * cos(a) - p.z * sin(a), wall);
+          vec3 flags = vec3(0.); float in_ = tone * 25.5, edge_ = in_, road = step(13.2, in_), field_ = (1. - road) * smoothstep(3.6 - px, 3.6 + px, in_); tone = .06;
+          if (wall < .99) { // lines that run along the edge, strip beside strip, or pale strands down the middle of a road
+            float o = abs(in_ - 19.7), strands = max(max(strand(o, .16, px), strand(o - .95, .16, px)), strand(o - 1.9, .16, px));
+            float strips = max(max(strand(in_ - .75, .06, px), strand(in_ - 2.5, .07, px)), max(strand(in_ - 3.6, .1, px), .6 * max(strand(in_ - 6.2, .06, px), strand(in_ - 9.4, .06, px))));
+            flags = vec3(mix(.5 * strips, .45 * max(strand(o - 2.9, .07, px), strand(o - 4.6, .07, px)), road), road * (.5 * strands - .05), 0.);
+          }
+          if (wall < .99 && field_ > .01 && px < 3.) {
+            vec2 field = stones(p.xz / 9. + 3.); float turn = floor(field.y * 6.) * .5236 + .2; vec2 q = mat2(cos(turn), -sin(turn), sin(turn), cos(turn)) * p.xz;
+            float lane = floor(q.x / 1.25), run = q.y + 2.1 * slHash(vec2(lane, field.y * 31.)), stone = slHash(vec2(lane, floor(run / 3.7 + .5) + field.y * 57.));
+            flags.x = max(flags.x, field_ * max(.34 * (1. - smoothstep(.004, .008 + px * .12, field.x)) * seen(4., px), .42 * max(seam(q.x + .625, 1.25, .045, px), seam(run, 3.7, .045, px))));
+            flags.y += field_ * ((field.y - .5) * .15 * seen(9., px) + (stone - .5) * .34 * seen(1.25, px)); flags.z = field_ * smoothstep(.62, .95, stone) * seen(1.25, px) + .35 * smoothstep(.6, .9, field.y);
+            if (px < .05) flags.x = max(flags.x, .12 * seam(q.x, .3125, .012, px)); // fine grooves within a slab
+          }
+          vec3 edge = vec3(max(.0, .22 * seam(u + .9 * slHash(vec2(floor(v / .83), 2.)), 3.1, .035, px)), (slHash(vec2(floor(v / .83), floor((u + .9 * slHash(vec2(floor(v / .83), 2.))) / 3.1 + .5))) - .5) * .14 * seen(.83, px), 0.);
+          { // laid up of strips, one a little behind the other: a shadow under each, light on the lip of the next
+            float gaps = max(max(strand(edge_ - .42, .1, px), strand(edge_ - .96, .13, px)), strand(edge_ - 1.46, .1, px)), lips = max(max(strand(edge_ - .06, .1, px), strand(edge_ - .6, .08, px)), max(strand(edge_ - 1.14, .08, px), strand(edge_ - 1.62, .08, px)));
+            edge.x = max(edge.x, .62 * gaps); edge.y += .2 * lips - .05 * (step(.42, edge_) + step(.96, edge_) + step(1.46, edge_)); pressed -= wall * .012 * gaps * (1. - smoothstep(.02, .08, px));
+          }
+          edge.y += (slNoise(vec2(u * .9, v * .07)) - .5) * .3 * seen(1.1, px) + (px < .3 ? (slNoise(vec2(u * 3.4, v * .13)) - .5) * .22 * seen(.3, px) : 0.);
+          vec3 laid = mix(flags, edge, wall); mark = laid.x; vary = laid.y;
+          rosy = laid.z * .42 + .3 * smoothstep(.45, .8, slFbm(p.xz * .03 + p.y * .05 + 5.));
+        }
         float raw = max(core, step(4.5, vKind) * step(vKind, 5.5));
         if (raw > .01 && px < 1.32) { // the inside of a wall: packed rubble, bedded in rough layers
           // Blend the drawings of the two planes, never their coordinates: those would fold into a maze.
@@ -105,6 +135,8 @@ export function createRuinMaterial({ erosion, overgrowth }) {
         vec3 deep = diffuseColor.rgb * vec3(.7, .69, .76), bare = diffuseColor.rgb * vec3(.82, .74, .71) * .94;
         vec3 body = mix(diffuseColor.rgb, deep, tone);
         body = mix(body, bare, raw * .8);
+        body *= 1. + .1 * step(6.5, vKind) * (1. - raw); // the palest stone of all
+        body = mix(body, body * vec3(1.02, .84, .8), rosy * (1. - raw)); body = mix(body, ${glslVec3(C('#41577f'))}, louvre * .86 * (1. - raw));
         // Long weather: rain draws dark tongues down the walls, dust pales whatever lies level.
         float patchy = slFbm(p.xz * .045 + p.y * .021), tongue = slNoise(vec2(u * .42, v * .035)) * slNoise(vec2(u * 1.3 + 9., v * .06));
         body *= 1. - uWorn * wall * .32 * smoothstep(.18, .7, tongue);

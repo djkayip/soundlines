@@ -4,21 +4,24 @@ import { breakDown, fateOf, gather, holesOf } from './decay.js';
 import { cluster } from './forms/cluster.js';
 import { FOOT, inverted } from './forms/inverted.js';
 import { shell } from './forms/shell.js';
+import { sweep } from './forms/sweep.js';
 import { Field, KIND, plinth } from './solids.js';
 
 /*
  * From a genome to a mesh. Plain data in, typed arrays out: runs in a worker or inline.
  */
 
-export const STYLES = ['inverted', 'cluster', 'shell'];
-const FORMS = { inverted: [inverted, KIND.brick], cluster: [cluster, KIND.panel], shell: [shell, KIND.tile] };
+export const STYLES = ['inverted', 'cluster', 'shell', 'sweep'];
+/** Those added after the world stood: they take the places of some ruins and leave all others as they were (RuinPlan). */
+export const LATER = ['sweep'];
+const FORMS = { inverted: [inverted, KIND.brick], cluster: [cluster, KIND.panel], shell: [shell, KIND.tile], sweep: [sweep, KIND.deck] };
 const FRESH = { collapse: 0, erosion: 0, burial: 0, overgrowth: 0 };
 
 /** The numbers one ruin is grown from. Decay is not among them: it never changes the design. */
 export function ruinGenome(site, ruinSeed, salt, style) {
   const seed = hashSeed(ruinSeed, site.id, salt, style), rng = new RNG(seed), a = rng.range(0, Math.PI * 2);
   return {
-    seed, style, L: site.length, W: site.width, H: site.height * { inverted: 1.12, cluster: 1.22, shell: 1 }[style],
+    seed, style, L: site.length, W: site.width, H: site.height * { inverted: 1.12, cluster: 1.22, shell: 1, sweep: 0.8 }[style],
     hand: rng.sign(), weak: [Math.cos(a), Math.sin(a)], tilt: rng.range(0.02, 0.09), lean: rng.next() * Math.PI * 2,
     deep: 60, outline: site.outline, shade: rng.range(-1, 1),
   };
@@ -27,7 +30,7 @@ export function ruinGenome(site, ruinSeed, salt, style) {
 /** How well a style suits a site: tall for its plan, broad and heavy, or long and low. */
 export function suits(site, style) {
   const slim = site.width / site.length;
-  return { inverted: 0.55 + 0.7 * (1 - site.tower) * Math.min(1, slim * 1.7), cluster: 0.45 + 0.9 * site.tower, shell: 0.6 + 0.4 * (1 - slim) }[style];
+  return { inverted: 0.55 + 0.7 * (1 - site.tower) * Math.min(1, slim * 1.7), cluster: 0.45 + 0.9 * site.tower, shell: 0.6 + 0.4 * (1 - slim), sweep: 0.35 + 0.95 * (1 - site.tower) * Math.min(1, site.length / 150) * Math.min(1, slim * 1.5) }[style];
 }
 
 /** The mass as a field, before any mesh: `lay` describes the ground it stands on. */
@@ -38,10 +41,10 @@ export function assemble(genome, decay = FRESH, lay = null, voxel = 1.5) {
   form(f, g, rng, fateOf(g, decay), holesOf(g, decay));
   // A low platform keeps the outline of the real building.
   const ring = g.outline.map(([u, v]) => [u * g.L, v * g.W]);
-  f.add(plinth(ring, 0, 2.6, 0.22), { tone: 0.3 });
+  if (g.style !== 'sweep') f.add(plinth(ring, 0, 2.6, 0.22), { tone: 0.3 });
   f.grow([[-g.L * 0.5 - 2, 0, -g.W * 0.5 - 2], [g.L * 0.5 + 2, 3, g.W * 0.5 + 2]]);
   breakDown(f, g, decay);
-  f.weather(decay.erosion, { inverted: 0.5, cluster: 0.35, shell: 0 }[g.style]);
+  f.weather(decay.erosion, { inverted: 0.5, cluster: 0.35, shell: 0, sweep: 0.08 }[g.style]);
   if (lay) gather(f, g, decay, new RNG(g.seed ^ 0x7e11), { ...lay, edge: edgeOf(g) });
   return f;
 }
@@ -132,13 +135,14 @@ function touch(cells, tris, lie) {
  * costliest part, for all vertices or only for those that will be drawn.
  */
 function finish(f, cells, tris) {
-  const n = tris.length / 3, face = new Float32Array(n * 3), kinds = new Uint8Array(n), around = new Map(), paint = {}, near = bricks(f);
+  const n = tris.length / 3, face = new Float32Array(n * 3), kinds = new Uint8Array(n), tones = new Float32Array(n), makers = new Array(n), around = new Map(), paint = {}, near = bricks(f);
   const earth = cells.map(({ p }) => f.paint(p[0], p[1], p[2], near(p), paint).earth);
   for (let t = 0; t < n; t++) {
     const [a, b, c] = [0, 1, 2].map((k) => cells[tris[t * 3 + k]].p), ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
     face[t * 3] = uy * vz - uz * vy; face[t * 3 + 1] = uz * vx - ux * vz; face[t * 3 + 2] = ux * vy - uy * vx; // length = twice the area
     const m = [0, 1, 2].map((i) => (a[i] + b[i] + c[i]) / 3);
     kinds[t] = Math.min(earth[tris[t * 3]], earth[tris[t * 3 + 1]], earth[tris[t * 3 + 2]]) > 0.8 ? KIND.earth : f.paint(m[0], m[1], m[2], near(m), paint).kind;
+    tones[t] = paint.tone; makers[t] = kinds[t] === KIND.earth ? null : paint.by; // whose lines run over it
     for (let k = 0; k < 3; k++) { const v = tris[t * 3 + k]; around.has(v) ? around.get(v).push(t) : around.set(v, [t]); }
   }
   const position = [], normal = [], owner = [], index = new Uint32Array(tris.length), CREASE = 0.8;
@@ -147,28 +151,28 @@ function finish(f, cells, tris) {
     for (const t of list) {
       const l = Math.hypot(face[t * 3], face[t * 3 + 1], face[t * 3 + 2]) || 1e-9, u = [face[t * 3] / l, face[t * 3 + 1] / l, face[t * 3 + 2] / l];
       let home = null, best = CREASE;
-      for (const o of groups) { if (o.kind !== kinds[t]) continue; const d = (o.n[0] * u[0] + o.n[1] * u[1] + o.n[2] * u[2]) / (Math.hypot(...o.n) || 1); if (d > best) { best = d; home = o; } }
-      if (!home) groups.push((home = { kind: kinds[t], n: [0, 0, 0], tris: [] }));
+      for (const o of groups) { if (o.kind !== kinds[t] || o.by !== makers[t]) continue; const d = (o.n[0] * u[0] + o.n[1] * u[1] + o.n[2] * u[2]) / (Math.hypot(...o.n) || 1); if (d > best) { best = d; home = o; } }
+      if (!home) groups.push((home = { kind: kinds[t], by: makers[t], n: [0, 0, 0], tris: [] }));
       for (let i = 0; i < 3; i++) home.n[i] += u[i] * l;
       home.tris.push(t);
     }
     for (const o of groups) {
       const l = Math.hypot(...o.n) || 1, q = o.n.map((c) => c / l), id = position.length / 3;
       position.push(...p); normal.push(...q.map((c) => Math.round(c * 127)), 0);
-      owner.push([p, q, o.kind * 32 + Math.round(earth[v] * 31)]);
+      owner.push([p, q, o.kind * 32 + Math.round(earth[v] * 31), o.by ? o.by.tone(...p, q[1]) : o.kind === KIND.rib ? tones[o.tris[0]] : -1]); // what lies deep under an edge keeps its own tone up to that edge
       for (const t of o.tris) for (let k = 0; k < 3; k++) if (tris[t * 3 + k] === v) index[t * 3 + k] = id;
     }
   }
   const shade = (used = owner.keys()) => {
     const stone = [];
     for (const id of used) {
-      const [p, q, kind] = owner[id]; let dark = 0, weight = 0;
+      const [p, q, kind, own] = owner[id]; let dark = 0, weight = 0;
       for (const [r, w] of [[1.6, 0.8], [4.2, 1], [8.5, 1.1], [15, 0.9]]) {
         const e = [p[0] + q[0] * r, p[1] + q[1] * r, p[2] + q[2] * r];
         dark += w * Math.min(1, Math.max(0, 1 - f.at(e[0], e[1], e[2], near(e)) / (r * 0.92))); weight += w;
       }
       const m = f.paint(p[0] - q[0] * 0.05, p[1] - q[1] * 0.05, p[2] - q[2] * 0.05, near(p), paint);
-      stone.push(Math.round(255 * Math.max(0, 1 - (dark / weight) * 1.08)), Math.round(255 * m.core), kind, Math.round(255 * Math.min(1, Math.max(0, m.tone))));
+      stone.push(Math.round(255 * Math.max(0, 1 - (dark / weight) * 1.08)), Math.round(255 * m.core), kind, Math.round(255 * Math.min(1, Math.max(0, own < 0 ? m.tone : own))));
     }
     return new Uint8Array(stone);
   };

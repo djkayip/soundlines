@@ -47,14 +47,14 @@ export function breakDown(f, g, decay) {
   const { collapse: c } = decay, { style, H, L, seed } = g;
   if (c < 0.03) return;
   const weak = weakness(g), o = (seed % 211) * 0.37, q = style === 'inverted' ? 2.6 : style === 'cluster' ? 4.2 : 1.2, wide = Math.max(24, H * (style === 'cluster' ? 0.6 : 0.42));
-  const depth = { inverted: 0.85, cluster: 0.95, shell: 0.5 }[style], crown = style === 'shell' ? 1.12 : 1.14;
+  const depth = { inverted: 0.85, cluster: 0.95, shell: 0.5, sweep: 0.56 }[style], thin = style === 'shell' || style === 'sweep', crown = style === 'shell' ? 1.12 : style === 'sweep' ? 1.2 : 1.14;
   const line = (x, z) => {
     const n = noise3(x / wide + o, 0.5, z / wide) * 0.68 + noise3(x / (wide * 0.36), 4.5, z / (wide * 0.36) + o) * 0.32;
     return H * (crown - depth * c * (0.26 + 0.84 * weak(x, z)) + (n - 0.5) * c * (style === 'inverted' ? 0.62 : 0.52));
   };
   f.cut((x, y, z) => {
     const l = line(x, z);
-    if (style === 'shell') return (l - y) / 2.4; // a thin skin tears, it does not shed courses
+    if (thin) return (l - y) / 2.4; // a thin skin tears, it does not shed courses
     const far = Math.abs(y - l) - q;
     if (far > 5) return (y > l ? -far : far) / 3.6;
     // Near the break, bricks and panels come away whole: jitter by block, then snap to courses.
@@ -74,7 +74,7 @@ export function breakDown(f, g, decay) {
  */
 export function gather(f, g, decay, rng, { lie, room, edge }) {
   const { collapse: c, burial: b, erosion: e } = decay, { H, L, W, style, seed } = g, weak = weakness(g), o = (seed % 173) * 0.41;
-  const heap = c * H * { inverted: 0.2, cluster: 0.27, shell: 0.17 }[style] + e * 1.6;
+  const heap = c * H * { inverted: 0.2, cluster: 0.27, shell: 0.17, sweep: 0.075 }[style] + e * 1.6;
   // Drifts bank against the weather side and flow out into the valley floor.
   const drift = (x, z) => (b > 0.02 ? Math.min(b * H * 0.2 * (0.25 + 1.3 * noise3(x / 34 + 8, 3.5, z / 34 + o)) * (1.1 - 0.6 * weak(x, z)) - Math.max(0, edge(x, z)) * 0.36, room(x, z) * 0.45) : 0) - 1;
   if (heap > 1) {

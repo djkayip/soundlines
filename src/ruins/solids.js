@@ -100,7 +100,7 @@ export function corners(P) {
 }
 
 /** Kinds of surface, told to the shader per triangle. */
-export const KIND = { brick: 0, panel: 1, tile: 2, stair: 3, earth: 4, rubble: 5, rib: 6 };
+export const KIND = { brick: 0, panel: 1, tile: 2, stair: 3, earth: 4, rubble: 5, rib: 6, deck: 7 };
 
 const BIG = 1e6;
 
@@ -198,7 +198,7 @@ export class Field {
       if (o.kind === KIND.earth) { earth = Math.min(1, Math.max(0, 0.5 + (d - o.dist(x, y, z)) / 12)); continue; }
       if (o.add) { const v = o.dist(x, y, z, d); if (v < d) { d = v; op = o; scar = 0; } } else { const v = o.dist(x, y, z, -d); if (-v > d) { d = -v; op = o; } }
     }
-    out.earth = earth; out.kind = op?.kind ?? this.kind; out.tone = op ? (typeof op.tone === 'function' ? op.tone(x, y, z) : op.tone) : 0; out.core = Math.max(op?.core ?? 0, scar);
+    out.earth = earth; out.by = typeof op?.tone === 'function' ? op : null; out.kind = op?.kind ?? this.kind; out.tone = op ? (typeof op.tone === 'function' ? op.tone(x, y, z) : op.tone) : 0; out.core = Math.max(op?.core ?? 0, scar);
     return out;
   }
 }

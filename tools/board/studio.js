@@ -10,6 +10,9 @@ import { Forest } from '../../src/flora/Forest.js';
 import { MeshBuilder } from '../../src/flora/MeshBuilder.js';
 import { TreeGenome } from '../../src/flora/TreeGenome.js';
 import { createSpecies } from '../../src/flora/species/index.js';
+import { Ruins, whole } from '../../src/ruins/Ruins.js';
+import { DECAY, settling } from '../../src/ruins/decay.js';
+import { ruinGenome, sculpt } from '../../src/ruins/sculpt.js';
 import { Weather } from '../../src/weather/Weather.js';
 import { PostFX } from '../../src/post/PostFX.js';
 
@@ -46,18 +49,30 @@ function cut({ species: id, genes, seed, stage, way, height, radius, traits }) {
   return cuts.get(key);
 }
 
+/** Ruins on level ground, cut as near the visitor: `{ site, style, seed, salt, decay, x, z, yaw, full }`. All in one picture share the decay of the first for their surface. */
+function stand(ruins) {
+  const even = (v) => ({ x0: -300, z0: -300, step: 25, nx: 25, nz: 25, data: new Float32Array(625).fill(v) }), meshes = [], list = ruins.map(({ site, style, seed = 1, salt = 0, decay, x = 0, z = 0, yaw = 0, full = true }) => {
+    const d = { ...DECAY, ...decay }, genome = ruinGenome(site, seed, salt, style), { sink, tilt } = settling(genome, d), axis = new THREE.Vector3(Math.cos(genome.lean), 0, Math.sin(genome.lean));
+    const job = { genome, decay: d, ground: even(sink), room: even(300), voxel: 2.2, tolerance: 0.2, steps: [1.5, 2.2, 4.5, 9] }; meshes.push(sculpt(full ? whole(job) : job));
+    return { style, seed: genome.seed, shade: 0, tall: genome.H, x, z, reach: genome.L / 2, ground: 0, matrix: new THREE.Matrix4().makeRotationY(yaw).multiply(new THREE.Matrix4().makeRotationAxis(axis, tilt)).setPosition(x, -sink, z).toArray() };
+  });
+  const group = new Ruins({ nx: 1, nz: 1, region: {} }, { list, stats: {} }, [], meshes, null, { ...DECAY, ...ruins[0].decay }), free = group.dispose.bind(group);
+  group.dispose = () => { free(); group.triangles = 0; }; group.triangles = meshes.map((m) => m.levels[0].count / 3);
+  return group;
+}
+
 /**
  * @param {object} o
  * @param {{made:object, x?:number, z?:number, yaw?:number, sx?:number, sy?:number, row:number[], light?:number[]}[]} o.trees  `row`: a tree's data as the census gives it
  * @param {{x?:number, y:number, z?:number, high:number, from?:number, up?:number}} o.view  middle of the picture, metres from its foot to its top, heading and pitch of the eye in degrees
  */
-async function shoot({ trees, view, hour = 11, time = 20, width, height, ground = '#f1e6e6', shade = 1, keep = null }) {
+async function shoot({ trees = [], ruins = null, view, hour = 11, time = 20, width, height, ground = '#f1e6e6', shade = 1, keep = null }) {
   const forms = [], list = trees.map(({ made, x = 0, z = 0, yaw = 0, y: y0 = 0, sx = 1, sy = sx, light = [0, 0, 0], row }) => {
     const f = cut(made), form = forms.includes(f) ? forms.indexOf(f) : forms.push(f) - 1, tall = f.top * sy;
     return { form, layer: made.species, species: { id: made.species }, stage: made.stage, height: tall, phase: row[20], period: row[21], light, position: [x, y0, z], sphere: [x, tall / 2, z, Math.hypot(f.radius * sx, tall / 2) * 1.4 + 1],
       matrix: new THREE.Matrix4().compose(new THREE.Vector3(x, y0, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw), new THREE.Vector3(sx, sy, sx)).toArray() };
   });
-  const forest = new Forest({ forms, data: Float32Array.from(trees.flatMap((t) => [...t.row])), list }); scene.add(forest);
+  const forest = ruins ? stand(ruins) : new Forest({ forms, data: Float32Array.from(trees.flatMap((t) => [...t.row])), list }); scene.add(forest);
   const { x = 0, y, z = 0, high, from = 25, up = 8 } = view, a = (from * Math.PI) / 180, e = (up * Math.PI) / 180, away = high / 2 / Math.tan((camera.fov * Math.PI) / 360), wide = (high * width) / height;
   camera.aspect = width / height; camera.near = away * 0.2; camera.far = away * 4; camera.updateProjectionMatrix();
   camera.position.set(x + Math.sin(a) * Math.cos(e) * away, y + Math.sin(e) * away, z + Math.cos(a) * Math.cos(e) * away); camera.lookAt(x, y, z); camera.updateMatrixWorld();
@@ -67,7 +82,7 @@ async function shoot({ trees, view, hour = 11, time = 20, width, height, ground 
   sun.target.position.set(x, y * 0.6, z); sun.position.copy(sun.target.position).addScaledVector(cycle.lightDir, reach); Object.assign(sun.shadow.camera, { left: -half, right: half, top: half, bottom: -half, near: reach * 0.05, far: reach * 2 }); sun.shadow.camera.updateProjectionMatrix();
   sun.shadow.normalBias = ((half * 2) / quality.shadowMap) * 2.4; sun.updateMatrixWorld(); sun.target.updateMatrixWorld();
   for (const m of [under, floor, pool]) { m.scale.set(high * 60, 1, high * 60); m.position.set(x, m === under ? 0 : high * 0.0004, z); m.updateMatrixWorld(); } floor.material.opacity = 0.34 * shade; pool.visible = shared.uGlow.value > 0.01;
-  glow.setPools(forest.pools()); ambience.map = null; ambience.update(renderer, hour); scene.environmentRotation.set(0, 0, 0);
+  glow.setPools(forest.pools?.() ?? []); ambience.map = null; ambience.update(renderer, hour); scene.environmentRotation.set(0, 0, 0);
   const shots = [];
   for (const t of keep ?? [time]) {
     shared.uTime.value = t;

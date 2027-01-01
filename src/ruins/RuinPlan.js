@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { RNG, hashSeed } from '../core/prng.js';
 import { CELL, RUINS } from '../config.js';
 import { settling } from './decay.js';
-import { STYLES, assemble, ruinGenome, stance, suits } from './sculpt.js';
+import { LATER, STYLES, assemble, ruinGenome, stance, suits } from './sculpt.js';
 import { selectSites } from './siteSelection.js';
 
 const LINE_MARGIN = 16;     // ground-level clearance from roads, rail and streams
@@ -87,7 +87,9 @@ export class RuinPlan extends Occupied {
     Object.assign(this, { threshold, seed, style, decay });
     this.sockets = [];
     const { sites, limit, stats } = selectSites(buildings, field, { threshold, seed });
-    this.list = []; this.tally = Object.fromEntries(STYLES.map((s) => [s, 0]));
+    this.list = [];
+    // Two counts of what stands, for two choices at every site: among the first styles only, and among all of them.
+    this.first = Object.fromEntries(STYLES.filter((s) => !LATER.includes(s)).map((s) => [s, 0])); this.all = Object.fromEntries(STYLES.map((s) => [s, 0]));
     for (const site of sites) {
       if (this.list.length >= limit) break;
       this.#place(site);
@@ -113,28 +115,45 @@ export class RuinPlan extends Occupied {
     const reach = Math.hypot(site.length, site.width) * 0.42;
     const crowded = (x, z) => this.list.some((o) => Math.hypot(o.x - x, o.z - z) < reach + o.reach + RUINS.gap);
     if (crowded(site.x, site.z)) return;
-    const rng = new RNG(hashSeed(this.seed, site.id, 'style'));
+    const rng = new RNG(hashSeed(this.seed, site.id, 'style')), fancy = Object.fromEntries(STYLES.map((s) => [s, suits(site, s) * rng.range(0.7, 1.3)]));
     // The style that suits the site best, held back a little by how often it already stands.
-    const order = STYLES.map((s) => [s, (suits(site, s) * rng.range(0.7, 1.3)) / (1 + 0.3 * (this.tally[s] - Math.min(...Object.values(this.tally))))]).sort((a, b) => b[1] - a[1]).map((s) => s[0]);
-    const styles = this.style === 'mixed' ? order : [this.style], designs = new Map();
+    const order = (tally) => { const least = Math.min(...Object.values(tally)); return Object.keys(tally).map((s) => [s, fancy[s] / (1 + 0.3 * (tally[s] - least))]).sort((a, b) => b[1] - a[1]).map((s) => s[0]); };
+    const designs = new Map();
     for (const [x, z] of this.#spots(site)) {
       if (crowded(x, z)) continue;
       const ground = this.#level(site, x, z);
-      for (const style of styles) for (let salt = 0; salt < ATTEMPTS * (styles.length > 1 ? 1 : 3); salt++) {
-        const key = style + salt;
-        if (!designs.has(key)) { const genome = ruinGenome(site, this.seed, salt, style); designs.set(key, { genome, feet: stance(assemble(genome), [3, 11, 19]) }); }
-        const { genome, feet } = designs.get(key);
-        // Facing the other way often clears a line that the first heading blocks.
-        const yaw = [site.yaw, site.yaw + Math.PI].find((a) => this.#clear(feet, x, ground, z, a));
-        if (yaw === undefined) continue;
-        const { sink, tilt } = settling(genome, this.decay), axis = new THREE.Vector3(Math.cos(genome.lean), 0, Math.sin(genome.lean));
-        const matrix = new THREE.Matrix4().makeRotationY(yaw).multiply(new THREE.Matrix4().makeRotationAxis(axis, tilt)).setPosition(x, ground - sink, z);
-        this.list.push({ site, genome, x, z, yaw, reach, ground, matrix });
-        this.tally[style]++;
-        return;
-      }
+      const fit = (styles) => {
+        for (const style of styles) for (let salt = 0; salt < ATTEMPTS * (styles.length > 1 ? 1 : 3); salt++) {
+          const key = style + salt;
+          if (!designs.has(key)) { const genome = ruinGenome(site, this.seed, salt, style); designs.set(key, { genome, feet: stance(assemble(genome), [3, 11, 19]) }); }
+          const { genome, feet } = designs.get(key);
+          // Facing the other way often clears a line that the first heading blocks.
+          const yaw = [site.yaw, site.yaw + Math.PI].find((a) => this.#clear(feet, x, ground, z, a));
+          if (yaw !== undefined) return { genome, yaw };
+        }
+      };
+      const found = this.style === 'mixed' ? this.#settled(fit, order) : fit([this.style]);
+      if (found) this.#stand(site, found, x, z, reach, ground);
       return; // one clear spot is enough; if no form fits there, leave the valley open
     }
+  }
+
+  /**
+   * A style added later takes the places of some that stood before and leaves every other ruin as it was. So the first
+   * styles are dealt out as if it did not exist, and it stands where it is chosen once it may compete.
+   */
+  #settled(fit, order) {
+    const before = fit(order(this.first));
+    if (!before) return undefined;
+    const now = fit(order(this.all));
+    this.first[before.genome.style]++; this.all[now.genome.style]++;
+    return LATER.includes(now.genome.style) ? now : before;
+  }
+
+  #stand(site, { genome, yaw }, x, z, reach, ground) {
+    const { sink, tilt } = settling(genome, this.decay), axis = new THREE.Vector3(Math.cos(genome.lean), 0, Math.sin(genome.lean));
+    const matrix = new THREE.Matrix4().makeRotationY(yaw).multiply(new THREE.Matrix4().makeRotationAxis(axis, tilt)).setPosition(x, ground - sink, z);
+    this.list.push({ site, genome, x, z, yaw, reach, ground, matrix });
   }
 
   /** Everything the sculptor needs, as plain data: the genome, the decay and the lie of the land in the ruin's own frame. */
