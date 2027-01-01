@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RNG, hashSeed } from '../core/prng.js';
-import { CELL, RUINS } from '../config.js';
+import { CELL, RUINS, SUN_DIR } from '../config.js';
 import { AGES, aged, settling } from './decay.js';
 import { LATER, STYLES, assemble, ruinGenome, stance, suits } from './sculpt.js';
 import { selectSites } from './siteSelection.js';
@@ -124,12 +124,13 @@ export class RuinPlan extends Occupied {
       const ground = this.#level(site, x, z);
       const fit = (styles) => {
         for (const style of styles) for (let salt = 0; salt < ATTEMPTS * (styles.length > 1 ? 1 : 3); salt++) {
-          const key = style + salt;
-          if (!designs.has(key)) { const genome = ruinGenome(site, this.seed, salt, style); designs.set(key, { genome, feet: stance(assemble(genome), [3, 11, 19]) }); }
-          const { genome, feet } = designs.get(key);
           // Facing the other way often clears a line that the first heading blocks.
-          const yaw = [site.yaw, site.yaw + Math.PI].find((a) => this.#clear(feet, x, ground, z, a));
-          if (yaw !== undefined) return { genome, yaw };
+          for (const turn of [0, Math.PI]) {
+            const yaw = site.yaw + turn, lit = style === 'cluster', key = style + salt + (lit ? turn : ''); // a tower is planned by where the sun stands, so it is another one when turned
+            if (!designs.has(key)) { const genome = ruinGenome(site, this.seed, salt, style); if (lit) genome.sun = Math.atan2(SUN_DIR[2], SUN_DIR[0]) + yaw; designs.set(key, { genome, feet: stance(assemble(genome), [3, 11, 19]) }); }
+            const { genome, feet } = designs.get(key);
+            if (this.#clear(feet, x, ground, z, yaw)) return { genome, yaw };
+          }
         }
       };
       const found = this.style === 'mixed' ? this.#settled(fit, order) : fit([this.style]);

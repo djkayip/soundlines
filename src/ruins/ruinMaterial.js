@@ -78,6 +78,42 @@ export function createRuinMaterial() {
             pressed = (1. - smoothstep(.003, .012, px)) * .005 * smoothstep(.72, 1., edge);
             if (px < .02) { float fibre = slNoise(vec2(over * 60., along * 1.6 + which * 40.)) - .5; vary += fibre * .2 * seen(.03, px); pressed += fibre * .0022 * seen(.03, px); }
           }
+          float storey = v / 5.6, floor_ = floor(storey), up_ = (storey - floor_) * 5.6, screen = smoothstep(.96, .98, tone), slats = smoothstep(.6, .64, tone) * (1. - smoothstep(.76, .8, tone)); // every floor of these towers lies on one grid (cluster.js)
+          if (screen > .01) { // a window: upright mullions, two rails before it, panes that take a little of the sky, and here and there none left
+            float pane = floor(u / 1.5), in_ = abs(u / 1.5 - pane - .5) * 1.5, part = step(3.1, up_), h1 = slHash(vec2(pane, floor_ * 2. + part + 3.)), gone = step(.8, h1) * seen(1.5, px);
+            float bars = max(strand(.75 - in_, .13, px), strand(up_ - 3.1, .08, px)), rails = max(strand(up_ - 1.75, .07, px), strand(up_ - 2.1, .07, px)), slab = 1. - smoothstep(.3, .32 + px, min(up_, 5.6 - up_));
+            float lit = max(max(bars, slab), rails * .9) * screen, room_ = screen * wall * (1. - lit), sky_ = smoothstep(.4, 5., up_ + 1.4 * (slNoise(vec2(u * .11 + v * .2, floor_ * 3.)) - .5));
+            louvre = mix(.9, .3, gone) * room_; mark = mix(mark, mix(.5 - .34 * sky_ + .12 * (h1 - .4) * seen(1.5, px), .84, gone), room_); vary *= 1. - .8 * screen; tone = mix(tone, .1, screen);
+            pressed = (1. - smoothstep(.02, .1, px)) * .03 * lit;
+          } else if (slats > .01) { // louvres: level blades, a dark gap under each, held by a few uprights
+            float b = fract(v / .56), blade = smoothstep(.36 - px, .4 + px, b) * (1. - smoothstep(.97, 1., b)), hold = strand(abs(fract(u / 4.8) - .5) * 4.8, .1, px);
+            mark = mix(mark, mix(.58, mix(.78, .06, max(blade, hold)), seen(.56, px)), slats * wall); vary *= .4; tone = .3; pressed = .03 * blade * (1. - smoothstep(.02, .1, px));
+          } else if (tone < .05) { // the edge of a floor, a smooth level band: a groove near each rim, a wide joint seldom
+            float at = up_ - 5.6 * step(2.8, up_), groove = max(strand(at + .72, .07, px), max(strand(at - .62, .07, px), strand(at - .8, .05, px)));
+            mark = max(.34 * seam(u, 5.4, .04, px), .55 * groove) * wall; vary = vary * .55 + .1 * strand(at + .6, .1, px) * wall; pressed = -.014 * groove * (1. - smoothstep(.02, .08, px));
+          } else if (tone > .25 && tone < .5) { // closed walls: large plates, set like bricks, no two of one shade
+            float row = floor(v / 1.4), run = u / 6.3 + .37 * mod(row, 3.), plate = slHash(vec2(row, floor(run)));
+            vec2 joint = vec2(seam(v + .7, 1.4, .05, px), seam((run + .5) * 6.3, 6.3, .05, px)); mark = .62 * max(joint.x, joint.y) * wall; vary = vary * .5 + (plate - .5) * .24 * seen(1.4, px) * wall;
+            pressed = -.012 * max(joint.x, joint.y) * (1. - smoothstep(.02, .08, px));
+          } else if (tone < .25) {
+            // The edge of each floor shows in the wall: a shadow gap over a narrow band.
+            mark = max(mark, wall * max(.5 * strand(up_ - .08, .12, px), .24 * strand(up_ - .74, .05, px)));
+            if (px < .5 && wall > .9) { // narrow slits for the small rooms behind, in groups, no two gaps alike
+              vec2 cell = vec2(floor(u / 13.2), floor_); float h1 = slHash(cell * 1.3 + 5.), h2 = slHash(cell + 17.), in_ = u - cell.x * 13.2, slot = floor(in_ / 1.1), h3 = slHash(vec2(slot + cell.x * 12., floor_));
+              float there = step(.45, h1) * step(1. + 5. * h2, slot) * step(slot, 4. + 7. * h2) * step(.16, h3), wide = .13 + .2 * fract(h3 * 7.3), at = abs(in_ - (slot + .5) * 1.1), high = h2 > .5 ? 1.9 : 3.7;
+              float open = (1. - smoothstep(wide, wide + px, at)) * smoothstep(1.35 - px, 1.35, up_) * (1. - smoothstep(high, high + px, up_)) * there * seen(.8, px);
+              mark = mix(mark, .8, open); vary = mix(vary, .12, there * seen(.5, px) * (1. - smoothstep(.0, .05 + px, abs(up_ - 1.28) - .05)) * (1. - smoothstep(wide + .1, wide + .1 + px, at)));
+            }
+            if (px < .06) { vec2 tie = abs(vec2(fract(u / 1.8) - .5, fract(v / 1.4 + .5) - .5)) * vec2(1.8, 1.4); mark = max(mark, wall * .5 * (1. - smoothstep(.022, .026 + px, length(tie))) * seen(.05, px * .5)); } // where the shuttering was tied
+          }
+          if (wall < .5) {
+            vec2 g2 = abs(fract(p.xz / 1.8) - .5) * 1.8;
+            if (n.y > 0.) mark = .2 * max(seam(p.x, 1.2, .03, px), seam(p.z, 2.4, .03, px)); // terraces laid with slabs
+            else if (tone > .25 && tone < .5 || tone < .05) { // plates on the soffits too, with long slots between them
+              float lane = floor(p.x / 2.7), run = p.z / 8.1 + .5 * mod(lane, 2.), in_ = abs(fract(run) - .5) * 8.1, slot = (1. - smoothstep(.13, .15 + px, abs(p.x / 2.7 - lane - .5) * 2.7)) * (1. - smoothstep(2.2, 2.2 + px, in_)) * step(.35, slHash(vec2(lane, floor(run))));
+              mark = max(.3 * max(seam(p.x, 2.7, .035, px), seam(p.z, 4.05, .035, px)), .8 * slot * seen(.5, px)); vary *= .5;
+            } else { float rib = 1. - smoothstep(.16, .18 + px, .9 - max(g2.x, g2.y)); mark = mix(mark, mix(.42, .0, rib), seen(1.8, px)); vary += .1 * rib * seen(1.8, px); } // floors seen from below: a grid of ribs
+          }
         } else if (vKind < 2.5) { // a skin of tiles between flowing lines
           float a = p.x * .82 + p.z * .57 + p.y * .3, b = p.y * 1.04 - p.x * .18 + p.z * .16, row = floor(b / .6);
           mark = max(.22 * max(seam(b, .6, .02, px), seam(a + row * .43, 1.2, .02, px)), .15 * seam(b, 4.8, .08, px));
@@ -124,7 +160,7 @@ export function createRuinMaterial() {
         } else { mark *= 1. - raw; vary *= 1. - raw; }
 
         // Here and there a doorway a person could walk through, 1.1 m wide and 2.3 m high, under a pale lintel.
-        if (vKind < 1.5 && wall > .9 && raw < .5 && px < .66) {
+        if (vKind < .5 && wall > .9 && raw < .5 && px < .66) {
           vec2 cell = vec2(floor(u / 9.6), floor(v / 7.7)), at = vec2(u, v) - (cell + vec2(.3 + .4 * slHash(cell + 4.), 0.)) * vec2(9.6, 7.7);
           float there = step(.74, slHash(cell * 1.7 + 2.)) * seen(1.1, px), arch = 1.75 + sqrt(max(0., .3 - at.x * at.x));
           float open = (1. - smoothstep(.55, .55 + px, abs(at.x))) * smoothstep(.1 - px, .1, at.y) * (1. - smoothstep(arch, arch + px, at.y));

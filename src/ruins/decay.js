@@ -109,7 +109,7 @@ export function gather(f, g, decay, rng, { lie, room, edge }) {
       const body = block(F, [-p, rake[1]], [p, rake[0]], [-q, 0.1], [q, -0.08], [-s, 0, rake[0]], [s, 0, rake[1]]);
       if (i <= hollow && c > 0.3) { // a chamber that came down in one piece
         const k = g.thin; f.solid(block(F, -p * 1.3, [p * 1.3, 0.3], -q * 1.5, q * 1.5, -s, s), { tone: 0.2, kind: KIND.panel });
-        f.void(block(F, -p * 0.4, p * 9, -q * 1.5 + k, q * 1.5 - k, -s + k, s - k), { tone: 0.9 });
+        f.void(block(F, -p * 0.4, p * 9, -q * 1.5 + k, q * 1.5 - k, -s + k, s - k), { tone: () => 0.93 });
       } else f.solid(body, { tone: 0.15 + 0.2 * u, core: 0.35 });
     }
   }

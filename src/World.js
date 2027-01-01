@@ -28,6 +28,7 @@ import { Surveyor } from './open/Surveyor.js';
 const SHADOW_HALF = 200;
 const SOW = { least: 2, afoot: 3.6, aloft: 26, on: 1.6, most: 150, high: 60, stay: 16 }; // metres before one's feet at which a seed is sown, there where one looks, or this far if one looks ahead (at eye height any nearer would lie under the edge of the view); and before a craft that hovers; so many more for each metre a second it makes, and at most; how high one may fly; seconds for which the craft lingers
 const OPEN = 4000, CLOSE = 5200; // metres from its planted land at which a region is opened: the haze still hides it then; and closed again
+const HURRY = 3000, SETTLE = 20000; // while ruins near by are being cut, and for the first 20 s (ms), a region is opened only this near: both at once took the browser past 3 GB
 
 /**
  * An open world: regions (config.js) lie side by side, and those round the visitor are open. Each is worked out by itself in a
@@ -170,7 +171,8 @@ export class World {
     for (const p of this.places.values()) p.ruins?.approach(at);
     if (this.busy || this.opening) return;
     for (const p of this.places.values()) if (p.whole && p.away(at) > CLOSE && regionAt(at.x, at.z) !== p.region) { this.#close(p); return; }
-    const shut = regions.filter((r) => !this.places.has(r.id)), next = shut.includes(this.called) ? this.called : shut.map((r) => [r.core(at.x, at.z), r]).filter(([away]) => away < OPEN).sort((a, b) => a[0] - b[0])[0]?.[1];
+    const shut = regions.filter((r) => !this.places.has(r.id)), wait = performance.now() - (this.begun ??= performance.now()) < SETTLE || [...this.places.values()].some((p) => p.ruins?.early || p.ruins?.busy);
+    const next = shut.includes(this.called) ? this.called : shut.map((r) => [r.core(at.x, at.z), r]).filter(([away]) => away < (wait ? HURRY : OPEN)).sort((a, b) => a[0] - b[0])[0]?.[1];
     if (!next) return;
     this.opening = this.open(next).catch((err) => { console.error(err); this.failed = next; }).finally(() => { this.opening = null; if (this.called === next) this.called = null; });
   }

@@ -93,5 +93,5 @@ export const AT_ONCE = 0.8;
 export const whole = ({ ...job }) => {
   const { L, H, style } = job.genome;
   if (style === 'sweep') return { ...job, steps: undefined, voxel: quality.detail < 1 ? 1.6 : 1.1 * Math.min(1.1, Math.max(1, (L / 130) ** 0.5)), tolerance: quality.detail < 1 ? 0.16 : 0.1 }; // its edges are laid up of thin strips
-  return quality.detail < 1 ? job : { ...job, steps: undefined, voxel: 1.5 * Math.min(1.28, Math.max(1, ((L * H) / 6000) ** 0.25)) * (style === 'shell' ? 0.86 : 1), tolerance: 0.12 };
+  return quality.detail < 1 ? job : { ...job, steps: undefined, voxel: 1.5 * Math.min(1.28, Math.max(1, ((L * H) / 6000) ** 0.25)) * ({ shell: 0.86, cluster: 0.74 }[style] ?? 1), tolerance: 0.12 };
 };

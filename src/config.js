@@ -59,7 +59,7 @@ export const REGIONS = [
   ], places: [{ name: 'Seobuk Hospital', nameKo: '서북병원', lon: 126.9045, lat: 37.6041 }] },
 ];
 /** Goes up whenever the same seeds would grow another world: only visitors with the same one share seeds. */
-export const EDITION = 19;
+export const EDITION = 20;
 
 /** World height where smooth valley floor hands over to faceted hill: 49 m above the sea, so the low hills around Wonheung count too. */
 export const FACET_LINE = 44;

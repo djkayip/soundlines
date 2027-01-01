@@ -58,7 +58,8 @@ export function inverted(f, g, rng, fate) {
   f.void(block(F, -4, first.b + 30, [top + 0.2, -slope], [top + first.h * 0.72, -slope], -half, half), { tone: 0.6 });
   f.void(block(F, -start, 3, top, top + first.h * 0.72, -slit, slit), { tone: 0.9 });
   f.solid(block(F, -4, end, -deep, [top, -slope], -half, half), { tone: 0.16, kind: KIND.stair });
-  for (const s of [-1, 1]) f.solid(block(F, -2, end + 3, -deep, [top + 1.6, -slope], s > 0 ? half - 0.4 : -half - 2.4, s > 0 ? half + 2.4 : -half + 0.4), { tone: 0.04 });
+  // Its side walls rise 3.6 over the treads: any lower, and the step between them falls within one cell of the mesher, which saws them into teeth.
+  for (const s of [-1, 1]) f.solid(block(F, -2, end + 3, -deep, [top + 3.6, -slope], s > 0 ? half - 0.4 : -half - 2.4, s > 0 ? half + 2.4 : -half + 0.4), { tone: 0.04 });
 
   // Corners of the two upper storeys are the first to shear away.
   for (let i = 0; i < 4; i++) {
