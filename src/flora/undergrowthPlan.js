@@ -25,7 +25,7 @@ export function growUnder(field, trees, seed, ruins) {
     out.put(sprout ? 'sprouts' : y === null ? 'open' : 'terrace', sprout ? NURSERY : TILE, x, (y ?? field.heightAt(x, z)) - 0.15 * s, z, turn, size, c, shade, rng.int(0, FORMS - 1) + (sprout ? 8 : 0));
     return true;
   };
-  const skirt = (x, z, n, r0, reach, scale = 1.25) => { for (let i = 0; i < n; i++) { const a = rng.next() * 6.28, r = r0 + rng.next() ** 1.6 * reach; put(x + Math.cos(a) * r, z + Math.sin(a) * r, scale); } };
+  const skirt = (x, z, n, r0, reach, scale = 1.25, arm = null) => { for (let i = 0; i < n; i++) { const a = rng.next() * 6.28, r = r0 + rng.next() ** 1.6 * reach; if (arm) put(x + arm[0] * (((i * 0.618) % 1) * 2 - 1) + Math.cos(a) * r, z + arm[1] * (((i * 0.618) % 1) * 2 - 1) + Math.sin(a) * r, scale); else put(x + Math.cos(a) * r, z + Math.sin(a) * r, scale); } };
 
   // Skirts around every tree, and drifts gathered against the ruins.
   for (const t of trees) {
@@ -33,7 +33,7 @@ export function growUnder(field, trees, seed, ruins) {
     if (t.stage === 'sapling') skirt(x, z, rng.int(1, 4), 0.6 + t.foot * 0.5, 5, 0.7);
     else skirt(x, z, Math.round(rng.range(6, 18) * Math.max(1, t.foot / 14)), Math.min(4 + t.sphere.radius * 0.25, t.foot * 0.8 + 3), 26 + t.foot * 0.4);
   }
-  for (const r of ruins.list) skirt(r.x, r.z, rng.int(60, 110), r.reach * 0.35, r.reach * 1.1);
+  for (const r of ruins.list) skirt(r.x, r.z, rng.int(60, 110), r.reach * 0.35, r.reach * 1.1, undefined, r.arm);
   for (const s of ruins.sockets) {
     if (s.kind === 'crevice') skirt(s.x, s.z, 14, 1, 14);
     else for (let i = 0; i < 7; i++) put(s.x + rng.bell() * 6, s.z + rng.bell() * 6, 1.2, s.y);

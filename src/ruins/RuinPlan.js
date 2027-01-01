@@ -13,6 +13,12 @@ const GRID = 6;             // spacing of the ground samples handed to the sculp
 const NONE = -32768;          // in the rasters: no masonry here
 const TALL = 0.05;            // metres to one step of them
 
+/** How far a place is from the middle of a ruin; of a very long one (`arm`), from its middle line. */
+export const aside = ({ x, z, arm }, px, pz) => {
+  const t = arm ? Math.max(-1, Math.min(1, ((px - x) * arm[0] + (pz - z) * arm[1]) / (arm[0] ** 2 + arm[1] ** 2))) : 0;
+  return arm ? Math.hypot(x + arm[0] * t - px, z + arm[1] * t - pz) : Math.hypot(x - px, z - pz);
+};
+
 /** What the ruins of a region occupy, for whoever plants, walks or flies there. Plain data, on both sides of the worker. */
 export class Occupied {
   /** @param {import('../terrain/Patch.js').Patch} field */
@@ -94,21 +100,41 @@ export class RuinPlan extends Occupied {
       if (this.list.length >= limit) break;
       this.#place(site);
     }
+    for (const r of this.list) r.long = this.#long(r);
     this.stats = { ...stats, standing: this.list.length };
   }
 
-  jobs() { return this.list.map((r) => this.#job(r)); }
+  /** What is to be cut. Last come the very long ones once more in common size (`draft`): only their points are wanted, see `stretch`. */
+  jobs() { return [...this.list.map((r) => this.#job(r.long ?? r)), ...this.list.filter((r) => r.long).map((r) => ({ ...this.#job(r), draft: true }))]; }
 
   /** @param {Float32Array[]} points  on the surface of each ruin, in the order of the jobs */
   settle(points) {
+    let draft = this.list.length; this.points = points;
+    this.list.forEach((r, i) => this.occupy(points[r.long ? draft++ : i], r.matrix));
+    this.list.forEach((r) => this.#findSockets(r));
+  }
+
+  /**
+   * A building of several hundred metres gets a ruin as long as itself. All the world is planned round one of common size
+   * first, and only then it takes its true length, so that no other ruin, tree or seed stands elsewhere for it; those it
+   * reaches make way.
+   * @returns {{from:object[], to:object[]}[]}  where plants could root in each of them before, and where now
+   */
+  stretch() {
+    const grown = this.list.filter((r) => r.long), { points } = this; this.points = null;
+    if (!grown.length) return [];
+    const rooted = grown.map((r) => this.sockets.filter((s) => s.ruin === r));
+    this.list = this.list.map((r) => r.long ?? r); this.sockets = [];
+    this.tops.fill(NONE); this.lows.fill(NONE); this.near.fill(0);
     this.list.forEach((r, i) => this.occupy(points[i], r.matrix));
     this.list.forEach((r) => this.#findSockets(r));
+    return grown.map((r, i) => ({ from: rooted[i], to: this.sockets.filter((s) => s.ruin === r.long) }));
   }
 
   /** What is needed to draw them and to move among them. */
   pack() {
     const { tops, lows, near, stats } = this;
-    return { stats, occupied: { tops, lows, near }, list: this.list.map(({ genome: { style, seed, shade, H }, decay, x, z, reach, ground, matrix }) => ({ style, seed, shade, decay, tall: H, x, z, reach, ground, matrix: Float32Array.from(matrix.elements) })) };
+    return { stats, occupied: { tops, lows, near }, list: this.list.map(({ genome: { style, seed, shade, H }, decay, x, z, reach, arm, ground, matrix }) => ({ style, seed, shade, decay, tall: H, x, z, reach, arm, ground, matrix: Float32Array.from(matrix.elements) })) };
   }
 
   #place(site) {
@@ -158,13 +184,26 @@ export class RuinPlan extends Occupied {
   }
 
   #stand(site, { genome, yaw }, x, z, reach, ground) {
-    const decay = aged(this.decay, this.#age(genome)), { sink, tilt } = settling(genome, decay), axis = new THREE.Vector3(Math.cos(genome.lean), 0, Math.sin(genome.lean));
+    this.list.push(this.#set(site, { genome, yaw }, aged(this.decay, this.#age(genome)), x, z, reach, ground));
+  }
+
+  #set(site, { genome, yaw }, decay, x, z, reach, ground, arm = null) {
+    const { sink, tilt } = settling(genome, decay), axis = new THREE.Vector3(Math.cos(genome.lean), 0, Math.sin(genome.lean));
     const matrix = new THREE.Matrix4().makeRotationY(yaw).multiply(new THREE.Matrix4().makeRotationAxis(axis, tilt)).setPosition(x, ground - sink, z);
-    this.list.push({ site, genome, decay, x, z, yaw, reach, ground, matrix });
+    return { site, genome, decay, x, z, yaw, reach, arm, ground, matrix };
+  }
+
+  /** The same ruin as long as its building, if its form flows along the ground and nothing is in its way. */
+  #long({ site, genome: g, decay, x, z, yaw, reach }) {
+    const { full } = site;
+    if (!full || g.style !== 'sweep') return null;
+    const genome = { ...g, L: full.length, W: full.width, H: g.H * full.rise }, feet = stance(assemble(genome), [3, 11, 19]), half = (full.length - site.length) / 2, arm = [Math.cos(yaw) * half, -Math.sin(yaw) * half];
+    const ground = this.#level({ ...full, yaw }, x, z), close = this.list.some((o) => o.site !== site && aside({ x, z, arm }, o.x, o.z) < reach + o.reach);
+    return close || !this.#clear(feet, x, ground, z, yaw) ? null : this.#set(site, { genome, yaw }, decay, x, z, reach, ground, arm);
   }
 
   /** Everything the sculptor needs, as plain data: the genome, the decay and the lie of the land in the ruin's own frame. */
-  #job({ genome, decay, matrix, x, z, reach }) {
+  #job({ genome, decay, matrix, x, z, reach, arm }) {
     const m = 34 + genome.H * 0.5, x0 = -genome.L / 2 - m, z0 = -genome.W / 2 - m, nx = Math.ceil((-2 * x0) / GRID) + 1, nz = Math.ceil((-2 * z0) / GRID) + 1;
     const ground = new Float32Array(nx * nz), room = new Float32Array(nx * nz), p = new THREE.Vector3(), f = this.field, up = matrix.elements[5];
     for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
@@ -174,7 +213,7 @@ export class RuinPlan extends Occupied {
     }
     const grid = (data) => ({ x0, z0, step: GRID, nx, nz, data });
     // Trees and seeds are planted round what is measured, so that is done alike on every device: everyone must share one valley.
-    return { genome, x, z, reach, decay, ground: grid(ground), room: grid(room), voxel: 2.2 * (genome.style === 'shell' ? 0.86 : 1), tolerance: 0.2, steps: [1.5, 2.2, 4.5, 9] };
+    return { genome, x, z, reach, arm, decay, ground: grid(ground), room: grid(room), voxel: 2.2 * (genome.style === 'shell' ? 0.86 : 1), tolerance: 0.2, steps: [1.5, 2.2, 4.5, 9] };
   }
 
   /** Level to build at: the mean of the ground below. */
@@ -216,10 +255,10 @@ export class RuinPlan extends Occupied {
    * under open sky. The forest and the undergrowth plant these.
    */
   #findSockets(ruin) {
-    const rng = new RNG(hashSeed(ruin.genome.seed, 'sockets')), f = this.field, R = ruin.site.length * 0.62, found = [];
+    const rng = new RNG(hashSeed(ruin.genome.seed, 'sockets')), f = this.field, R = ruin.site.length * 0.62, arm = ruin.arm ?? [0, 0], found = [];
     const around = Array.from({ length: 8 }, (_, a) => [Math.round(Math.cos(a * 0.785) * CELL * 1.4), Math.round(Math.sin(a * 0.785) * CELL * 1.4)]);
     for (let tries = 0; tries < 420; tries++) {
-      const a = rng.next() * 6.283, r = Math.sqrt(rng.next()) * R, x = ruin.x + Math.cos(a) * r, z = ruin.z + Math.sin(a) * r;
+      const a = rng.next() * 6.283, r = Math.sqrt(rng.next()) * R, t = ((tries * 0.618) % 1) * 2 - 1, x = ruin.x + arm[0] * t + Math.cos(a) * r, z = ruin.z + arm[1] * t + Math.sin(a) * r;
       if (Math.min(f.distToTrack(x, z), f.distToWater(x, z)) < LINE_MARGIN) continue;
       const g = f.heightAt(x, z), k = this.index(x, z), top = this.top(k);
       const ring = around.map(([dx, dz]) => this.top(this.index(x + dx, z + dz)));

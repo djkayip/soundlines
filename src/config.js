@@ -59,7 +59,7 @@ export const REGIONS = [
   ], places: [{ name: 'Seobuk Hospital', nameKo: '서북병원', lon: 126.9045, lat: 37.6041 }] },
 ];
 /** Goes up whenever the same seeds would grow another world: only visitors with the same one share seeds. */
-export const EDITION = 21;
+export const EDITION = 22;
 
 /** World height where smooth valley floor hands over to faceted hill: 49 m above the sea, so the low hills around Wonheung count too. */
 export const FACET_LINE = 44;
@@ -97,6 +97,7 @@ export const RUINS = {
   thresholdRange: [0.02, 0.25],
   perPercent: 3,                   // ruins allowed per percent of threshold
   maxCount: 72,
+  vast: 400,                       // a building longer than this (metres) keeps its true length, where a form that flows along the ground stands on it
   gap: 105,                        // clear ground between neighbouring ruins, metres
   drift: 64,                       // how far a ruin may move off its building to clear a track, metres
   ignore: ['greenhouse', 'roof', 'carport', 'construction'], // light structures leave no ruin

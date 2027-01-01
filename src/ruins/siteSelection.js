@@ -13,6 +13,7 @@ import { FACET_LINE, METERS_PER_UNIT, RUINS } from '../config.js';
  * @property {number} length    world units, along the long side
  * @property {number} width
  * @property {number} height
+ * @property {{length:number, width:number, rise:number}|null} [full]  true size of a very long building, for a form that can be as long; `rise` = how much higher it then stands. See RuinPlan.stretch
  * @property {number} tower     0 = broad and low, 1 = tall for its footprint
  * @property {[number, number][]} outline   real footprint in the local frame, -0.5..0.5 on both axes
  */
@@ -69,9 +70,11 @@ function fromBuilding(b, x, z, near) {
   const box = orientedBox(b.outline), long = box.long / METERS_PER_UNIT, short = box.short / METERS_PER_UNIT;
   // Close to life size: a lone building keeps its bulk, an estate that fell in on itself makes a larger one.
   const length = clamp(30 + long * 0.85 + Math.min(near, 14) * 3, 66, 178), width = clamp(18 + short * 0.9 + Math.min(near, 14) * 1.7, 36, length * 0.8);
+  // A few buildings are so long that a ruin of common size would be lost in the middle of its own place.
+  const full = long > RUINS.vast ? { length: long * 0.95, width: short, rise: 1.18 } : null;
   const tall = b.height || 9 + Math.sqrt(b.area) * 0.16;
   return {
-    id: b.id, name: b.name, x, z, yaw: box.yaw, length, width,
+    id: b.id, name: b.name, x, z, yaw: box.yaw, length, width, full,
     height: clamp(20 + tall * 0.72 + Math.sqrt(b.area) * 0.18, 34, 84),
     tower: clamp(tall / (Math.sqrt(b.area) + 25)), outline: box.outline,
   };

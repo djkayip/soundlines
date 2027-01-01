@@ -2,7 +2,7 @@ import { GeoDataLoader } from '../data/GeoDataLoader.js';
 import { ForestPlan } from '../flora/ForestPlan.js';
 import { growUnder } from '../flora/undergrowthPlan.js';
 import { RuinPlan } from '../ruins/RuinPlan.js';
-import { lateSeeds, scatterSeeds } from '../seeds/seedPlan.js';
+import { lateSeeds, scatterSeeds, stepAside } from '../seeds/seedPlan.js';
 import { FarLand } from '../terrain/FarLand.js';
 import { HeightField } from '../terrain/HeightField.js';
 import { lineParts } from '../terrain/lineParts.js';
@@ -29,6 +29,8 @@ export async function survey({ id, seed, ruins: wish, detail, land, far }, tell,
   ruins.settle(await cuts);
   const forest = new ForestPlan(field, seed, ruins, detail), seeds = scatterSeeds(seed, forest.trees, field, ruins), grown = forest.join(seed, seeds) /* species that came later stand clear of the seeds */;
   lateSeeds(seed, seeds, forest.trees, field);
+  forest.giveWay();
+  stepAside(seeds, forest.trees, field, ruins);
   const trees = grown.pack();
   tell('life', { under: growUnder(field, forest.trees, seed, ruins), rocks: strewRocks(field, seed, ruins), seeds, trees, ruins: ruins.pack() });
 }

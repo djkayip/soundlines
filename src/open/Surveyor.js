@@ -1,5 +1,6 @@
 import { quality } from '../core/quality.js';
 import { AT_ONCE, whole } from '../ruins/Ruins.js';
+import { aside } from '../ruins/RuinPlan.js';
 
 /**
  * Has a region worked out in a worker of its own, which is gone afterwards and gives its memory back. Where there are no
@@ -18,14 +19,14 @@ export class Surveyor {
   async run(job, { onPart, onProgress, known, from }) {
     const cuts = {}; let drop = () => {};
     const cut = async (jobs) => {
-      cuts.jobs = jobs; cuts.points = known;
+      const real = jobs.filter((j) => !j.draft); cuts.jobs = real; cuts.points = known;
       if (known) return known;
       let more = null, given;
       if (from) { // whatever is missing of these is cut when it is wanted
-        const away = (i) => Math.hypot(jobs[i].x - from.x, jobs[i].z - from.z) - jobs[i].reach, near = jobs.map((_, i) => i).filter((i) => away(i) < quality.whole * AT_ONCE).sort((a, b) => away(a) - away(b));
+        const away = (i) => aside(jobs[i], from.x, from.z) - jobs[i].reach, near = real.map((_, i) => i).filter((i) => away(i) < quality.whole * AT_ONCE).sort((a, b) => away(a) - away(b));
         given = new Map(); cuts.early = new Map(near.map((i) => [i, new Promise((r) => given.set(i, r))])); more = { jobs: near.map((i) => whole(jobs[i])), enough: () => !!cuts.early.enough, onMesh: (k, mesh) => given.get(near[k])(mesh) };
       }
-      const work = this.quarry.outline(jobs.map((j) => ({ ...j, light: true })), onProgress, more); cuts.light = work.meshes; drop = work.drop;
+      const work = this.quarry.outline(jobs.map((j) => ({ ...j, light: true })), onProgress, more); cuts.light = work.meshes.then((m) => m && m.slice(0, real.length)); drop = work.drop;
       if (more) work.gone.catch(() => {}).then(() => { for (const r of given.values()) r(null); });
       return (cuts.points = await work.points);
     };

@@ -56,6 +56,20 @@ export function lateSeeds(seed, seeds, trees, { region }) {
   return seeds;
 }
 
+/** Seeds that a ruin of true length has come to stand on go to the nearest open spot; all others stay. */
+export function stepAside(seeds, trees, f, ruins) {
+  const shut = (x, z) => ruins.blocked(x, z, 9) || ruins.roofed(x, z, 18, 5);
+  for (const s of seeds) {
+    const [x0, y, z0] = s.at;
+    if (!shut(x0, z0)) continue;
+    search: for (let r = 6; r < 240; r += 6) for (let a = 0; a < 16; a++) {
+      const x = x0 + Math.cos(a * 0.3927) * r, z = z0 + Math.sin(a * 0.3927) * r;
+      if (shut(x, z) || f.distToTrack(x, z) < 6 || f.distToWater(x, z) < 6 || trees.some((t) => Math.hypot(t.position.x - x, t.position.z - z) < Math.max(t.foot + 6, Math.min(24, t.sphere.radius * 0.6)))) continue;
+      const ground = f.heightAt(x, z); s.at = [x, ground + y - s.ground, z]; s.ground = ground; break search;
+    }
+  }
+}
+
 /** Seeds that are to stand on certain streets, wherever the forest leaves room on them: real places one can walk to. */
 function standing({ at, count, streets = [], spots: listed = [] }, trees, f, ruins, found, rng) {
   const [mx, mz] = lonLatToWorld(...(at ?? listed[0])), out = [], spots = listed.map(([a, b]) => { const [x, z] = lonLatToWorld(a, b); return { x, z, far: 0 }; }); // these keep their order

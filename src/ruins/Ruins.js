@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { addLevels, drawList, sealed } from '../core/drawList.js';
 import { quality } from '../core/quality.js';
 import { C } from '../core/color.js';
-import { Occupied } from './RuinPlan.js';
+import { Occupied, aside } from './RuinPlan.js';
 import { createRuinMaterial, weathering } from './ruinMaterial.js';
 
 const STONE = {             // ash-grey stone, cool cast mineral, pearl
@@ -55,7 +55,7 @@ export class Ruins extends THREE.Group {
 
   /** Has those cut in full that the visitor comes near to, nearest first, and gives up those left behind. Resolves once all that were wanted stand. */
   async approach({ x, z }, onProgress, within = quality.whole) {
-    for (const r of this.list) r.away = Math.hypot(r.x - x, r.z - z) - r.reach;
+    for (const r of this.list) r.away = aside(r, x, z) - r.reach;
     this.list.forEach((r, i) => { if (r.near && r.away > quality.whole * 1.3) { this.#swap(r, i, null); } });
     if (this.busy) return;
     const { early } = this; this.early = null;

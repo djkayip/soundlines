@@ -7,6 +7,7 @@ import { WIND_DIR } from '../config.js';
 import { TreeGenome } from './TreeGenome.js';
 import { MeshBuilder, PRESSED } from './MeshBuilder.js';
 import { createSpecies } from './species/index.js';
+import { aside } from '../ruins/RuinPlan.js';
 
 /** Texels per tree in the forest's data texture, in the order pack() writes them. */
 export const TREE_TEXELS = 6;
@@ -95,6 +96,23 @@ export class ForestPlan {
       for (const t of mine) if (t.form !== undefined) { rhythm(t); this.trees.push(t); }
     }
     return this;
+  }
+
+  /** Makes way for ruins that have taken their true length: what rooted in them moves to where one can root now, and what they reach is gone. */
+  giveWay() {
+    const { ruins } = this, gone = new Set(), reached = (t) => { const { x, z } = t.position; return !t.inRuin && (ruins.blocked(x, z, clamp(t.foot * 0.8, 3, 30)) || ruins.roofed(x, z, t.height * 0.95, t.sphere.radius * 0.5)); };
+    const close = ruins.list.some((r) => r.long) ? this.trees.filter((t) => ruins.list.some((r) => r.long && aside(r.long, t.position.x, t.position.z) < r.reach + 90 + t.sphere.radius) && !reached(t)) : [], stretched = ruins.stretch();
+    for (const { from, to } of stretched) from.forEach((s, i) => {
+      const t = this.trees.find((o) => o.inRuin && o.site.x === s.x && o.site.z === s.z), at = to[i];
+      if (!t) return;
+      if (!at) { gone.add(t); return; }
+      const move = new THREE.Vector3(at.x - s.x, at.y - s.y, at.z - s.z);
+      t.site = { ...t.site, x: at.x, z: at.z, y: at.y, track: this.field.distToTrack(at.x, at.z) };
+      t.position.add(move); t.sphere.center.add(move); t.matrix.setPosition(t.position);
+      if (t.stem) t.stem = t.stem.map((v, k) => v + (k % 2 ? move.z : move.x));
+    });
+    for (const t of close) if (reached(t)) gone.add(t);
+    this.trees = this.trees.filter((t) => !gone.has(t));
   }
 
   site(x, z, groveNoise = 0) {

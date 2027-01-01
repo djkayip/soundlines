@@ -202,7 +202,7 @@ export class World {
 
   /** Everything tall enough to block a view: centre, radius and top. */
   landmarks() {
-    return [...this.trees.filter((t) => t.sphere.radius > 14).map(({ sphere: { center: c, radius: r } }) => ({ x: c.x, z: c.z, r: r * 0.7, top: c.y + r * 0.8 })), ...[...this.places.values()].flatMap((p) => p.ruins?.list ?? []).map((r) => ({ x: r.x, z: r.z, r: r.reach, top: r.ground + r.tall }))];
+    return [...this.trees.filter((t) => t.sphere.radius > 14).map(({ sphere: { center: c, radius: r } }) => ({ x: c.x, z: c.z, r: r * 0.7, top: c.y + r * 0.8 })), ...[...this.places.values()].flatMap((p) => p.ruins?.list ?? []).flatMap((r) => (r.arm ? [-1, -0.5, 0, 0.5, 1] : [0]).map((t) => ({ x: r.x + (r.arm?.[0] ?? 0) * t, z: r.z + (r.arm?.[1] ?? 0) * t, r: r.reach, top: r.ground + r.tall })))];
   }
 
   /**

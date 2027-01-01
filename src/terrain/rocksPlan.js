@@ -17,7 +17,7 @@ export function strewRocks(field, seed, ruins) {
     const where = rng.next(), a = rng.next() * 6.28;
     let [x, z] = region.anywhere(rng);
     if (where < 0.2 && water.length) { const p = rng.pick(rng.pick(water).points), d = 7 + 26 * rng.next() ** 1.5; x = p.x + Math.cos(a) * d; z = p.z + Math.sin(a) * d; }
-    else if (where < 0.42 && ruins.list.length) { const r = rng.pick(ruins.list), d = r.reach * rng.range(0.6, 1.7); x = r.x + Math.cos(a) * d; z = r.z + Math.sin(a) * d; }
+    else if (where < 0.42 && ruins.list.length) { const r = rng.pick(ruins.list), d = r.reach * rng.range(0.6, 1.7), t = r.arm ? ((a * 7.3) % 2) - 1 : 0; x = r.x + Math.cos(a) * d + (r.arm?.[0] ?? 0) * t; z = r.z + Math.sin(a) * d + (r.arm?.[1] ?? 0) * t; }
     else if (where < 0.8) { // scree: only where a hill rises close by
       let foot = false;
       for (let k = 0; k < 6 && !foot; k++) foot = field.isMountain(x + Math.cos(k * 1.047) * 28, z + Math.sin(k * 1.047) * 28);
