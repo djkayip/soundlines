@@ -24,9 +24,9 @@ export class Place {
    * What stands there, as steps to be done one at a time, a frame each: every one sends a good deal to the graphics chip.
    * Each names its layer and makes it. Without `light` the ruins are the same as before and stay.
    */
-  furnish({ seed, life, jobs, light, early, points, decay, quarry, surface, onChange }) {
+  furnish({ seed, life, jobs, light, early, points, quarry, surface, onChange }) {
     const { region, patch } = this, make = {
-      ruins: () => new Ruins(patch, life.ruins, jobs, light, quarry, decay, early),
+      ruins: () => new Ruins(patch, life.ruins, jobs, light, quarry, early),
       forest: () => Object.assign(new Forest(life.trees), { onChange }),
       undergrowth: () => new Undergrowth(life.under, seed),
       rocks: () => new Rocks(life.rocks, seed),

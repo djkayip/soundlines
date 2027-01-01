@@ -17,6 +17,16 @@ export const DECAY_PRESETS = {
   Remnant: { collapse: 0.89, erosion: 1, burial: 0.84, overgrowth: 1 },
 };
 
+/** Ages that ruins of one style may have side by side: -1 is Worn, 0 the setting of the whole world, 1 Remnant. */
+export const AGES = [-1, -0.5, 0, 0.5, 1];
+/** The world's setting as it has come out at a ruin of this age. What was set to nothing stays so. */
+export function aged(decay, age = 0) {
+  if (!age) return decay;
+  const to = DECAY_PRESETS[age < 0 ? 'Worn' : 'Remnant'], out = { ...decay };
+  for (const k of Object.keys(DECAY)) out[k] = Math.min(1, decay[k] * (1 + Math.abs(age) * (to[k] / DECAY[k] - 1)));
+  return out;
+}
+
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 const ease = (a, b, v) => { const t = clamp01((v - a) / (b - a)); return t * t * (3 - 2 * t); };
 const TAU = Math.PI * 2;

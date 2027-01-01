@@ -49,14 +49,14 @@ function cut({ species: id, genes, seed, stage, way, height, radius, traits }) {
   return cuts.get(key);
 }
 
-/** Ruins on level ground, cut as near the visitor: `{ site, style, seed, salt, decay, x, z, yaw, full }`. All in one picture share the decay of the first for their surface. */
+/** Ruins on level ground, cut as near the visitor: `{ site, style, seed, salt, decay, x, z, yaw, full }`, or a `genome` in place of the first four. */
 function stand(ruins) {
-  const even = (v) => ({ x0: -300, z0: -300, step: 25, nx: 25, nz: 25, data: new Float32Array(625).fill(v) }), meshes = [], list = ruins.map(({ site, style, seed = 1, salt = 0, decay, x = 0, z = 0, yaw = 0, full = true }) => {
-    const d = { ...DECAY, ...decay }, genome = ruinGenome(site, seed, salt, style), { sink, tilt } = settling(genome, d), axis = new THREE.Vector3(Math.cos(genome.lean), 0, Math.sin(genome.lean));
+  const even = (v) => ({ x0: -300, z0: -300, step: 25, nx: 25, nz: 25, data: new Float32Array(625).fill(v) }), meshes = [], list = ruins.map(({ site, style, seed = 1, salt = 0, genome = ruinGenome(site, seed, salt, style), decay, x = 0, z = 0, yaw = 0, full = true }) => {
+    const d = { ...DECAY, ...decay }, { sink, tilt } = settling(genome, d), axis = new THREE.Vector3(Math.cos(genome.lean), 0, Math.sin(genome.lean));
     const job = { genome, decay: d, ground: even(sink), room: even(300), voxel: 2.2, tolerance: 0.2, steps: [1.5, 2.2, 4.5, 9] }; meshes.push(sculpt(full ? whole(job) : job));
-    return { style, seed: genome.seed, shade: 0, tall: genome.H, x, z, reach: genome.L / 2, ground: 0, matrix: new THREE.Matrix4().makeRotationY(yaw).multiply(new THREE.Matrix4().makeRotationAxis(axis, tilt)).setPosition(x, -sink, z).toArray() };
+    return { style: genome.style, seed: genome.seed, shade: 0, decay: d, tall: genome.H, x, z, reach: genome.L / 2, ground: 0, matrix: new THREE.Matrix4().makeRotationY(yaw).multiply(new THREE.Matrix4().makeRotationAxis(axis, tilt)).setPosition(x, -sink, z).toArray() };
   });
-  const group = new Ruins({ nx: 1, nz: 1, region: {} }, { list, stats: {} }, [], meshes, null, { ...DECAY, ...ruins[0].decay }), free = group.dispose.bind(group);
+  const group = new Ruins({ nx: 1, nz: 1, region: {} }, { list, stats: {} }, [], meshes, null), free = group.dispose.bind(group);
   group.dispose = () => { free(); group.triangles = 0; }; group.triangles = meshes.map((m) => m.levels[0].count / 3);
   return group;
 }

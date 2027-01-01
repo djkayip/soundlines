@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { RNG, hashSeed } from '../core/prng.js';
 import { CELL, RUINS } from '../config.js';
-import { settling } from './decay.js';
+import { AGES, aged, settling } from './decay.js';
 import { LATER, STYLES, assemble, ruinGenome, stance, suits } from './sculpt.js';
 import { selectSites } from './siteSelection.js';
 
@@ -85,7 +85,7 @@ export class RuinPlan extends Occupied {
   constructor(buildings, field, { threshold, seed, style, decay }) {
     super(field);
     Object.assign(this, { threshold, seed, style, decay });
-    this.sockets = [];
+    this.sockets = []; this.ages = []; this.fate = new RNG(hashSeed(seed, ...field.region.salt, 'ages'));
     const { sites, limit, stats } = selectSites(buildings, field, { threshold, seed });
     this.list = [];
     // Two counts of what stands, for two choices at every site: among the first styles only, and among all of them.
@@ -108,7 +108,7 @@ export class RuinPlan extends Occupied {
   /** What is needed to draw them and to move among them. */
   pack() {
     const { tops, lows, near, stats } = this;
-    return { stats, occupied: { tops, lows, near }, list: this.list.map(({ genome: { style, seed, shade, H }, x, z, reach, ground, matrix }) => ({ style, seed, shade, tall: H, x, z, reach, ground, matrix: Float32Array.from(matrix.elements) })) };
+    return { stats, occupied: { tops, lows, near }, list: this.list.map(({ genome: { style, seed, shade, H }, decay, x, z, reach, ground, matrix }) => ({ style, seed, shade, decay, tall: H, x, z, reach, ground, matrix: Float32Array.from(matrix.elements) })) };
   }
 
   #place(site) {
@@ -150,14 +150,21 @@ export class RuinPlan extends Occupied {
     return LATER.includes(now.genome.style) ? now : before;
   }
 
+  /** Ruins of a later style have come down by different amounts. All ages are dealt out before one comes again. */
+  #age({ style }) {
+    if (!LATER.includes(style)) return 0;
+    if (!this.ages.length) this.ages = [...AGES];
+    return this.ages.splice(this.fate.int(0, this.ages.length - 1), 1)[0];
+  }
+
   #stand(site, { genome, yaw }, x, z, reach, ground) {
-    const { sink, tilt } = settling(genome, this.decay), axis = new THREE.Vector3(Math.cos(genome.lean), 0, Math.sin(genome.lean));
+    const decay = aged(this.decay, this.#age(genome)), { sink, tilt } = settling(genome, decay), axis = new THREE.Vector3(Math.cos(genome.lean), 0, Math.sin(genome.lean));
     const matrix = new THREE.Matrix4().makeRotationY(yaw).multiply(new THREE.Matrix4().makeRotationAxis(axis, tilt)).setPosition(x, ground - sink, z);
-    this.list.push({ site, genome, x, z, yaw, reach, ground, matrix });
+    this.list.push({ site, genome, decay, x, z, yaw, reach, ground, matrix });
   }
 
   /** Everything the sculptor needs, as plain data: the genome, the decay and the lie of the land in the ruin's own frame. */
-  #job({ genome, matrix, x, z, reach }) {
+  #job({ genome, decay, matrix, x, z, reach }) {
     const m = 34 + genome.H * 0.5, x0 = -genome.L / 2 - m, z0 = -genome.W / 2 - m, nx = Math.ceil((-2 * x0) / GRID) + 1, nz = Math.ceil((-2 * z0) / GRID) + 1;
     const ground = new Float32Array(nx * nz), room = new Float32Array(nx * nz), p = new THREE.Vector3(), f = this.field, up = matrix.elements[5];
     for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
@@ -167,7 +174,7 @@ export class RuinPlan extends Occupied {
     }
     const grid = (data) => ({ x0, z0, step: GRID, nx, nz, data });
     // Trees and seeds are planted round what is measured, so that is done alike on every device: everyone must share one valley.
-    return { genome, x, z, reach, decay: this.decay, ground: grid(ground), room: grid(room), voxel: 2.2 * (genome.style === 'shell' ? 0.86 : 1), tolerance: 0.2, steps: [1.5, 2.2, 4.5, 9] };
+    return { genome, x, z, reach, decay, ground: grid(ground), room: grid(room), voxel: 2.2 * (genome.style === 'shell' ? 0.86 : 1), tolerance: 0.2, steps: [1.5, 2.2, 4.5, 9] };
   }
 
   /** Level to build at: the mean of the ground below. */
@@ -223,7 +230,7 @@ export class RuinPlan extends Occupied {
         found.push({ x, z, y: top, kind: 'terrace', score: 3 + rng.next() * 3, ruin });
       }
     }
-    const kept = [], most = Math.round(9 * this.decay.overgrowth), each = Math.ceil(most * 0.6);
+    const kept = [], most = Math.round(9 * ruin.decay.overgrowth), each = Math.ceil(most * 0.6);
     for (const s of found.sort((p, q) => q.score - p.score)) {
       if (kept.length >= most) break;
       if (kept.filter((o) => o.kind === s.kind).length < each && kept.every((o) => Math.hypot(o.x - s.x, o.z - s.z) > 17)) kept.push(s);

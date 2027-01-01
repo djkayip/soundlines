@@ -95,7 +95,7 @@ export class World {
   /** Puts up what lives in a region, in the place of what stood there before. */
   #furnish(place, life, cuts) {
     const { region } = place, surface = (x, z) => this.surfaceAt(x, z, 1e4);
-    for (const { name, make } of place.furnish({ seed: this.seed, life, ...cuts, decay: this.plan.decay, quarry: this.quarry, surface, onChange: () => { this.poolsStale = true; } })) {
+    for (const { name, make } of place.furnish({ seed: this.seed, life, ...cuts, quarry: this.quarry, surface, onChange: () => { this.poolsStale = true; } })) {
       this.#later(() => {
         if (place.closed) return;
         if (place[name]) { place[name].removeFromParent(); place[name].dispose(); }

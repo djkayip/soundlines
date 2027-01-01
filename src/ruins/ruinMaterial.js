@@ -7,26 +7,29 @@ import { clay, matt } from '../core/clay.js';
 import { shared } from '../core/uniforms.js';
 import { GLSL_GROUND, GLSL_LIT, GROUND_UNIFORMS } from '../terrain/groundShade.js';
 
+/** How worn and how overgrown one ruin is, as the one number that travels beside its colour. */
+export const weathering = ({ erosion, overgrowth }) => Math.round(erosion * 100) + 0.9 * overgrowth;
+
 /**
  * Matte mineral, drawn without a single texture. Each face knows what it is (`stone`:
  * occlusion, bared core, kind and depth of earth, tone) and the shader lays the matching work on it: brick
  * courses, cast panels, a skin of tiles, stair treads. Every line is filtered by its size
  * on screen, so it dissolves into plain colour with distance instead of shimmering.
  */
-export function createRuinMaterial({ erosion, overgrowth }) {
+export function createRuinMaterial() {
   const mat = clay({ roughness: 0.94 });
   mat.onBeforeCompile = (sh) => {
     matt(sh, { wrap: 0.16, sheen: 0.5, grit: true, out: true, relief: 'vRuin' });
     for (const k of GROUND_UNIFORMS) sh.uniforms[k] = shared[k];
-    sh.uniforms.uWorn = { value: erosion }; sh.uniforms.uMoss = { value: overgrowth };
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec4 stone; varying vec3 vRuin, vRuinN, vStand, vFace; centroid varying vec3 vStone; centroid varying float vEarth; varying float vKind;')
+      .replace('#include <common>', '#include <common>\nattribute vec4 stone; varying vec3 vRuin, vRuinN, vStand, vFace; centroid varying vec3 vStone; centroid varying float vEarth; varying float vKind; varying vec2 vAged;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         vRuin = position; vFace = normal; vRuinN = mat3(batchingMatrix) * normal; vStand = (batchingMatrix * vec4(position, 1.)).xyz;
-        vStone = stone.xyw; float made = floor(stone.z * 255. + .5); vKind = floor(made / 32.); vEarth = (made - vKind * 32.) / 31.;`);
+        vStone = stone.xyw; float made = floor(stone.z * 255. + .5); vKind = floor(made / 32.); vEarth = (made - vKind * 32.) / 31.;
+        float aged = getBatchingColor(getIndirectIndex(gl_DrawID)).a; vAged = vec2(floor(aged) / 100., fract(aged) / .9);`);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', /* glsl */`#include <common>
-        varying vec3 vRuin, vRuinN, vStand, vFace; centroid varying vec3 vStone; centroid varying float vEarth; varying float vKind; uniform float uFill, uGlow, uWorn, uMoss;
+        varying vec3 vRuin, vRuinN, vStand, vFace; centroid varying vec3 vStone; centroid varying float vEarth; varying float vKind; varying vec2 vAged; uniform float uFill, uGlow;
         ${GLSL_GLOW} ${GLSL_NOISE} ${GLSL_GROUND}
         // A dark joint every \`period\` units, never thinner than a pixel, gone before it could alias.
         float seam(float x, float period, float w, float px) {
@@ -139,12 +142,12 @@ export function createRuinMaterial({ erosion, overgrowth }) {
         body = mix(body, body * vec3(1.02, .84, .8), rosy * (1. - raw)); body = mix(body, ${glslVec3(C('#41577f'))}, louvre * .86 * (1. - raw));
         // Long weather: rain draws dark tongues down the walls, dust pales whatever lies level.
         float patchy = slFbm(p.xz * .045 + p.y * .021), tongue = slNoise(vec2(u * .42, v * .035)) * slNoise(vec2(u * 1.3 + 9., v * .06));
-        body *= 1. - uWorn * wall * .32 * smoothstep(.18, .7, tongue);
-        body *= 1. + uWorn * (patchy - .5) * .24;
-        body = mix(body, body * 1.12 + .02, uWorn * (1. - wall) * step(0., n.y) * .6);
+        body *= 1. - vAged.x * wall * .32 * smoothstep(.18, .7, tongue);
+        body *= 1. + vAged.x * (patchy - .5) * .24;
+        body = mix(body, body * 1.12 + .02, vAged.x * (1. - wall) * step(0., n.y) * .6);
         // Lichen the colour of the valley settles on ledges, in joints and around the foot.
         float foot = 1. - smoothstep(-2., 26., p.y), ledge = smoothstep(.45, .9, n.y);
-        float moss = uMoss * smoothstep(.62 - .3 * foot, .86 - .22 * foot, slFbm(p.xz * .09 + vec2(p.y * .06, 4.)) + .16 * ledge + .08 * mark) * mix(.35, 1., max(ledge, foot));
+        float moss = vAged.y * smoothstep(.62 - .3 * foot, .86 - .22 * foot, slFbm(p.xz * .09 + vec2(p.y * .06, 4.)) + .16 * ledge + .08 * mark) * mix(.35, 1., max(ledge, foot));
         body = mix(body, ${glslVec3(C('#2fb9ad'))} * (.75 + .5 * patchy), clamp(moss, 0., .8));
         body *= (1. - mark) * (1. + vary);
 

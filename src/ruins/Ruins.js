@@ -3,7 +3,7 @@ import { addLevels, drawList, sealed } from '../core/drawList.js';
 import { quality } from '../core/quality.js';
 import { C } from '../core/color.js';
 import { Occupied } from './RuinPlan.js';
-import { createRuinMaterial } from './ruinMaterial.js';
+import { createRuinMaterial, weathering } from './ruinMaterial.js';
 
 const STONE = {             // ash-grey stone, cool cast mineral, pearl
   inverted: ['#ccc9c6', '#c1bfbf', '#d0cdc7'], cluster: ['#ccd2dc', '#c3cad6', '#d6d3d6'], shell: ['#f3ece6', '#e9edf1', '#f1e4dc'],
@@ -22,12 +22,12 @@ export class Ruins extends THREE.Group {
    * @param {import('./Quarry.js').Quarry} quarry
    * @param {Map<number, Promise<object>>} [early]  those near the start, being cut in full already
    */
-  constructor(field, { list, occupied, stats }, jobs, far, quarry, decay, early = null) {
+  constructor(field, { list, occupied, stats }, jobs, far, quarry, early = null) {
     super();
     this.name = 'ruins';
     this.stats = stats; this.jobs = jobs; this.quarry = quarry; this.early = early;
     this.occupied = new Occupied(field, occupied);
-    this.material = createRuinMaterial(decay);
+    this.material = createRuinMaterial();
     this.list = list.map((r) => ({ ...r, matrix: new THREE.Matrix4().fromArray(r.matrix), near: null }));
     if (this.list.length) this.far = this.#batch(this.list, far);
   }
@@ -40,8 +40,8 @@ export class Ruins extends THREE.Group {
       g.setAttribute('position', new THREE.BufferAttribute(m.position, 3)); g.setAttribute('normal', new THREE.BufferAttribute(m.normal, 4, true)); g.setAttribute('stone', new THREE.BufferAttribute(m.stone, 4, true));
       g.setIndex(new THREE.BufferAttribute(m.index, 1));
       g.userData.levels = m.levels; g.computeBoundingSphere();
-      const { geometryId, levels } = addLevels(mesh, g), id = mesh.addInstance(geometryId), tones = STONE[r.style];
-      mesh.setMatrixAt(id, r.matrix); mesh.setColorAt(id, C(tones[r.seed % tones.length], 0.86).multiplyScalar(1 + 0.05 * r.shade));
+      const { geometryId, levels } = addLevels(mesh, g), id = mesh.addInstance(geometryId), tones = STONE[r.style], { r: red, g: green, b: blue } = C(tones[r.seed % tones.length], 0.86).multiplyScalar(1 + 0.05 * r.shade);
+      mesh.setMatrixAt(id, r.matrix); mesh.setColorAt(id, new THREE.Vector4(red, green, blue, weathering(r.decay)));
       return { id, levels, scale: 1 / quality.hewn, sphere: g.boundingSphere.clone().applyMatrix4(r.matrix) };
     });
     mesh.castShadow = mesh.receiveShadow = true; mesh.items = items;
