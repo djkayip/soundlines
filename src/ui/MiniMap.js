@@ -18,7 +18,7 @@ const INK = { road: '255 246 240', rail: '255 138 92', water: '110 214 236' };
 export class MiniMap {
   constructor({ streets, buildings, hubs }) {
     this.el = document.createElement('button');
-    this.el.id = 'map'; this.el.type = 'button'; this.el.title = 'Closer or wider (M)'; this.el.setAttribute('aria-label', 'Map of the real place. Press for a closer or wider view');
+    this.el.id = 'map'; this.el.dataset.press = '.95'; this.el.type = 'button'; this.el.title = 'Closer or wider (M)'; this.el.setAttribute('aria-label', 'Map of the real place. Press for a closer or wider view');
     this.canvas = document.createElement('canvas'); this.el.append(this.canvas);
     this.el.onclick = () => { this.wide = !this.wide; this.el.classList.toggle('wide', this.wide); };
     this.wide = false; this.span = NEAR; this.beat = 0; this.drawn = { x: Infinity, z: 0, heading: 0, span: 0, at: 0 };

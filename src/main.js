@@ -70,7 +70,7 @@ async function start() {
   addEventListener('resize', resize); resize();
 
   const hud = new HUD({ world, rig, dataset, fixed, onSeed: (s) => world.remake({ seed: s >>> 0 }), onRuins: (o, onProgress) => world.remake({ ruins: o }, onProgress), onWind: (w) => { shared.uWind.value = w; } });
-  if (params.has('sow')) { world.garden.fill(Math.min(20, num('sow', 3))); world.harvest = world.garden.hand.length; hud.seeds.show(world.harvest); hud.seeds.offer(world.harvest); } // ?sow=3: seeds in the hand, for trials
+  if (params.has('sow')) { world.garden.fill(Math.min(20, num('sow', 3))); world.harvest = world.garden.hand.length; hud.showHand(); } // ?sow=3: seeds in the hand, for trials
   // Flight is the front door; a link to a point on a route opens the flythrough, and reduced motion a still view.
   const asked = params.get('mode'), linked = params.has('route') || params.has('d');
   const mode = ['fly', 'cinematic', 'walk', 'orbit'].includes(asked) ? asked : linked ? 'cinematic' : matchMedia('(prefers-reduced-motion: reduce)').matches ? 'orbit' : 'fly';

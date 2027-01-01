@@ -8,6 +8,7 @@ import { DECAY, DECAY_PRESETS } from '../ruins/decay.js';
 import { FORCES } from '../seeds/seedPhysics.js';
 import { MiniMap } from './MiniMap.js';
 import { SeedCounter } from './SeedCounter.js';
+import { springs } from './press.js';
 import { CompanyList } from './CompanyList.js';
 import { DAY_SECONDS, PRESETS } from '../atmosphere/DayCycle.js';
 
@@ -20,8 +21,11 @@ const HINTS = {
   orbit: 'Drag to orbit, scroll to zoom, right-drag to pan',
   fly: 'Drag to steer, - and + or scroll for speed down to hovering, Q and E to sink and rise, Shift to slow down',
 };
+/** The gear by which settings are known everywhere. */
+const GEAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.97 4.68L10.27 1.95L13.73 1.95L14.03 4.68L15.75 5.39L17.89 3.67L20.33 6.11L18.61 8.25L19.32 9.97L22.05 10.27L22.05 13.73L19.32 14.03L18.61 15.75L20.33 17.89L17.89 20.33L15.75 18.61L14.03 19.32L13.73 22.05L10.27 22.05L9.97 19.32L8.25 18.61L6.11 20.33L3.67 17.89L5.39 15.75L4.68 14.03L1.95 13.73L1.95 10.27L4.68 9.97L5.39 8.25L3.67 6.11L6.11 3.67L8.25 5.39z"/><circle cx="12" cy="12" r="3.3"/></svg>';
 const SHOT = { done: '화면을 사진으로 저장했어요.', failed: '화면을 저장하지 못했어요.' };
 const SOWING = { // what is said on sowing
+  none: '아직 씨앗이 없어요. 떠 있는 씨앗을 먼저 모아 주세요.',
   other: '이 씨앗은 아직 심을 수 없어요.',
   mode: '날거나 걸을 때 심을 수 있어요.', high: '조금 더 낮게 날면 심을 수 있어요.',
   aside: ({ aside: a, off }) => `앞에는 자리가 없어서 ${Math.abs(a) > 2.4 ? '뒤쪽' : a > 0 ? '오른쪽' : '왼쪽'} ${Math.round(off)} m 거리에 심었어요.`,
@@ -39,7 +43,7 @@ export class HUD {
     this.el = document.createElement('aside');
     this.el.id = 'hud';
     this.el.innerHTML = `
-      <button class="toggle" aria-expanded="true" aria-controls="panel" title="Show or hide controls (H)">Controls</button>
+      <button class="toggle" aria-expanded="true" aria-controls="panel" aria-label="Settings" title="Settings (H)" data-press=".78">${GEAR}</button>
       <div id="panel">
         <div class="modes" role="group" aria-label="Camera mode">
           ${Object.entries(MODES).map(([m, label], i) => `<button data-mode="${m}" title="Key ${i + 1}">${label}</button>`).join('')}
@@ -79,19 +83,19 @@ export class HUD {
     this.place.innerHTML = '<strong></strong><span></span><span class="sky"></span>';
     this.keys = document.createElement('div');
     this.keys.id = 'keys';
-    this.keys.innerHTML = touch ? '<span>Drag to steer, second finger for <kbd class="space">Turbo<i></i></kbd></span>' : '<span><kbd>WASD</kbd> or <kbd>Arrows</kbd> to fly</span><span><kbd class="space">Space<i></i></kbd> Turbo</span><span><kbd>−</kbd><kbd>+</kbd> <b class="pace"></b></span><span><kbd>O</kbd> Sow</span><span><kbd>R</kbd> Screenshot</span>';
+    this.keys.innerHTML = touch ? '' : '<span><kbd>WASD</kbd> or <kbd>Arrows</kbd> to fly</span><span><kbd class="space">Space<i></i></kbd> Turbo</span><span><kbd>−</kbd><kbd>+</kbd> <b class="pace"></b></span><span><kbd>O</kbd> Sow</span><span><kbd>R</kbd> Screenshot</span>';
     this.note = document.createElement('div');
     this.note.id = 'note'; this.note.lang = 'ko'; this.note.setAttribute('role', 'status'); this.note.hidden = true;
     this.note.onclick = (e) => { const does = e.target.dataset?.does; if (does) this.#answer(does, e.target); };
     this.map = new MiniMap(dataset);
     this.map.seeds = () => (world.seeds.visible ? world.seeds.list : []);
-    this.seeds = new SeedCounter(world.harvest);
-    const { garden } = world, sowable = () => this.seeds.offer(garden.hand.length); sowable();
-    world.onCollect = (seed) => { this.seeds.gather(world.harvest, seed.color); sowable(); if (!SOWABLE.includes(seed.speciesId) && !this.warned) { this.warned = true; this.word = { text: SOWING.other, until: performance.now() + 6000 }; } };
+    this.seeds = new SeedCounter(); this.showHand();
+    const { garden } = world;
+    world.onCollect = (seed) => { this.seeds.gather(garden.hand.length, garden.hand[0]?.color, seed.color); if (!SOWABLE.includes(seed.speciesId) && !this.warned) { this.warned = true; this.word = { text: SOWING.other, until: performance.now() + 6000 }; } };
     this.seeds.onSow = () => {
       const { plant, why } = world.sow(rig);
       if (why) { if (SOWING[why]) this.word = { text: SOWING[why], until: performance.now() + 5000 }; return; }
-      this.seeds.show(Math.max(0, world.harvest)); sowable(); this.map.mark(plant, plant.color);
+      this.showHand(); this.map.mark(plant, plant.color);
       if (rig.mode === 'walk' && Math.abs(plant.aside) > 0.3) this.word = { text: SOWING.aside(plant), until: performance.now() + 6000 };
     };
     garden.onGrown = () => { this.word = { text: SOWING.grown, until: performance.now() + 7000 }; };
@@ -100,8 +104,10 @@ export class HUD {
     this.company = new CompanyList(); this.map.others = () => (company.visible ? company.crowd : []);
     company.onChange = () => { const { crew } = company; this.company.show(crew); this.map.own = crew[0]?.color; }; company.onChange();
     company.onGift = (whose, color) => { this.company.gather(whose.color, color); this.map.mark(whose.track.at, color); };
-    document.body.append(this.el, this.place, this.keys, this.note, this.map.el, this.seeds.el, this.company.el);
+    this.top = Object.assign(document.createElement('div'), { id: 'top' }); this.top.append(this.company.el, this.note); // who is here, and below them whatever is said
+    document.body.append(this.top, this.el, this.place, this.keys, this.map.el, this.seeds.el);
 
+    springs();
     const $ = (s) => this.el.querySelector(s);
     this.fps = $('.fps'); this.seedInput = $('#seed'); this.hint = $('.hint');
     // File names come from disk: set as text, never as markup.
@@ -131,7 +137,7 @@ export class HUD {
     }
     this.pace = this.keys.querySelector('.pace');
     if (touch) { // a thumb's button: stand still in the air, or go on
-      this.hover = Object.assign(document.createElement('button'), { id: 'hover', type: 'button', lang: 'ko' });
+      this.hover = Object.assign(document.createElement('button'), { id: 'hover', type: 'button', lang: 'ko' }); this.hover.dataset.press = '.8';
       this.hover.onclick = () => { this.hover.blur(); rig.hover(); }; document.body.append(this.hover);
     }
     const paced = (v) => { $('[name=speed]').value = v; if (this.hover) { this.hover.textContent = v ? '호버' : '출발'; this.hover.setAttribute('aria-label', v ? '공중에 멈추기' : '다시 날기'); this.hover.classList.toggle('still', !v); } };
@@ -186,7 +192,7 @@ export class HUD {
       if (mode) this.setMode(mode);
       else if (e.code === 'KeyH') toggle();
       else if (e.code === 'KeyM') this.map.el.click();
-      else if (e.code === 'KeyO' || e.code === 'KeyF') this.seeds.onSow();
+      else if (e.code === 'KeyO' || e.code === 'KeyF') this.seeds.press();
       else if (e.code === 'KeyR') this.shoot = true; // main.js takes it as soon as the next picture is drawn
       else if (e.code === 'KeyT') newRuins();
       else if (e.code === 'KeyP') this.play.click();
@@ -204,6 +210,9 @@ export class HUD {
     this.keys.classList.toggle('on', mode === 'fly'); if (this.hover) this.hover.hidden = mode !== 'fly';
     this.el.querySelectorAll('[data-mode]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.mode === mode));
   }
+
+  /** The seeds in the hand, on their button. */
+  showHand() { const { hand } = this.world.garden; this.seeds.show(hand.length, hand[0]?.color); }
 
   #press(kind, value) { this.el.querySelectorAll(`[data-${kind}]`).forEach((b) => b.setAttribute('aria-pressed', b.dataset[kind] === value)); }
   #decay() { return Object.fromEntries(this.decay.map((d) => [d.dataset.decay, d.value / 100])); }
@@ -262,7 +271,7 @@ export class HUD {
     const e = camera.matrixWorld.elements; this.map.update(camera.position, Math.atan2(-e[8], e[10])); // it looks along its own -z
     if (this.word && performance.now() > this.word.until) this.word = null;
     const say = this.rig.walk.note ?? this.word;
-    if (say !== this.said) { this.said = say; this.note.hidden = !say; this.note.classList.toggle('high', !!say && say === this.word); if (say) this.#tell(say); }
+    if (say !== this.said) { this.said = say; this.note.hidden = !say; if (say) { const low = say.title || say.press || say.buttons ? document.body : this.top; if (this.note.parentNode !== low) low.append(this.note); this.#tell(say); } } // what wants an answer stands below, near the thumb
     const { boost } = this.rig.motion;
     if (boost !== this.shownBoost) { this.shownBoost = boost; this.keys.style.setProperty('--boost', boost.toFixed(3)); }
     if (this.pace && performance.now() - (this.paced ?? 0) > 100) { this.paced = performance.now(); this.#paceNow(); }

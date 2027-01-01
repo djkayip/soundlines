@@ -22,7 +22,7 @@ npm run dev
 | − / + | Slower, down to hovering / faster (touch: the round button 호버) |
 | Space (hold) | Turbo |
 | Q / E, Shift | Sink / rise, slow down |
-| O (or F), or the button at the top | Sow a gathered seed (each kind unfolds in its own way); it sprouts at once, on foot right where you look, is remembered on this device and keeps the seed's two hoops round its foot |
+| O (or F), or the seed at the bottom right | Sow a gathered seed (each kind unfolds in its own way); it sprouts at once, on foot right where you look, is remembered on this device and keeps the seed's two hoops round its foot |
 | R | Screenshot, saved as a file with place, heading, hour and weather written under it |
 | T | New seed for the ruins |
 | P | Play or pause the day |
@@ -131,7 +131,7 @@ Buttons under Weather in the panel choose another weather, for you alone.
 
 `data/` holds real elevation (Copernicus DEM GLO-30) and OpenStreetMap lines, stations and building
 footprints. Refresh them with `npm run fetch-data`. If you publish the project, keep the credits
-shown in the Controls panel: both licences require attribution.
+shown in the settings panel: both licences require attribution.
 
 One world unit is one metre. The living world covers the valley from Wonheung through Samsong and
 Jichuk to Gupabal, 6.5 by 3.9 km, and all within 1.5 km of Seobuk Hospital in Eunpyeong, with real terrain beyond it as far as Bukhansan.
