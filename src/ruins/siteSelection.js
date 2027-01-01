@@ -13,7 +13,7 @@ import { FACET_LINE, METERS_PER_UNIT, RUINS } from '../config.js';
  * @property {number} length    world units, along the long side
  * @property {number} width
  * @property {number} height
- * @property {{length:number, width:number, rise:number}|null} [full]  true size of a very long building, for a form that can be as long; `rise` = how much higher it then stands. See RuinPlan.stretch
+ * @property {{length:number, width:number, rise:number}|null} [full]  true size of a landmark, for a form that can be as long; `rise` = how much higher it then stands. See RuinPlan.stretch
  * @property {number} tower     0 = broad and low, 1 = tall for its footprint
  * @property {[number, number][]} outline   real footprint in the local frame, -0.5..0.5 on both axes
  */
@@ -50,7 +50,8 @@ export function selectSites(buildings, field, { threshold, seed }) {
     const named = places.some((h) => Math.hypot(x - h.x, z - h.z) < 110) ? 1.6 : 1; // what a region is named after stands first
     return { merit: merit * named * (0.55 + 0.75 * hub), site: fromBuilding(b, x, z, near) };
   }).sort((a, b) => b.merit - a.merit).map((s) => s.site);
-  return { sites, limit, stats: { source: 'footprints', footprints: local.length, major: major.length, minArea, minHeight } };
+  const landmarks = local.filter((c) => c.b.id in RUINS.landmarks).map(({ b, x, z }) => fromBuilding(b, x, z, 0));
+  return { sites, limit, landmarks, stats: { source: 'footprints', footprints: local.length, major: major.length, minArea, minHeight } };
 }
 
 /** The top `threshold` share by area, plus the top `threshold` share of known heights. */
@@ -70,8 +71,8 @@ function fromBuilding(b, x, z, near) {
   const box = orientedBox(b.outline), long = box.long / METERS_PER_UNIT, short = box.short / METERS_PER_UNIT;
   // Close to life size: a lone building keeps its bulk, an estate that fell in on itself makes a larger one.
   const length = clamp(30 + long * 0.85 + Math.min(near, 14) * 3, 66, 178), width = clamp(18 + short * 0.9 + Math.min(near, 14) * 1.7, 36, length * 0.8);
-  // A few buildings are so long that a ruin of common size would be lost in the middle of its own place.
-  const full = long > RUINS.vast ? { length: long * 0.95, width: short, rise: 1.18 } : null;
+  // A ruin of common size would be lost in the middle of a large building's place.
+  const full = b.id in RUINS.landmarks ? { length: long * 0.95, width: short, rise: 1.18 } : null;
   const tall = b.height || 9 + Math.sqrt(b.area) * 0.16;
   return {
     id: b.id, name: b.name, x, z, yaw: box.yaw, length, width, full,

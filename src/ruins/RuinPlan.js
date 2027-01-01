@@ -12,6 +12,7 @@ const ATTEMPTS = 2;         // designs tried per style before the next style get
 const GRID = 6;             // spacing of the ground samples handed to the sculptor
 const NONE = -32768;          // in the rasters: no masonry here
 const TALL = 0.05;            // metres to one step of them
+const ASIDE = [[0, 0], ...[10, 20, 30].flatMap((r) => Array.from({ length: 8 }, (_, a) => [Math.cos(a * 0.7854) * r, Math.sin(a * 0.7854) * r]))]; // where else a landmark may stand
 
 /** How far a place is from the middle of a ruin; of a very long one (`arm`), from its middle line. */
 export const aside = ({ x, z, arm }, px, pz) => {
@@ -92,7 +93,7 @@ export class RuinPlan extends Occupied {
     super(field);
     Object.assign(this, { threshold, seed, style, decay });
     this.sockets = []; this.ages = Object.fromEntries(STYLES.map((s) => [s, { left: [], fate: new RNG(hashSeed(seed, ...field.region.salt, 'ages', ...(LATER.includes(s) ? [] : [s]))) }]));
-    const { sites, limit, stats } = selectSites(buildings, field, { threshold, seed });
+    const { sites, limit, landmarks = [], stats } = selectSites(buildings, field, { threshold, seed });
     this.list = [];
     // Two counts of what stands, for two choices at every site: among the first styles only, and among all of them.
     this.first = Object.fromEntries(STYLES.filter((s) => !LATER.includes(s)).map((s) => [s, 0])); this.all = Object.fromEntries(STYLES.map((s) => [s, 0]));
@@ -101,30 +102,31 @@ export class RuinPlan extends Occupied {
       this.#place(site);
     }
     for (const r of this.list) r.long = this.#long(r);
+    this.late = style === 'mixed' ? landmarks.filter((site) => !this.list.some((r) => r.site.id === site.id)).map((site) => this.#late(site)).filter(Boolean) : [];
     this.stats = { ...stats, standing: this.list.length };
   }
 
-  /** What is to be cut. Last come the very long ones once more in common size (`draft`): only their points are wanted, see `stretch`. */
-  jobs() { return [...this.list.map((r) => this.#job(r.long ?? r)), ...this.list.filter((r) => r.long).map((r) => ({ ...this.#job(r), draft: true }))]; }
+  /** What is to be cut. Last come the landmarks once more in common size (`draft`): only their points are wanted, see `stretch`. */
+  jobs() { return [...[...this.list.map((r) => r.long ?? r), ...this.late].map((r) => this.#job(r)), ...this.list.filter((r) => r.long).map((r) => ({ ...this.#job(r), draft: true }))]; }
 
   /** @param {Float32Array[]} points  on the surface of each ruin, in the order of the jobs */
   settle(points) {
-    let draft = this.list.length; this.points = points;
+    let draft = this.list.length + this.late.length; this.points = points;
     this.list.forEach((r, i) => this.occupy(points[r.long ? draft++ : i], r.matrix));
     this.list.forEach((r) => this.#findSockets(r));
   }
 
   /**
-   * A building of several hundred metres gets a ruin as long as itself. All the world is planned round one of common size
+   * A landmark (RUINS.landmarks) gets a ruin as large as itself. All the world is planned round one of common size
    * first, and only then it takes its true length, so that no other ruin, tree or seed stands elsewhere for it; those it
    * reaches make way.
    * @returns {{from:object[], to:object[]}[]}  where plants could root in each of them before, and where now
    */
   stretch() {
     const grown = this.list.filter((r) => r.long), { points } = this; this.points = null;
-    if (!grown.length) return [];
+    if (!grown.length && !this.late.length) return [];
     const rooted = grown.map((r) => this.sockets.filter((s) => s.ruin === r));
-    this.list = this.list.map((r) => r.long ?? r); this.sockets = [];
+    this.list = [...this.list.map((r) => r.long ?? r), ...this.late]; this.sockets = [];
     this.tops.fill(NONE); this.lows.fill(NONE); this.near.fill(0);
     this.list.forEach((r, i) => this.occupy(points[i], r.matrix));
     this.list.forEach((r) => this.#findSockets(r));
@@ -193,13 +195,34 @@ export class RuinPlan extends Occupied {
     return { site, genome, decay, x, z, yaw, reach, arm, ground, matrix };
   }
 
-  /** The same ruin as long as its building, if its form flows along the ground and nothing is in its way. */
+  /** The same ruin as large as its building, if its form flows along the ground and there is room. */
   #long({ site, genome: g, decay, x, z, yaw, reach }) {
     const { full } = site;
     if (!full || g.style !== 'sweep') return null;
-    const genome = { ...g, L: full.length, W: full.width, H: g.H * full.rise }, feet = stance(assemble(genome), [3, 11, 19]), half = (full.length - site.length) / 2, arm = [Math.cos(yaw) * half, -Math.sin(yaw) * half];
-    const ground = this.#level({ ...full, yaw }, x, z), close = this.list.some((o) => o.site !== site && aside({ x, z, arm }, o.x, o.z) < reach + o.reach);
-    return close || !this.#clear(feet, x, ground, z, yaw) ? null : this.#set(site, { genome, yaw }, decay, x, z, reach, ground, arm);
+    return this.#fit(site, (k) => ({ ...g, L: full.length * k, W: full.width * k, H: g.H * full.rise }), decay, x, z, yaw, reach);
+  }
+
+  /** A landmark that got no ruin when they were dealt out. */
+  #late(site) {
+    const { style, age, high } = RUINS.landmarks[site.id], { full, x, z, yaw } = site, reach = Math.hypot(site.length, site.width) * 0.42, decay = aged(this.decay, age);
+    for (let salt = 0; salt < 3; salt++) for (const turn of [0, Math.PI]) {
+      const found = this.#fit(site, (k) => ({ ...ruinGenome(site, this.seed, salt, style), L: full.length * k, W: full.width * k, H: high }), decay, x, z, yaw + turn, reach);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  /** True size at the true place if possible, else a little smaller or a few steps aside. */
+  #fit(site, drawn, decay, x0, z0, yaw, reach) {
+    for (const k of [1, 0.95, 0.9, 0.85, 0.8]) {
+      const genome = drawn(k), half = Math.max(0, genome.L - site.length) / 2, arm = [Math.cos(yaw) * half, -Math.sin(yaw) * half], feet = stance(assemble(genome), [3, 11, 19]);
+      for (const [dx, dz] of ASIDE) {
+        const x = x0 + dx, z = z0 + dz, ground = this.#level({ length: genome.L, width: genome.W, yaw }, x, z);
+        if (this.list.some((o) => o.site !== site && aside({ x, z, arm }, o.x, o.z) < reach + o.reach) || !this.#clear(feet, x, ground, z, yaw)) continue;
+        return this.#set(site, { genome, yaw }, decay, x, z, reach, ground, arm);
+      }
+    }
+    return null;
   }
 
   /** Everything the sculptor needs, as plain data: the genome, the decay and the lie of the land in the ruin's own frame. */

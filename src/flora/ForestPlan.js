@@ -101,7 +101,7 @@ export class ForestPlan {
   /** Makes way for ruins that have taken their true length: what rooted in them moves to where one can root now, and what they reach is gone. */
   giveWay() {
     const { ruins } = this, gone = new Set(), reached = (t) => { const { x, z } = t.position; return !t.inRuin && (ruins.blocked(x, z, clamp(t.foot * 0.8, 3, 30)) || ruins.roofed(x, z, t.height * 0.95, t.sphere.radius * 0.5)); };
-    const close = ruins.list.some((r) => r.long) ? this.trees.filter((t) => ruins.list.some((r) => r.long && aside(r.long, t.position.x, t.position.z) < r.reach + 90 + t.sphere.radius) && !reached(t)) : [], stretched = ruins.stretch();
+    const fresh = [...ruins.list.map((r) => r.long).filter(Boolean), ...ruins.late], close = this.trees.filter((t) => fresh.some((r) => aside(r, t.position.x, t.position.z) < r.reach + 90 + t.sphere.radius) && !reached(t)), stretched = ruins.stretch();
     for (const { from, to } of stretched) from.forEach((s, i) => {
       const t = this.trees.find((o) => o.inRuin && o.site.x === s.x && o.site.z === s.z), at = to[i];
       if (!t) return;
