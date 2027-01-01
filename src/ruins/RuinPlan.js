@@ -85,7 +85,7 @@ export class RuinPlan extends Occupied {
   constructor(buildings, field, { threshold, seed, style, decay }) {
     super(field);
     Object.assign(this, { threshold, seed, style, decay });
-    this.sockets = []; this.ages = []; this.fate = new RNG(hashSeed(seed, ...field.region.salt, 'ages'));
+    this.sockets = []; this.ages = Object.fromEntries(STYLES.map((s) => [s, { left: [], fate: new RNG(hashSeed(seed, ...field.region.salt, 'ages', ...(LATER.includes(s) ? [] : [s]))) }]));
     const { sites, limit, stats } = selectSites(buildings, field, { threshold, seed });
     this.list = [];
     // Two counts of what stands, for two choices at every site: among the first styles only, and among all of them.
@@ -151,11 +151,10 @@ export class RuinPlan extends Occupied {
     return LATER.includes(now.genome.style) ? now : before;
   }
 
-  /** Ruins of a later style have come down by different amounts. All ages are dealt out before one comes again. */
+  /** Ruins have come down by different amounts. Within each style all ages are dealt out before one comes again. */
   #age({ style }) {
-    if (!LATER.includes(style)) return 0;
-    if (!this.ages.length) this.ages = [...AGES];
-    return this.ages.splice(this.fate.int(0, this.ages.length - 1), 1)[0];
+    const a = this.ages[style]; if (!a.left.length) a.left = [...AGES];
+    return a.left.splice(a.fate.int(0, a.left.length - 1), 1)[0];
   }
 
   #stand(site, { genome, yaw }, x, z, reach, ground) {

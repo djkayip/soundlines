@@ -42,8 +42,8 @@ URL options: `?seed=77`, `?ruins=3` (ruin seed), `?size=8` (building threshold i
 ## Shaping the ruins
 
 The Ruins section of the panel sets how they look. A design never changes with its decay, so the same
-building can be followed from new to remnant. The flowing ruins (*sweep*) stand in five ages side by side, from
-worn to remnant, and the sliders move them all. Ruins are recut in the background, which takes a few seconds.
+building can be followed from new to remnant. Within every style ruins stand in five ages side by
+side, from worn to remnant, and the sliders move them all. Ruins are recut in the background, which takes a few seconds.
 
 | Control | Effect |
 | --- | --- |
